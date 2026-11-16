@@ -1,0 +1,6 @@
+{
+  "name": "@dimforge/rapier3d-compat",
+  "version": "0.12.0",
+  "private": true,
+  "description": "Empty stand-in so @types/three does not download the real 4.9 MB physics engine. Replace with the real package if we ever use Rapier."
+}
