@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { isDown } from './input';
-import { moveWithCollision } from './collision';
-import type { WorldInfo } from './world';
+import { isDown } from './input.ts';
+import { moveWithCollision } from './collision.ts';
+import type { WorldInfo } from './world.ts';
 
 /** Half-size of the player's collision square (body capsule radius is 0.32, so this leaves a small margin). */
 export const PLAYER_RADIUS = 0.35;
@@ -31,29 +31,41 @@ export function createPlayer(): THREE.Group {
 
 const move = new THREE.Vector3();
 
+/** A direction to walk in, in world space. Used by ?autowalk instead of the keyboard. */
+export interface WalkDirection {
+  dirX: number;
+  dirZ: number;
+}
+
 /**
- * Reads the keyboard and moves the player relative to the camera's yaw, stopping at buildings
- * and the world edge. Returns true if the move was blocked this frame.
+ * Moves the player — from the keyboard, relative to the camera's yaw, or along `auto` when given —
+ * stopping at anything solid and at the world edge. Returns true if the move was blocked this frame.
  */
-export function updatePlayer(player: THREE.Group, dt: number, cameraYaw: number, world: WorldInfo): boolean {
-  let ix = 0;
-  let iz = 0;
-  if (isDown('KeyW', 'ArrowUp')) iz -= 1;
-  if (isDown('KeyS', 'ArrowDown')) iz += 1;
-  if (isDown('KeyA', 'ArrowLeft')) ix -= 1;
-  if (isDown('KeyD', 'ArrowRight')) ix += 1;
-  if (ix === 0 && iz === 0) return false;
+export function updatePlayer(player: THREE.Group, dt: number, cameraYaw: number, world: WorldInfo, auto: WalkDirection | null = null): boolean {
+  let speed = WALK_SPEED;
+  if (auto) {
+    if (auto.dirX === 0 && auto.dirZ === 0) return false;
+    move.set(auto.dirX, 0, auto.dirZ);
+  } else {
+    let ix = 0;
+    let iz = 0;
+    if (isDown('KeyW', 'ArrowUp')) iz -= 1;
+    if (isDown('KeyS', 'ArrowDown')) iz += 1;
+    if (isDown('KeyA', 'ArrowLeft')) ix -= 1;
+    if (isDown('KeyD', 'ArrowRight')) ix += 1;
+    if (ix === 0 && iz === 0) return false;
 
-  const len = Math.hypot(ix, iz);
-  ix /= len;
-  iz /= len;
+    const len = Math.hypot(ix, iz);
+    ix /= len;
+    iz /= len;
 
-  // Camera forward is (-sin yaw, 0, -cos yaw); camera right is (cos yaw, 0, -sin yaw).
-  const s = Math.sin(cameraYaw);
-  const c = Math.cos(cameraYaw);
-  move.set(s * iz + c * ix, 0, c * iz - s * ix);
+    // Camera forward is (-sin yaw, 0, -cos yaw); camera right is (cos yaw, 0, -sin yaw).
+    const s = Math.sin(cameraYaw);
+    const c = Math.cos(cameraYaw);
+    move.set(s * iz + c * ix, 0, c * iz - s * ix);
+    if (isDown('ShiftLeft', 'ShiftRight')) speed = RUN_SPEED;
+  }
 
-  const speed = isDown('ShiftLeft', 'ShiftRight') ? RUN_SPEED : WALK_SPEED;
   const step = speed * dt;
   const blocked = moveWithCollision(player.position, move.x * step, move.z * step, PLAYER_RADIUS, world.colliders, world.bounds);
 

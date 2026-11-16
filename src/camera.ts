@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { isDown } from './input';
+import { isDown } from './input.ts';
 
 const DISTANCE = 9;
 const HEIGHT = 4.5;

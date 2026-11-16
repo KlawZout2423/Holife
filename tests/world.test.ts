@@ -1,73 +1,90 @@
-// Collision against the real town built by world.ts. Run with: npm test
+// The HTU Nogora entrance scene, tested through the real colliders it produces. Run with: npm test
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { buildWorld } from '../src/world.ts';
 import { moveWithCollision, type Rect } from '../src/collision.ts';
+import { steer } from '../src/autopilot.ts';
 
-const PLAYER_R = 0.35;
+const R = 0.35; // player half-size
+const world = buildWorld(new THREE.Scene());
 
-function inside(p: { x: number; z: number }, r: number, b: Rect): boolean {
+function inside(p: { x: number; z: number }, b: Rect): boolean {
   const e = 1e-6;
-  return p.x + r > b.minX + e && p.x - r < b.maxX - e && p.z + r > b.minZ + e && p.z - r < b.maxZ - e;
+  return p.x + R > b.minX + e && p.x - R < b.maxX - e && p.z + R > b.minZ + e && p.z - R < b.maxZ - e;
 }
+const insideAny = (p: { x: number; z: number }) => world.colliders.some((c) => inside(p, c));
+const inBounds = (p: { x: number; z: number }) =>
+  p.x >= world.bounds.minX - 1e-9 && p.x <= world.bounds.maxX + 1e-9 && p.z >= world.bounds.minZ - 1e-9 && p.z <= world.bounds.maxZ + 1e-9;
 
-function build() {
-  const scene = new THREE.Scene();
-  const world = buildWorld(scene);
-  const buildings = scene.children.find(
-    (o): o is THREE.InstancedMesh => (o as THREE.InstancedMesh).isInstancedMesh === true && (o as THREE.InstancedMesh).count === 24,
-  );
-  assert.ok(buildings, 'building mesh not found');
-  return { world, buildings };
-}
+test('the spawn point is on the Nogora road side of the gate, clear of everything', () => {
+  assert.ok(world.spawn.z > 5, `spawn z=${world.spawn.z} should be outside the campus wall (z > 0)`);
+  assert.ok(inBounds(world.spawn));
+  assert.ok(!insideAny(world.spawn), 'spawn is inside something solid');
+});
 
-test('there is one collider per rendered building, taken from the building geometry', () => {
-  const { world, buildings } = build();
-  assert.equal(world.colliders.length, 24);
-
-  // Each collider sits where its building instance is.
-  const m = new THREE.Matrix4();
-  const pos = new THREE.Vector3();
-  for (let i = 0; i < buildings.count; i++) {
-    buildings.getMatrixAt(i, m);
-    pos.setFromMatrixPosition(m);
-    const c = world.colliders[i];
-    assert.ok(Math.abs((c.minX + c.maxX) / 2 - pos.x) < 1e-6, `building ${i} x centre`);
-    assert.ok(Math.abs((c.minZ + c.maxZ) / 2 - pos.z) < 1e-6, `building ${i} z centre`);
-    assert.ok(c.maxX - c.minX > 1 && c.maxZ - c.minZ > 1, `building ${i} has a real footprint`);
+test('the campus wall line is closed except at the gate openings', () => {
+  // Hand-checked from the photo-based gate: two 6.4 m lanes either side of a 0.6 m centre pillar,
+  // and a 1.5 m pedestrian gate on each side.
+  const openings: [number, number][] = [[-9.4, -7.9], [-6.7, -0.3], [0.3, 6.7], [7.9, 9.4]];
+  let checked = 0;
+  for (let x = world.bounds.minX + R; x <= world.bounds.maxX - R; x += 0.05) {
+    const nearFit = openings.some(([a, b]) => Math.abs(x - R - a) < 0.03 || Math.abs(x + R - b) < 0.03);
+    if (nearFit) continue; // exact-fit positions are a rounding coin-toss; skip them
+    const fits = openings.some(([a, b]) => x - R > a && x + R < b);
+    const blocked = world.colliders.some((c) => c.minX < x + R && c.maxX > x - R && c.minZ < 0.2 && c.maxZ > -0.2);
+    assert.equal(blocked, !fits, `x=${x.toFixed(2)}: ${fits ? 'opening is blocked' : 'gap in the wall'}`);
+    checked++;
   }
-
-  // Together they cover exactly what three.js says the buildings cover.
-  buildings.computeBoundingBox();
-  const bb = buildings.boundingBox!;
-  assert.ok(Math.abs(Math.min(...world.colliders.map((c) => c.minX)) - bb.min.x) < 1e-6, 'min x');
-  assert.ok(Math.abs(Math.max(...world.colliders.map((c) => c.maxX)) - bb.max.x) < 1e-6, 'max x');
-  assert.ok(Math.abs(Math.min(...world.colliders.map((c) => c.minZ)) - bb.min.z) < 1e-6, 'min z');
-  assert.ok(Math.abs(Math.max(...world.colliders.map((c) => c.maxZ)) - bb.max.z) < 1e-6, 'max z');
+  assert.ok(checked > 2000);
 });
 
-test('the spawn point on the road is clear of every building', () => {
-  const { world } = build();
-  for (const c of world.colliders) assert.ok(!inside({ x: 0, z: 0 }, PLAYER_R, c));
+test('every gate opening can be walked through from the road side into the campus', () => {
+  for (const x of [-8.65, -3.5, 3.5, 8.65]) {
+    const p = { x, z: 2.5 };
+    assert.ok(!insideAny(p), `start point at x=${x} is inside something`);
+    moveWithCollision(p, 0, -8, R, world.colliders, world.bounds);
+    assert.ok(p.z < -5.4, `opening at x=${x}: stopped at z=${p.z.toFixed(2)}`);
+  }
 });
 
-test('a long random walk through the real town never enters a building or leaves the world', () => {
-  const { world } = build();
+test('the autowalk route runs from the road, through the gate, around the campus and back, without getting stuck', () => {
+  const route = world.route;
+  assert.ok(route.some((w) => w.z > 10), 'route should include the Nogora road side');
+  assert.ok(route.some((w) => w.z < -20), 'route should go well inside the campus');
+
+  const p = { x: world.spawn.x, z: world.spawn.z };
+  const dt = 1 / 48;
+  const speed = 4;
+  let index = 0;
+  let reached = 0;
+  let legTime = 0;
+  while (reached < route.length * 2) {
+    const s = steer(p, route, index, 0.4);
+    if (s.index !== index) {
+      reached++;
+      index = s.index;
+      legTime = 0;
+    }
+    moveWithCollision(p, s.dirX * speed * dt, s.dirZ * speed * dt, R, world.colliders, world.bounds);
+    assert.ok(!insideAny(p), `inside something at ${p.x.toFixed(2)}, ${p.z.toFixed(2)}`);
+    legTime += dt;
+    assert.ok(legTime < 40, `stuck on the way to waypoint ${index} at ${p.x.toFixed(2)}, ${p.z.toFixed(2)}`);
+  }
+});
+
+test('a long random walk never enters anything solid or leaves the world', () => {
   let seed = 12345;
   const rand = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
-
-  const p = { x: 0, z: 0 };
+  const p = { x: world.spawn.x, z: world.spawn.z };
   let blockedSteps = 0;
   let angle = 0;
   for (let step = 0; step < 20000; step++) {
-    if (step % 30 === 0) angle = rand() * Math.PI * 2; // change direction every 30 frames
-    const dist = (rand() < 0.5 ? 4 : 8) * (0.005 + rand() * 0.095); // walk or run, frame time 5–100 ms
-    if (moveWithCollision(p, Math.sin(angle) * dist, Math.cos(angle) * dist, PLAYER_R, world.colliders, world.bounds)) blockedSteps++;
-
-    for (const c of world.colliders) assert.ok(!inside(p, PLAYER_R, c), `step ${step}: inside a building at ${p.x}, ${p.z}`);
-    assert.ok(Math.abs(p.x) <= 60 + 1e-9 && Math.abs(p.z) <= 60 + 1e-9, `step ${step}: left the world at ${p.x}, ${p.z}`);
+    if (step % 30 === 0) angle = rand() * Math.PI * 2;
+    const dist = (rand() < 0.5 ? 4 : 8) * (0.005 + rand() * 0.095);
+    if (moveWithCollision(p, Math.sin(angle) * dist, Math.cos(angle) * dist, R, world.colliders, world.bounds)) blockedSteps++;
+    assert.ok(!insideAny(p), `step ${step}: inside something at ${p.x}, ${p.z}`);
+    assert.ok(inBounds(p), `step ${step}: left the world at ${p.x}, ${p.z}`);
   }
-  // Proves the walk actually hit things, so the checks above were exercised.
   assert.ok(blockedSteps > 200, `only ${blockedSteps} blocked steps; the walk barely touched anything`);
 });

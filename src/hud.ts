@@ -1,8 +1,14 @@
 import type * as THREE from 'three';
+import { FrameStats } from './frameStats.ts';
 
 const el = document.getElementById('hud') as HTMLDivElement;
 // performance.memory exists in Chrome/Edge only.
 const mem = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
+
+const stats = new FrameStats();
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) stats.markHidden();
+});
 
 let gpuLabel = 'gpu: unknown';
 
@@ -19,44 +25,43 @@ export function logDeviceInfo(renderer: THREE.WebGLRenderer): void {
   );
 }
 
-let frames = 0;
-let elapsed = 0;
-let worstFrame = 0;
-let logTimer = 0;
-const history: number[] = []; // last ten 1-second FPS readings
+// The console line covers five readings (about 5 s); its worst frame and stall count are over all five.
+const log = { readings: 0, worstMs: 0, stalls: 0, hidden: false };
 
-/** Call once per frame, after rendering. Updates the on-screen counter once a second. */
-export function updateHud(dt: number, renderer: THREE.WebGLRenderer): void {
-  frames++;
-  elapsed += dt;
-  if (dt > worstFrame) worstFrame = dt;
-  if (elapsed < 1) return;
+/**
+ * Call once per frame with the REAL time since the last frame (not the game's capped step),
+ * so pauses show up. Updates the on-screen counter about once a second.
+ */
+export function updateHud(realSeconds: number, renderer: THREE.WebGLRenderer): void {
+  const r = stats.push(realSeconds);
+  if (!r) return;
 
-  const fps = frames / elapsed;
-  history.push(fps);
-  if (history.length > 10) history.shift();
-  const low = Math.min(...history);
-
-  const r = renderer.info.render;
+  const info = renderer.info.render;
   const heap = mem ? `${(mem.usedJSHeapSize / 1048576).toFixed(0)} MB` : 'n/a (Chrome/Edge only)';
   const canvas = renderer.domElement;
-
-  const text =
-    `FPS ${fps.toFixed(0)}   (10 s low ${low.toFixed(0)})\n` +
-    `frame ${(1000 / fps).toFixed(1)} ms   (worst ${(worstFrame * 1000).toFixed(0)} ms)\n` +
-    `draw calls ${r.calls}   triangles ${r.triangles}\n` +
+  el.textContent =
+    `FPS ${r.fps.toFixed(0)}   (10 s low ${r.low10.toFixed(0)})\n` +
+    `frame ${r.avgMs.toFixed(1)} ms   (worst ${r.worstMs.toFixed(0)} ms)\n` +
+    `draw calls ${info.calls}   triangles ${info.triangles}\n` +
     `JS heap ${heap}\n` +
     `${canvas.width}x${canvas.height} @ ${renderer.getPixelRatio()}x\n` +
     gpuLabel;
-  el.textContent = text;
 
-  logTimer += elapsed;
-  if (logTimer >= 5) {
-    console.log('[HoLife perf]', text.replace(/\n/g, ' | '));
-    logTimer = 0;
+  log.readings++;
+  log.worstMs = Math.max(log.worstMs, r.worstMs);
+  log.stalls += r.stalls;
+  log.hidden ||= r.hidden;
+  if (log.readings >= 5) {
+    console.log(
+      '[HoLife perf]',
+      `FPS ${r.fps.toFixed(0)} (10 s low ${r.low10.toFixed(0)}) | frame ${r.avgMs.toFixed(1)} ms | ` +
+        `worst ${log.worstMs.toFixed(0)} ms in 5 s | stalls ${log.stalls} | draw calls ${info.calls} | ` +
+        `triangles ${info.triangles} | JS heap ${heap} | ${canvas.width}x${canvas.height}` +
+        (log.hidden ? ' | TAB WAS HIDDEN' : ''),
+    );
+    log.readings = 0;
+    log.worstMs = 0;
+    log.stalls = 0;
+    log.hidden = false;
   }
-
-  frames = 0;
-  elapsed = 0;
-  worstFrame = 0;
 }
