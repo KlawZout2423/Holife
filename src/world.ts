@@ -1,7 +1,28 @@
 import * as THREE from 'three';
+import type { Rect } from './collision';
 
 /** Half-size of the walkable area (metres). The player is clamped to ±WORLD_HALF. */
 export const WORLD_HALF = 60;
+
+/** What the rest of the game needs to know about the world: what to bump into and where it ends. */
+export interface WorldInfo {
+  colliders: Rect[];
+  bounds: Rect;
+}
+
+/** Ground footprint of every instance, read from the mesh's own geometry and instance matrices. */
+function footprints(mesh: THREE.InstancedMesh): Rect[] {
+  if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+  const m = new THREE.Matrix4();
+  const box = new THREE.Box3();
+  const out: Rect[] = [];
+  for (let i = 0; i < mesh.count; i++) {
+    mesh.getMatrixAt(i, m);
+    box.copy(mesh.geometry.boundingBox!).applyMatrix4(m);
+    out.push({ minX: box.min.x, maxX: box.max.x, minZ: box.min.z, maxZ: box.max.z });
+  }
+  return out;
+}
 
 const GROUND_SIZE = 200;
 const ROAD_WIDTH = 8;
@@ -17,7 +38,7 @@ function seededRandom(seed: number): () => number {
   };
 }
 
-export function buildWorld(scene: THREE.Scene): void {
+export function buildWorld(scene: THREE.Scene): WorldInfo {
   const rand = seededRandom(20261116);
 
   // Ground: red laterite soil, like the Volta Region.
@@ -77,4 +98,9 @@ export function buildWorld(scene: THREE.Scene): void {
     }
   }
   scene.add(buildings);
+
+  return {
+    colliders: footprints(buildings),
+    bounds: { minX: -WORLD_HALF, maxX: WORLD_HALF, minZ: -WORLD_HALF, maxZ: WORLD_HALF },
+  };
 }

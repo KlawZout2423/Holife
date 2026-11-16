@@ -1,0 +1,84 @@
+// Lightweight player collision on the ground plane (x/z). No physics engine.
+//
+// Buildings are axis-aligned boxes (they are never rotated), so each one is a rectangle
+// on the ground. The player is a square of half-size `radius`. Movement is done one axis
+// at a time: X first, then Z. That gives wall sliding for free (a diagonal move into a
+// wall loses only the blocked axis), and because each axis is swept against every box
+// "ahead" of the player, even a huge step cannot tunnel through a thin wall.
+
+/** A rectangle on the ground: x/z extents in metres. */
+export interface Rect {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+/** Anything with x and z (a THREE.Vector3 works). y is never touched, so the player stays grounded. */
+export interface GroundPosition {
+  x: number;
+  z: number;
+}
+
+// Gap left between the player and a wall after stopping, and the tolerance used when
+// deciding whether two shapes overlap. Stops float rounding from making walls "sticky".
+const SKIN = 1e-4;
+
+function clamp(v: number, lo: number, hi: number): number {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+/** How far along X the player can go from x by dx before hitting a box (at the current z). */
+function sweepX(x: number, z: number, dx: number, r: number, boxes: readonly Rect[]): number {
+  let nx = x + dx;
+  if (dx === 0) return nx;
+  for (const b of boxes) {
+    if (z + r <= b.minZ + SKIN || z - r >= b.maxZ - SKIN) continue; // not level with this box
+    if (dx > 0 && b.minX >= x + r - SKIN) nx = Math.min(nx, b.minX - r - SKIN);
+    else if (dx < 0 && b.maxX <= x - r + SKIN) nx = Math.max(nx, b.maxX + r + SKIN);
+  }
+  return nx;
+}
+
+/** Same as sweepX for the Z axis (at the current x). */
+function sweepZ(x: number, z: number, dz: number, r: number, boxes: readonly Rect[]): number {
+  let nz = z + dz;
+  if (dz === 0) return nz;
+  for (const b of boxes) {
+    if (x + r <= b.minX + SKIN || x - r >= b.maxX - SKIN) continue;
+    if (dz > 0 && b.minZ >= z + r - SKIN) nz = Math.min(nz, b.minZ - r - SKIN);
+    else if (dz < 0 && b.maxZ <= z - r + SKIN) nz = Math.max(nz, b.maxZ + r + SKIN);
+  }
+  return nz;
+}
+
+/**
+ * Moves `pos` by (dx, dz), stopping at buildings and at the world edge, sliding along both.
+ * Mutates pos.x / pos.z only. Returns true if any part of the move was blocked.
+ */
+export function moveWithCollision(
+  pos: GroundPosition,
+  dx: number,
+  dz: number,
+  radius: number,
+  boxes: readonly Rect[],
+  bounds: Rect,
+): boolean {
+  const wantX = pos.x + dx;
+  const wantZ = pos.z + dz;
+
+  pos.x = clamp(sweepX(pos.x, pos.z, dx, radius, boxes), bounds.minX, bounds.maxX);
+  pos.z = clamp(sweepZ(pos.x, pos.z, dz, radius, boxes), bounds.minZ, bounds.maxZ);
+
+  return Math.abs(pos.x - wantX) > SKIN || Math.abs(pos.z - wantZ) > SKIN;
+}
+
+/** True if a player square at (x, z) overlaps any box by more than the skin. Used for runtime checks. */
+export function overlapsAny(x: number, z: number, radius: number, boxes: readonly Rect[]): boolean {
+  for (const b of boxes) {
+    if (x + radius > b.minX + SKIN && x - radius < b.maxX - SKIN && z + radius > b.minZ + SKIN && z - radius < b.maxZ - SKIN) {
+      return true;
+    }
+  }
+  return false;
+}

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { buildWorld } from './world';
-import { createPlayer, updatePlayer } from './player';
+import { createPlayer, updatePlayer, PLAYER_RADIUS } from './player';
+import { overlapsAny } from './collision';
 import { FollowCamera } from './camera';
 import { logDeviceInfo, updateHud } from './hud';
 import { setVirtualKeys } from './input';
@@ -18,6 +19,9 @@ const ROUTE: readonly (readonly string[])[] = [
 ];
 const ROUTE_STEP_SECONDS = 2.5;
 let routeTime = 0;
+
+// Autowalk self-check: every frame, confirm the player is not inside a building or outside the world.
+const check = { frames: 0, blocked: 0, violations: 0, timer: 0 };
 
 // Renderer: tuned for an integrated GPU. No antialiasing, no shadows, 1x pixel ratio.
 const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
@@ -40,7 +44,7 @@ const sun = new THREE.DirectionalLight(0xfff1d6, 1.4);
 sun.position.set(30, 50, 20);
 scene.add(sun);
 
-buildWorld(scene);
+const world = buildWorld(scene);
 
 const player = createPlayer();
 scene.add(player);
@@ -66,7 +70,24 @@ renderer.setAnimationLoop((now: number) => {
     routeTime += dt;
     setVirtualKeys(ROUTE[Math.floor(routeTime / ROUTE_STEP_SECONDS) % ROUTE.length]);
   }
-  updatePlayer(player, dt, follow.yaw);
+  const blocked = updatePlayer(player, dt, follow.yaw, world);
+  if (AUTOWALK) {
+    const p = player.position;
+    const outside = p.x < world.bounds.minX || p.x > world.bounds.maxX || p.z < world.bounds.minZ || p.z > world.bounds.maxZ;
+    if (outside || overlapsAny(p.x, p.z, PLAYER_RADIUS, world.colliders)) {
+      if (check.violations++ === 0) console.error(`[HoLife collide] VIOLATION at ${p.x.toFixed(2)}, ${p.z.toFixed(2)}`);
+    }
+    check.frames++;
+    if (blocked) check.blocked++;
+    check.timer += dt;
+    if (check.timer >= 5) {
+      console.log(
+        `[HoLife collide] frames ${check.frames} | blocked ${check.blocked} | violations ${check.violations} | ` +
+          `pos ${p.x.toFixed(1)}, ${p.y.toFixed(2)}, ${p.z.toFixed(1)}`,
+      );
+      check.timer = 0;
+    }
+  }
   follow.update(player.position, dt);
   renderer.render(scene, camera);
   updateHud(dt, renderer);

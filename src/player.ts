@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 import { isDown } from './input';
-import { WORLD_HALF } from './world';
+import { moveWithCollision } from './collision';
+import type { WorldInfo } from './world';
+
+/** Half-size of the player's collision square (body capsule radius is 0.32, so this leaves a small margin). */
+export const PLAYER_RADIUS = 0.35;
 
 const WALK_SPEED = 4; // m/s
 const RUN_SPEED = 8;
@@ -27,15 +31,18 @@ export function createPlayer(): THREE.Group {
 
 const move = new THREE.Vector3();
 
-/** Reads the keyboard and moves the player relative to the camera's yaw. */
-export function updatePlayer(player: THREE.Group, dt: number, cameraYaw: number): void {
+/**
+ * Reads the keyboard and moves the player relative to the camera's yaw, stopping at buildings
+ * and the world edge. Returns true if the move was blocked this frame.
+ */
+export function updatePlayer(player: THREE.Group, dt: number, cameraYaw: number, world: WorldInfo): boolean {
   let ix = 0;
   let iz = 0;
   if (isDown('KeyW', 'ArrowUp')) iz -= 1;
   if (isDown('KeyS', 'ArrowDown')) iz += 1;
   if (isDown('KeyA', 'ArrowLeft')) ix -= 1;
   if (isDown('KeyD', 'ArrowRight')) ix += 1;
-  if (ix === 0 && iz === 0) return;
+  if (ix === 0 && iz === 0) return false;
 
   const len = Math.hypot(ix, iz);
   ix /= len;
@@ -47,13 +54,13 @@ export function updatePlayer(player: THREE.Group, dt: number, cameraYaw: number)
   move.set(s * iz + c * ix, 0, c * iz - s * ix);
 
   const speed = isDown('ShiftLeft', 'ShiftRight') ? RUN_SPEED : WALK_SPEED;
-  player.position.addScaledVector(move, speed * dt);
-  player.position.x = THREE.MathUtils.clamp(player.position.x, -WORLD_HALF, WORLD_HALF);
-  player.position.z = THREE.MathUtils.clamp(player.position.z, -WORLD_HALF, WORLD_HALF);
+  const step = speed * dt;
+  const blocked = moveWithCollision(player.position, move.x * step, move.z * step, PLAYER_RADIUS, world.colliders, world.bounds);
 
   // Turn smoothly to face the direction of travel (shortest way round).
   const target = Math.atan2(-move.x, -move.z);
   let delta = target - player.rotation.y;
   delta = Math.atan2(Math.sin(delta), Math.cos(delta));
   player.rotation.y += delta * Math.min(1, TURN_RATE * dt);
+  return blocked;
 }
