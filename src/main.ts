@@ -12,10 +12,16 @@ const params = new URLSearchParams(window.location.search);
 //              every frame that the player never ends up inside anything.
 // /?view=photo  a fixed camera at roughly the spot the reference photo of the gate was taken from.
 // /?view=aerial a fixed camera high over the approach, looking down the boulevard like the aerial photo.
+// /?view=inside a fixed camera high up inside the campus, looking back down the boulevard at the gate (drone shot).
+// /?view=approach high over Poly Road outside the gate, looking in over the gate and the campus.
+// /?view=junction standing just past Nogora Junction, looking down Poly Road to the gate.
 const AUTOWALK = params.has('autowalk');
 const VIEWS: Record<string, { pos: [number, number, number]; look: [number, number, number]; fov: number }> = {
-  photo: { pos: [0, 1.6, 21.5], look: [0, 4.2, 0], fov: 50 },
+  photo: { pos: [-2.5, 1.6, 21.5], look: [0, 4.2, 0], fov: 50 }, // on the carriageway, beside the island
   aerial: { pos: [0, 42, 34], look: [0, 0, -34], fov: 55 },
+  inside: { pos: [-6, 18, -78], look: [0, 3, 0], fov: 55 },
+  approach: { pos: [0, 50, 100], look: [0, 0, -20], fov: 55 },
+  junction: { pos: [3, 7, 172], look: [0, 3, 40], fov: 55 },
 };
 const VIEW = VIEWS[params.get('view') ?? ''] ?? null;
 
@@ -45,6 +51,9 @@ scene.add(player);
 const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.3, 600);
 const follow = new FollowCamera(camera);
 follow.snapTo(player.position);
+// Compile every material now, including those of buildings out of view, so walking up to the far end
+// of the campus doesn't stall the first time they appear.
+renderer.compile(scene, camera);
 
 if (VIEW) {
   player.visible = false;
@@ -62,7 +71,7 @@ window.addEventListener('resize', () => {
 
 const auto = { waypoint: 0, laps: 0 };
 const check = { frames: 0, blocked: 0, violations: 0, timer: 0 };
-if (AUTOWALK) console.log(`[HoLife] autowalk on: ${world.route.length} waypoints, Nogora road -> gate -> campus -> back`);
+if (AUTOWALK) console.log(`[HoLife] autowalk on: ${world.route.length} waypoints, Poly Road -> gate -> campus -> back`);
 
 let last = performance.now();
 renderer.setAnimationLoop((now: number) => {

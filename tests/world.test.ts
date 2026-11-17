@@ -5,6 +5,9 @@ import * as THREE from 'three';
 import { buildWorld } from '../src/world.ts';
 import { moveWithCollision, type Rect } from '../src/collision.ts';
 import { steer } from '../src/autopilot.ts';
+import { BOULEVARD } from '../src/scene/layout.ts';
+import { stretches } from '../src/scene/campus.ts';
+import { toScene } from '../src/scene/geo.ts';
 
 const R = 0.35; // player half-size
 const world = buildWorld(new THREE.Scene());
@@ -17,7 +20,21 @@ const insideAny = (p: { x: number; z: number }) => world.colliders.some((c) => i
 const inBounds = (p: { x: number; z: number }) =>
   p.x >= world.bounds.minX - 1e-9 && p.x <= world.bounds.maxX + 1e-9 && p.z >= world.bounds.minZ - 1e-9 && p.z <= world.bounds.maxZ + 1e-9;
 
-test('the spawn point is on the Nogora road side of the gate, clear of everything', () => {
+/** Walks a polyline in 0.25 m steps and fails if any step is blocked. */
+function walkPath(points: { x: number; z: number }[], label = 'path'): void {
+  const p = { x: points[0].x, z: points[0].z };
+  for (const to of points.slice(1)) {
+    const steps = Math.max(1, Math.ceil(Math.hypot(to.x - p.x, to.z - p.z) / 0.25));
+    const dx = (to.x - p.x) / steps;
+    const dz = (to.z - p.z) / steps;
+    for (let k = 0; k < steps; k++) {
+      const blocked = moveWithCollision(p, dx, dz, R, world.colliders, world.bounds);
+      assert.ok(!blocked, `${label}: blocked at (${p.x.toFixed(2)}, ${p.z.toFixed(2)}) on the way to (${to.x.toFixed(1)}, ${to.z.toFixed(1)})`);
+    }
+  }
+}
+
+test('the spawn point is outside the gate on Poly Road, clear of everything', () => {
   assert.ok(world.spawn.z > 5, `spawn z=${world.spawn.z} should be outside the campus wall (z > 0)`);
   assert.ok(inBounds(world.spawn));
   assert.ok(!insideAny(world.spawn), 'spawn is inside something solid');
@@ -46,6 +63,40 @@ test('every gate opening can be walked through from the road side into the campu
     moveWithCollision(p, 0, -8, R, world.colliders, world.bounds);
     assert.ok(p.z < -5.4, `opening at x=${x}: stopped at z=${p.z.toFixed(2)}`);
   }
+});
+
+test('both crossings on the boulevard join the carriageways to the paths on either side', () => {
+  for (const [north, south] of BOULEVARD.crossings) {
+    const z = (north + south) / 2;
+    for (const [fromX, toX] of [[-3.8, 13], [3.8, -15]]) {
+      const p = { x: fromX, z };
+      assert.ok(!insideAny(p), `start point at ${fromX}, ${z} is inside something`);
+      moveWithCollision(p, toX - fromX, 0, R, world.colliders, world.bounds);
+      assert.ok(Math.abs(p.x - toX) < 1e-6, `crossing at z=${z}: walking from x=${fromX} towards ${toX} stopped at x=${p.x.toFixed(2)}`);
+    }
+  }
+});
+
+test('both service roads lead off the first crossing', () => {
+  const [north, south] = BOULEVARD.crossings[0];
+  const z = (north + south) / 2;
+  for (const [fromX, toX] of [[3.8, 58], [-3.8, -68]]) {
+    const p = { x: fromX, z };
+    moveWithCollision(p, toX - fromX, 0, R, world.colliders, world.bounds);
+    assert.ok(Math.abs(p.x - toX) < 1e-6, `service road at z=${z}: walking to x=${toX} stopped at x=${p.x.toFixed(2)}`);
+  }
+});
+
+test('the first crossing is where OSM has the service roads', () => {
+  const east = toScene(6.5913891, 0.4695229); // where the east service road meets the boulevard
+  const [north, south] = BOULEVARD.crossings[0];
+  assert.ok(east.z > north && east.z < south, `OSM junction at z=${east.z.toFixed(1)}, crossing ${north}..${south}`);
+});
+
+test('the boulevard walls and median are split exactly at the crossings', () => {
+  assert.deepEqual(stretches(-0.2, -153, [[-34, -28], [-104, -98]]), [[-28, -0.2], [-98, -34], [-153, -104]]);
+  assert.deepEqual(stretches(-3.6, -153, [[-104, -98], [-34, -28]]), [[-28, -3.6], [-98, -34], [-153, -104]], 'order of crossings does not matter');
+  assert.deepEqual(stretches(-10, -50, [[-60, -40]]), [[-40, -10]], 'a crossing past the end cuts the stretch short');
 });
 
 test('the autowalk route runs from the road, through the gate, around the campus and back, without getting stuck', () => {

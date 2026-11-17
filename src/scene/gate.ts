@@ -1,14 +1,20 @@
-// The HTU main gate, guard houses, boundary wall and planted island — modelled on the reference photo.
+// The HTU main gate, guard houses, boundary wall and planted island — modelled on the gate and aerial photos.
+//
+// [photo] The gate is a roofed portal: a front and a back row of three pillars, a deep beam on each row
+// carrying a flat roof, and on the roof two white barrel vaults, one over each lane, running front to back.
+// From the road each vault end reads as an arch with a brown face inside a cream rim. Rounded haunches
+// where the beams meet the pillars, curved brackets under the overhanging beam ends, floodlights on top,
+// "HO TECHNICAL UNIVERSITY" in blue on the beam. The blue gates hang on the back row and fold inwards.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { boxes, canvasTexture, fitText, lambert, placed, seeded, single, type BoxSpec, type Placement } from './kit.ts';
+import { boxes, canvasTexture, fitText, lambert, placed, railingWalls, seeded, single, type BoxSpec, type Placement } from './kit.ts';
 import { GATE, GATEHOUSE, LANES, MEDIAN, OUTER_PILLAR_X, PED_OPENINGS, WALL } from './layout.ts';
 
 const CREAM = 0xe7e1d2; // [photo] gate, guard houses
-const WALL_WHITE = 0xefeae0; // [photo]
+const VAULT_BROWN = 0x7a5045; // [photo] the faces inside the arches
 const LETTER_BLUE = '#1d5fb4'; // [photo]
 const GATE_BLUE = '#2a6db8'; // [photo] gate leaves
-const RAIL_BROWN = '#6e4430'; // [photo] railings on the wall
+const WALL_WHITE = 0xefeae0; // [photo]
 
 export function buildGate(scene: THREE.Scene): void {
   buildFrame(scene);
@@ -18,29 +24,49 @@ export function buildGate(scene: THREE.Scene): void {
   buildMedian(scene);
 }
 
-/** Pillars, beam, rounded corners, the two arches, the name sign and the lamps. */
+/** Pillars, beams, roof, vaults, haunches, brackets, the name sign and the lamps. */
 function buildFrame(scene: THREE.Scene): void {
   const g = GATE;
   const top = g.clearHeight + g.beamHeight;
+  const rows = [0, g.canopy]; // back row on the wall line, front row towards the road
+  const pillarX = [-OUTER_PILLAR_X, 0, OUTER_PILLAR_X];
 
   // The pillars are the only part of the frame that reaches the ground, so the only solid part.
-  const pillars: BoxSpec[] = [-OUTER_PILLAR_X, 0, OUTER_PILLAR_X].map((x) => ({ x, z: 0, w: g.pillar, d: g.pillar, h: g.clearHeight }));
+  const pillars: BoxSpec[] = rows.flatMap((z) => pillarX.map((x) => ({ x, z, w: g.pillar, d: g.pillar, h: g.clearHeight })));
   scene.add(boxes('gate pillars', pillars, CREAM, { solid: true }));
 
-  // Beam + rounded corners under it + two shallow arches on top: one mesh, overhead, not solid.
-  const parts: THREE.BufferGeometry[] = [
-    new THREE.BoxGeometry(g.beamLength, g.beamHeight, g.beamDepth).translate(0, g.clearHeight + g.beamHeight / 2, 0).toNonIndexed(),
-  ];
-  for (const [west, east] of LANES) {
-    parts.push(extrude(fillet(west, g.clearHeight, g.haunch, 1), g.beamDepth));
-    parts.push(extrude(fillet(east, g.clearHeight, g.haunch, -1), g.beamDepth));
-  }
-  for (const cx of [-OUTER_PILLAR_X / 2, OUTER_PILLAR_X / 2]) {
-    parts.push(extrude(arch(cx, top, OUTER_PILLAR_X, g.archRise, g.archBand), 0.3));
-  }
-  scene.add(single('gate beam and arches', mergeGeometries(parts), lambert({ color: CREAM })));
+  // Everything overhead in cream is one mesh: roof slab, beams, side beams, haunches, brackets, vault shells.
+  const deep = g.canopy + g.beamDepth; // front face of the front beam to back face of the back beam
+  const midZ = g.canopy / 2;
+  const beamY = g.clearHeight + g.beamHeight / 2;
+  const parts: THREE.BufferGeometry[] = [cube(g.beamLength, 0.35, deep, 0, top - 0.175, midZ)];
+  for (const z of rows) parts.push(cube(g.beamLength, g.beamHeight, g.beamDepth, 0, beamY, z));
+  for (const x of pillarX) parts.push(cube(g.pillar, g.beamHeight, g.canopy, x, beamY, midZ)); // pillar to pillar, front to back
 
-  // "HO TECHNICAL UNIVERSITY" on both faces of the beam, drawn with the browser's own fonts.
+  const face = OUTER_PILLAR_X + g.pillar / 2; // outer face of the outer pillars
+  const reach = g.beamLength / 2 - face - 0.1;
+  for (const z of rows) {
+    for (const [west, east] of LANES) {
+      parts.push(extrude(fillet(west, g.clearHeight, g.haunch, g.haunch, 1), g.beamDepth, z));
+      parts.push(extrude(fillet(east, g.clearHeight, g.haunch, g.haunch, -1), g.beamDepth, z));
+    }
+    parts.push(extrude(fillet(face, g.clearHeight, reach, g.bracketDrop, 1), g.beamDepth, z));
+    parts.push(extrude(fillet(-face, g.clearHeight, reach, g.bracketDrop, -1), g.beamDepth, z));
+  }
+  const vaults = [-OUTER_PILLAR_X / 2, OUTER_PILLAR_X / 2];
+  for (const cx of vaults) parts.push(extrude(arch(cx, top, g.archChord, g.archRise, g.archBand), deep, midZ));
+  scene.add(single('gate frame and vaults', mergeGeometries(parts), lambert({ color: CREAM })));
+
+  // The brown faces closing both ends of each vault, set just inside the cream rim.
+  const ends: THREE.BufferGeometry[] = [];
+  for (const cx of vaults) {
+    const shape = archFace(cx, top, g.archChord, g.archRise, g.archBand);
+    ends.push(new THREE.ShapeGeometry(shape, 12).translate(0, 0, g.canopy + g.beamDepth / 2 - 0.06));
+    ends.push(new THREE.ShapeGeometry(shape, 12).rotateY(Math.PI).translate(0, 0, -g.beamDepth / 2 + 0.06)); // mirrors x, so the pair swaps
+  }
+  scene.add(single('gate vault ends', mergeGeometries(ends), lambert({ color: VAULT_BROWN })));
+
+  // "HO TECHNICAL UNIVERSITY" on the road face of the front beam and the campus face of the back beam.
   const sign = canvasTexture(2048, 128, (ctx) => {
     ctx.fillStyle = '#e9e3d4';
     ctx.fillRect(0, 0, 2048, 128);
@@ -49,19 +75,18 @@ function buildFrame(scene: THREE.Scene): void {
   if (sign) {
     const w = g.beamLength - 1.6;
     const h = g.beamHeight * 0.85;
-    const y = g.clearHeight + g.beamHeight / 2;
-    const front = new THREE.PlaneGeometry(w, h).translate(0, y, g.beamDepth / 2 + 0.01);
-    const back = new THREE.PlaneGeometry(w, h).rotateY(Math.PI).translate(0, y, -g.beamDepth / 2 - 0.01);
+    const front = new THREE.PlaneGeometry(w, h).translate(0, beamY, g.canopy + g.beamDepth / 2 + 0.01);
+    const back = new THREE.PlaneGeometry(w, h).rotateY(Math.PI).translate(0, beamY, -g.beamDepth / 2 - 0.01);
     scene.add(single('gate sign', mergeGeometries([front, back]), lambert({ map: sign })));
   }
 
-  // Floodlights on both ends of the beam.
+  // Floodlights on both ends of the front beam.
   const lamp = mergeGeometries([
     new THREE.BoxGeometry(0.08, 0.5, 0.08).translate(0, 0.25, 0),
     new THREE.BoxGeometry(0.45, 0.22, 0.32).translate(0, 0.55, 0.05),
   ]);
-  const ends: Placement[] = [-1, 1].map((s) => ({ x: s * (g.beamLength / 2 - 0.5), y: top, z: 0.1 }));
-  scene.add(placed('gate lamps', lamp, ends, 0x3a3a3a));
+  const lampSpots: Placement[] = [-1, 1].map((s) => ({ x: s * (g.beamLength / 2 - 0.5), y: top, z: g.canopy + 0.1 }));
+  scene.add(placed('gate lamps', lamp, lampSpots, 0x3a3a3a));
 }
 
 /** Blue barred gates, folded open into the campus: two per lane, one per pedestrian gate. */
@@ -120,43 +145,23 @@ function buildGatehouses(scene: THREE.Scene): void {
   scene.add(boxes('guard house doors', doors, 0xd9a441));
 }
 
-/** White wall with piers and brown railings, from each guard house outwards; short piers at the pedestrian gates. */
+/** White boundary wall with piers and brown railings, from each guard house outwards; tall piers at the pedestrian gates. */
 function buildWall(scene: THREE.Scene): void {
-  const w = WALL;
   const from = GATEHOUSE.innerX + GATEHOUSE.width; // outer side of each guard house
-  const len = w.reach - from;
-  const n = Math.round(len / w.pierEvery);
-  const step = len / n;
-  const bases: BoxSpec[] = [];
+  railingWalls(scene, 'wall', [
+    { from: [from, 0], to: [WALL.reach.east, 0] },
+    { from: [-from, 0], to: [-WALL.reach.west, 0] },
+  ], WALL);
+
   const piers: BoxSpec[] = [];
-  const panels: BoxSpec[] = [];
-  for (const side of [-1, 1]) {
-    bases.push({ x: side * (from + len / 2), z: 0, w: len, d: w.thickness, h: w.base });
-    for (let k = 0; k <= n; k++) {
-      piers.push({ x: side * (from + k * step), z: 0, w: 0.4, d: 0.4, h: w.base + w.rail + 0.15 });
-      if (k < n) panels.push({ x: side * (from + (k + 0.5) * step), z: 0, w: step - 0.4, d: 0.04, h: w.rail, y: w.base });
-    }
-  }
   for (const [west, east] of PED_OPENINGS) {
     const p = GATE.pedPier;
     for (const [a, b] of [[west - p, west], [east, east + p]]) piers.push({ x: (a + b) / 2, z: 0, w: b - a, d: 0.4, h: 2.4 });
   }
-  scene.add(boxes('wall base', bases, WALL_WHITE, { solid: true }));
-  scene.add(boxes('wall piers', piers, WALL_WHITE, { solid: true }));
-
-  const rail = canvasTexture(128, 64, (ctx) => {
-    ctx.fillStyle = RAIL_BROWN;
-    ctx.fillRect(0, 58, 128, 6);
-    for (let x = 3; x < 128; x += 12) {
-      const top = 64 - (34 + 26 * Math.sin((Math.PI * (x + 2)) / 128)); // pickets rise to an arch in the middle
-      ctx.fillRect(x, top, 5, 64 - top);
-    }
-  });
-  const railMaterial = rail ? lambert({ map: rail, alphaTest: 0.5, side: THREE.DoubleSide }) : lambert({ color: RAIL_BROWN });
-  scene.add(boxes('wall railings', panels, 0xffffff, { material: railMaterial }));
+  scene.add(boxes('pedestrian gate piers', piers, WALL_WHITE, { solid: true }));
 }
 
-/** Raised planted island in front of the centre pillar. The kerb is solid; the shrubs are decoration. */
+/** Raised planted island on the approach to the gate. The kerb is solid; the shrubs are decoration. */
 function buildMedian(scene: THREE.Scene): void {
   const m = MEDIAN;
   const len = m.endZ - m.startZ;
@@ -175,28 +180,57 @@ function buildMedian(scene: THREE.Scene): void {
 
 // ---- shapes ----
 
-function extrude(shape: THREE.Shape, depth: number): THREE.BufferGeometry {
-  return new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false, curveSegments: 10 }).translate(0, 0, -depth / 2);
+/** A box as a non-indexed geometry (so it merges with the extruded shapes), centred at (x, y, z). */
+function cube(w: number, h: number, d: number, x: number, y: number, z: number): THREE.BufferGeometry {
+  return new THREE.BoxGeometry(w, h, d).translate(x, y, z).toNonIndexed();
 }
 
-/** The rounded fill in the top corner of a lane, where the beam meets a pillar face. dir = +1 if the lane is east of the face. */
-function fillet(faceX: number, y: number, r: number, dir: 1 | -1): THREE.Shape {
+/** A shape in the x/y plane, extruded `depth` along z and centred on z = `atZ`. */
+function extrude(shape: THREE.Shape, depth: number, atZ = 0): THREE.BufferGeometry {
+  return new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false, curveSegments: 12 }).translate(0, 0, atZ - depth / 2);
+}
+
+/**
+ * The curved fill in a top corner, where a beam (underside at y) meets an upright face at faceX: it reaches
+ * rx along the beam and ry down the face. dir = +1 if the open side is east of the face.
+ * Round for the haunches over the lanes, long and shallow for the brackets under the beam ends.
+ */
+function fillet(faceX: number, y: number, rx: number, ry: number, dir: 1 | -1): THREE.Shape {
   const s = new THREE.Shape();
   s.moveTo(faceX, y);
-  s.lineTo(faceX + dir * r, y);
-  if (dir === 1) s.absarc(faceX + r, y - r, r, Math.PI / 2, Math.PI, false);
-  else s.absarc(faceX - r, y - r, r, Math.PI / 2, 0, true);
+  s.lineTo(faceX + dir * rx, y);
+  if (dir === 1) s.absellipse(faceX + rx, y - ry, rx, ry, Math.PI / 2, Math.PI, false);
+  else s.absellipse(faceX - rx, y - ry, rx, ry, Math.PI / 2, 0, true);
   s.lineTo(faceX, y);
   return s;
 }
 
-/** A shallow arch band standing on the beam: spans `chord`, rises `rise` above baseY. */
+/** Radius and centre height of the circle through both feet of a vault and its crown. */
+function vaultCircle(baseY: number, chord: number, rise: number): { r: number; cy: number; half: number } {
+  const r = (chord * chord) / 4 / (2 * rise) + rise / 2;
+  return { r, cy: baseY + rise - r, half: Math.asin(chord / 2 / r) };
+}
+
+/** The cross-section of a vault shell: a curved band standing on baseY, spanning `chord`, rising `rise`. */
 function arch(cx: number, baseY: number, chord: number, rise: number, band: number): THREE.Shape {
-  const r = (chord * chord) / 4 / (2 * rise) + rise / 2; // circle through both feet and the top
-  const cy = baseY + rise - r;
-  const half = Math.asin(chord / 2 / r);
+  const { r, cy, half } = vaultCircle(baseY, chord, rise);
   const s = new THREE.Shape();
   s.absarc(cx, cy, r, Math.PI / 2 - half, Math.PI / 2 + half, false); // outer edge
   s.absarc(cx, cy, r - band, Math.PI / 2 + half, Math.PI / 2 - half, true); // inner edge, back again
+  return s;
+}
+
+/**
+ * The face that closes a vault end: the part of the circle under the shell's inner edge that is above the
+ * roof. (The inner edge dips below the roof near the feet, so it is cut where it meets the roof.)
+ */
+function archFace(cx: number, baseY: number, chord: number, rise: number, band: number): THREE.Shape {
+  const { r, cy } = vaultCircle(baseY, chord, rise);
+  const ri = r - band;
+  const a = Math.acos((baseY - cy) / ri); // angle from upright where the inner edge meets the roof
+  const s = new THREE.Shape();
+  s.moveTo(cx + ri * Math.sin(a), baseY);
+  s.absarc(cx, cy, ri, Math.PI / 2 - a, Math.PI / 2 + a, false);
+  s.lineTo(cx + ri * Math.sin(a), baseY);
   return s;
 }

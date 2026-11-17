@@ -1,10 +1,10 @@
-// Builds the HTU Nogora entrance scene and tells the game what it needs to know about it.
+// Builds the HTU front campus and the Poly Road approach outside it, and tells the game what it needs to know about it.
 import * as THREE from 'three';
 import type { Rect } from './collision.ts';
 import type { Point } from './autopilot.ts';
 import { collidersFromScene } from './colliders.ts';
 import { buildGate } from './scene/gate.ts';
-import { buildNogora } from './scene/nogora.ts';
+import { buildApproach } from './scene/approach.ts';
 import { buildCampus } from './scene/campus.ts';
 import { flats, lambert, placed, type Placement } from './scene/kit.ts';
 import { BOUNDS } from './scene/layout.ts';
@@ -22,29 +22,49 @@ export interface WorldInfo {
 
 const SKY = 0xcfdfea;
 
-/** On the roadside walkway of Nogora road, a little west of the HTU entrance. [guess] */
-const SPAWN: Point = { x: -12, z: 17.8 };
+/** On the -x walkway of Poly Road, by the shops, 15 m short of Nogora Junction. [guess] */
+const SPAWN: Point = { x: 1.0, z: 142 };
 
 /**
- * In through the west lane and up the boulevard, across the median gap into the car park,
- * back down the east side and out through the east lane, then along Nogora road.
+ * Along Poly Road through the gate, up the boulevard, round the roundabout, back down to the first
+ * crossing, through the car park and out through the east pedestrian gate, up Gbalave Street and back,
+ * then along Poly Road to Nogora Junction, an arm of Wudake Avenue, and back to the start.
  */
 const ROUTE: Point[] = [
   SPAWN,
-  { x: -3.8, z: 16.5 },
+  { x: 2.5, z: 100 },
+  { x: -3.8, z: 52 },
   { x: -3.8, z: 4 },
-  { x: -3.8, z: -32 },
-  { x: 20, z: -30 },
-  { x: 3.8, z: -30 },
-  { x: 3.8, z: 4 },
-  { x: 12, z: 17.8 },
-  { x: 48, z: 17.8 },
-  { x: -48, z: 17.8 },
+  { x: -3.8, z: -80 },
+  { x: -3.8, z: -153 },
+  { x: -9, z: -160 },
+  { x: -9, z: -171 },
+  { x: 9, z: -171 },
+  { x: 9, z: -160 },
+  { x: 3.8, z: -153 },
+  { x: 3.8, z: -80 },
+  { x: 3.8, z: -72 },
+  { x: 12.9, z: -72 },
+  { x: 12.9, z: -8.6 },
+  { x: 24, z: -8.6 },
+  { x: 14, z: -8.6 },
+  { x: 12.9, z: -4 },
+  { x: 8.65, z: -3.5 },
+  { x: 8.65, z: 4.5 },
+  { x: 8.65, z: 50 },
+  { x: 20, z: 40.2 },
+  { x: 45, z: 19.3 },
+  { x: 20, z: 40.2 },
+  { x: 2.5, z: 60 },
+  { x: 6.5, z: 150 },
+  { x: 7.3, z: 156.9 },
+  { x: 21.5, z: 161.8 },
+  { x: 7.3, z: 156.9 },
 ];
 
 export function buildWorld(scene: THREE.Scene): WorldInfo {
   buildBackdrop(scene);
-  buildNogora(scene);
+  buildApproach(scene);
   buildGate(scene);
   buildCampus(scene);
   return {
@@ -58,7 +78,7 @@ export function buildWorld(scene: THREE.Scene): WorldInfo {
 /** Sky, haze, red laterite ground, and the hills that ring Ho. */
 function buildBackdrop(scene: THREE.Scene): void {
   scene.background = new THREE.Color(SKY);
-  scene.fog = new THREE.Fog(SKY, 60, 170);
+  scene.fog = new THREE.Fog(SKY, 70, 240);
   scene.add(flats('ground', [{ x: 0, z: 0, w: 700, d: 700 }], 0x9a5b2e, 0));
 
   // Far-off hills, left out of the fog so they read as hazy silhouettes above it. [guess] positions.

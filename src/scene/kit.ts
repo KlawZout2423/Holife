@@ -1,5 +1,6 @@
 // Small helpers for building the scene out of cheap, instanced shapes.
 import * as THREE from 'three';
+import type { Area, Point2 } from './layout.ts';
 
 /** One axis-aligned box. x/z = centre on the ground, w = size along x, d = along z, h = height, y = bottom. */
 export interface BoxSpec {
@@ -67,6 +68,12 @@ export function boxes(name: string, specs: readonly BoxSpec[], color: number, op
   return finish(mesh, name, opts);
 }
 
+/**
+ * Heights of the flat layers. The campus is big, so they are a couple of centimetres apart: closer layers
+ * flicker against each other when seen from the far end of the boulevard.
+ */
+export const LAYER = { lawn: 0.02, paving: 0.04, tarmac: 0.06, roundabout: 0.07, lines: 0.08 };
+
 /** Flat patches on the ground at height y. Keep layers about a centimetre apart so they don't flicker. */
 export function flats(name: string, specs: readonly FlatSpec[], color: number, y: number): THREE.InstancedMesh {
   const mesh = new THREE.InstancedMesh(UNIT_FLAT, lambert(), specs.length);
@@ -131,6 +138,178 @@ export function atlasPlane(w: number, h: number, u0: number, v0: number, u1: num
   const uv = g.getAttribute('uv') as THREE.BufferAttribute;
   for (let i = 0; i < uv.count; i++) uv.setXY(i, u0 + uv.getX(i) * (u1 - u0), v0 + uv.getY(i) * (v1 - v0));
   return g;
+}
+
+/** A flat patch covering an axis-aligned area. */
+export const areaFlat = (a: Area, color?: number): FlatSpec => ({
+  x: (a.minX + a.maxX) / 2, z: (a.minZ + a.maxZ) / 2, w: a.maxX - a.minX, d: a.maxZ - a.minZ, color,
+});
+
+/** A box standing on an axis-aligned area. */
+export const areaBox = (a: Area, h: number, y = 0, color?: number): BoxSpec => ({
+  x: (a.minX + a.maxX) / 2, z: (a.minZ + a.maxZ) / 2, w: a.maxX - a.minX, d: a.maxZ - a.minZ, h, y, color,
+});
+
+/** Grows (or shrinks, if negative) an area by `by` on every side. */
+export const grow = (a: Area, by: number): Area => ({ minX: a.minX - by, maxX: a.maxX + by, minZ: a.minZ - by, maxZ: a.maxZ + by });
+
+/**
+ * Two crossed boxes that stand in for a circle when blocking the player: exact at the four sides, a little
+ * generous at the diagonals, much closer than the circle's bounding square.
+ */
+export const roundFootprint = (x: number, z: number, r: number): BoxSpec[] => [
+  { x, z, w: 2 * r, d: 1.16 * r, h: 1 },
+  { x, z, w: 1.16 * r, d: 2 * r, h: 1 },
+];
+
+/** Invisible solid boxes: collision only, for round or odd shapes whose own bounding box would be too big. */
+export function blockers(name: string, specs: readonly BoxSpec[]): THREE.InstancedMesh {
+  const mesh = boxes(name, specs, 0x000000, { solid: true });
+  mesh.visible = false;
+  return mesh;
+}
+
+/**
+ * A roof over an area: a ridge along the longer side, sloping down to every side (hipped) or to the two
+ * long sides with upright triangles at the ends (gabled). Position and normal only, ready to merge.
+ */
+export function roof(a: Area, baseY: number, rise: number, hipped: boolean): THREE.BufferGeometry {
+  const w = a.maxX - a.minX;
+  const d = a.maxZ - a.minZ;
+  const cx = (a.minX + a.maxX) / 2;
+  const cz = (a.minZ + a.maxZ) / 2;
+  const top = baseY + rise;
+  const inset = hipped ? Math.min(w, d) / 2 : 0;
+  const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+  const nw = v(a.minX, baseY, a.minZ);
+  const ne = v(a.maxX, baseY, a.minZ);
+  const se = v(a.maxX, baseY, a.maxZ);
+  const sw = v(a.minX, baseY, a.maxZ);
+  const tris: THREE.Vector3[][] = [];
+  if (w >= d) {
+    const r0 = v(a.minX + inset, top, cz);
+    const r1 = v(a.maxX - inset, top, cz);
+    tris.push([nw, ne, r1], [nw, r1, r0], [sw, se, r1], [sw, r1, r0], [nw, sw, r0], [ne, se, r1]);
+  } else {
+    const r0 = v(cx, top, a.minZ + inset);
+    const r1 = v(cx, top, a.maxZ - inset);
+    tris.push([nw, sw, r1], [nw, r1, r0], [ne, se, r1], [ne, r1, r0], [nw, ne, r0], [sw, se, r1]);
+  }
+  // Wind every face so it faces away from the middle of the roof's base (that is, outwards).
+  const mid = v(cx, baseY, cz);
+  const n = new THREE.Vector3();
+  const e = new THREE.Vector3();
+  const out = new THREE.Vector3();
+  const pos: number[] = [];
+  for (const [p, q, r] of tris) {
+    n.subVectors(q, p).cross(e.subVectors(r, p));
+    out.set((p.x + q.x + r.x) / 3, (p.y + q.y + r.y) / 3, (p.z + q.z + r.z) / 3).sub(mid);
+    const [b, c] = n.dot(out) >= 0 ? [q, r] : [r, q];
+    pos.push(p.x, p.y, p.z, b.x, b.y, b.z, c.x, c.y, c.z);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.computeVertexNormals();
+  return g;
+}
+
+/**
+ * A flat road `width` wide at height y along a line of (x, z) points, mitred at the bends so it keeps its width
+ * through them. Faces up; position and normal only, ready to merge. Keep bends gentle: the mitre's point grows
+ * without limit as a bend doubles back.
+ */
+export function roadStrip(points: readonly Point2[], width: number, y: number): THREE.BufferGeometry {
+  // The unit normal of each segment, all on the same side of the road.
+  const normals = points.slice(1).map(([x1, z1], k): Point2 => {
+    const [x0, z0] = points[k];
+    const len = Math.hypot(x1 - x0, z1 - z0);
+    return [(z0 - z1) / len, (x1 - x0) / len];
+  });
+  // Centreline to edge at each point: half the width along the normal, or at a bend along the bisector of the
+  // two normals and 1 / cos(half the turn) as far (the mitre). Both are (n0 + n1) * (width / 2) / (1 + n0 · n1).
+  const across = points.map((_, k): Point2 => {
+    const [ax, az] = normals[Math.max(k - 1, 0)];
+    const [bx, bz] = normals[Math.min(k, normals.length - 1)];
+    const s = width / 2 / (1 + ax * bx + az * bz);
+    return [(ax + bx) * s, (az + bz) * s];
+  });
+  // Two triangles per segment, anticlockwise seen from above so they face up.
+  const pos: number[] = [];
+  for (let k = 1; k < points.length; k++) {
+    const [px, pz] = points[k - 1];
+    const [qx, qz] = points[k];
+    const [ux, uz] = across[k - 1];
+    const [vx, vz] = across[k];
+    pos.push(px + ux, y, pz + uz, qx + vx, y, qz + vz, px - ux, y, pz - uz);
+    pos.push(px - ux, y, pz - uz, qx + vx, y, qz + vz, qx - vx, y, qz - vz);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(pos.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3)); // (0, 1, 0)
+  return g;
+}
+
+/** One straight, axis-aligned stretch of wall, from (x0, z0) to (x1, z1). */
+export interface WallRun {
+  from: [number, number];
+  to: [number, number];
+}
+
+export interface WallStyle {
+  thickness: number;
+  base: number; // height of the solid lower wall
+  rail: number; // height of the railing on top
+  pierEvery: number;
+  pier: number; // pier width
+}
+
+const WALL_WHITE = 0xefeae0; // [photo]
+const RAIL_BROWN = '#6e4430'; // [photo] railings on the walls
+let railingMaterial: THREE.Material | null = null;
+
+/** Brown pickets that rise to a shallow arch in the middle of each panel. Shared by every railing. */
+function railings(): THREE.Material {
+  if (railingMaterial) return railingMaterial;
+  const tex = canvasTexture(128, 64, (ctx) => {
+    ctx.fillStyle = RAIL_BROWN;
+    ctx.fillRect(0, 58, 128, 6);
+    for (let x = 3; x < 128; x += 12) {
+      const top = 64 - (34 + 26 * Math.sin((Math.PI * (x + 2)) / 128));
+      ctx.fillRect(x, top, 5, 64 - top);
+    }
+  });
+  railingMaterial = tex ? lambert({ map: tex, alphaTest: 0.5, side: THREE.DoubleSide }) : lambert({ color: RAIL_BROWN });
+  return railingMaterial;
+}
+
+/**
+ * White walls with piers and brown railings along straight runs. The lower wall and the piers are solid.
+ * Three draw calls however many runs there are.
+ */
+export function railingWalls(scene: THREE.Scene, name: string, runs: readonly WallRun[], s: WallStyle): void {
+  const bases: BoxSpec[] = [];
+  const piers: BoxSpec[] = [];
+  const panels: BoxSpec[] = [];
+  for (const { from: [x0, z0], to: [x1, z1] } of runs) {
+    const alongX = z0 === z1;
+    const len = alongX ? Math.abs(x1 - x0) : Math.abs(z1 - z0);
+    if (len < 0.01) continue;
+    const dir = alongX ? Math.sign(x1 - x0) : Math.sign(z1 - z0);
+    const at = (t: number) => (alongX ? { x: x0 + dir * t, z: z0 } : { x: x0, z: z0 + dir * t });
+    const n = Math.max(1, Math.round(len / s.pierEvery));
+    const step = len / n;
+    bases.push({ ...at(len / 2), w: alongX ? len : s.thickness, d: alongX ? s.thickness : len, h: s.base });
+    for (let k = 0; k <= n; k++) {
+      piers.push({ ...at(k * step), w: s.pier, d: s.pier, h: s.base + s.rail + 0.15 });
+      if (k < n) {
+        const span = step - s.pier;
+        panels.push({ ...at((k + 0.5) * step), w: alongX ? span : 0.04, d: alongX ? 0.04 : span, h: s.rail, y: s.base });
+      }
+    }
+  }
+  scene.add(boxes(`${name} base`, bases, WALL_WHITE, { solid: true }));
+  scene.add(boxes(`${name} piers`, piers, WALL_WHITE, { solid: true }));
+  scene.add(boxes(`${name} railings`, panels, 0xffffff, { material: railings() }));
 }
 
 /** Repeatable pseudo-random numbers, so the scene is identical on every run (fair benchmarks). */
