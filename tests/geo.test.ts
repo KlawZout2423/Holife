@@ -17,10 +17,11 @@ test('Nogora Junction is 157 m out along Poly Road, 7 m to the +x side', () => {
   near(toScene(6.5930681, 0.4707629), 7.3, 156.9, 0.3, 'Nogora Junction');
 });
 
-test("the boulevard's carriageways in OSM end at the scene's roundabout", () => {
+test("the boulevard's carriageways in OSM end on the scene's roundabout", () => {
   const end = toScene(6.5907409, 0.468978);
   near(end, 4.4, -167.4, 0.3, 'inner end of the +x carriageway');
-  assert.ok(Math.abs(end.z - ROUNDABOUT.z) < 5, `roundabout at ${ROUNDABOUT.z}, OSM end at ${end.z.toFixed(1)}`);
+  const d = Math.hypot(end.x, end.z - ROUNDABOUT.z);
+  assert.ok(d > ROUNDABOUT.island && d < ROUNDABOUT.road, `OSM end ${d.toFixed(1)} m from the roundabout's middle`);
 });
 
 test('real north points out of the campus and to the +x side, 110.6 m per 0.001°', () => {

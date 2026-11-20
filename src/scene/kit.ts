@@ -32,6 +32,24 @@ export interface Placement {
   color?: number;
 }
 
+/**
+ * One place to sit (WorldInfo.seats): x, z under the sitter's hips, y the top of the seat, and yaw the player
+ * group's rotation.y while seated. The group's front is local -Z, so facing (fx, fz) is atan2(-fx, -fz) and
+ * facing +Z is PI.
+ */
+export interface Seat {
+  x: number;
+  z: number;
+  y: number;
+  yaw: number;
+}
+
+/** Hangs places to sit on a mesh; world.ts collects every mesh's `userData.seats` into WorldInfo.seats. */
+export function withSeats<T extends THREE.Object3D>(obj: T, seats: readonly Seat[]): T {
+  obj.userData.seats = [...((obj.userData.seats as Seat[] | undefined) ?? []), ...seats];
+  return obj;
+}
+
 export interface Options {
   /** The player collides with it (only for things that reach the ground). */
   solid?: boolean;
@@ -72,7 +90,28 @@ export function boxes(name: string, specs: readonly BoxSpec[], color: number, op
  * Heights of the flat layers. The campus is big, so they are a couple of centimetres apart: closer layers
  * flicker against each other when seen from the far end of the boulevard.
  */
-export const LAYER = { lawn: 0.02, paving: 0.04, tarmac: 0.06, roundabout: 0.07, lines: 0.08 };
+export const LAYER = { lawn: 0.02, earth: 0.03, paving: 0.04, concrete: 0.05, tarmac: 0.06, roundabout: 0.07, lines: 0.08 };
+
+/**
+ * A flat polygon lying on the ground at height y, facing up: a ring [x0, z0, x1, z1, ...] of any winding.
+ * Position and normal only, ready to merge.
+ */
+export function flatRing(ring: readonly number[], y: number): THREE.BufferGeometry {
+  const contour: THREE.Vector2[] = [];
+  for (let i = 0; i < ring.length; i += 2) contour.push(new THREE.Vector2(ring[i], ring[i + 1]));
+  const pos: number[] = [];
+  for (const [a, b, c] of THREE.ShapeUtils.triangulateShape(contour, [])) {
+    const [p, q, r] = [contour[a], contour[b], contour[c]];
+    // The y part of (q - p) × (r - p) is -(this), so the triangle faces up exactly when this is negative.
+    const up = (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x) < 0;
+    const [s, t] = up ? [q, r] : [r, q];
+    pos.push(p.x, y, p.y, s.x, y, s.y, t.x, y, t.y);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(pos.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
+  return g;
+}
 
 /** Flat patches on the ground at height y. Keep layers about a centimetre apart so they don't flicker. */
 export function flats(name: string, specs: readonly FlatSpec[], color: number, y: number): THREE.InstancedMesh {

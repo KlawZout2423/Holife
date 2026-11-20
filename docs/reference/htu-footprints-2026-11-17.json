@@ -1,0 +1,78 @@
+{
+  "_meta": {
+    "place": "Ho Technical University (HTU), Poly Road, Ho, Volta Region",
+    "source": "OpenStreetMap building footprints + Google Maps satellite (Nov 2026)",
+    "origin": { "lat": 6.5900, "lon": 0.4680, "note": "x = metres east of origin, y = metres north of origin" },
+    "fields": "x,y = footprint centre (m); w = length along rotation axis (m); d = depth (m); rot = degrees CCW from east; levels = storeys if known",
+    "accuracy": "Positions about ±3 m. Sizes from OSM outlines. null = not captured; check against satellite."
+  },
+  "roads": [
+    { "name": "Poly Road", "note": "Main diagonal road SW-NE through campus; splits academic side (west) from Auditorium/Octagon side (east)" },
+    { "name": "Wudake Ave", "note": "Runs N-S east of campus, meets Poly Rd at Nogorah Junction (~x 250, y 340)" },
+    { "name": "Ho-Adidome Rd", "note": "Wide paved road further east (~x 500+)" }
+  ],
+  "academic": [
+    { "id": "afese_block", "name": "Afese Block", "x": -18, "y": 110, "w": 73, "d": 30, "rot": 0, "levels": 2 },
+    { "id": "ar_block", "name": "AR Block", "x": -29, "y": 205, "w": null, "d": null, "rot": 0, "levels": 3 },
+    { "id": "fablab_ae", "name": "Fablab / AE Block", "x": 10, "y": 71, "w": 44, "d": 13, "rot": 0, "levels": 2 },
+    { "id": "sogs", "name": "School of Graduate Studies (S.O.G.S)", "x": -18, "y": 44, "w": 14, "d": 22, "rot": 0, "levels": null },
+    { "id": "electrical", "name": "Electrical Department", "x": -55, "y": -18, "w": 44, "d": 21, "rot": 0, "levels": null },
+    { "id": "carpentry", "name": "Carpentry & Joinery Section", "x": -4, "y": -14, "w": 40, "d": 12, "rot": 0, "levels": null },
+    { "id": "automobile", "name": "Automobile Department", "x": 77, "y": 11, "w": 72, "d": 15, "rot": 55, "levels": null },
+    { "id": "amatrol_lab", "name": "Amatrol Lab", "x": 111, "y": -11, "w": 75, "d": 25, "rot": 54, "levels": null },
+    { "id": "avic_lab", "name": "Avic Lab", "x": 70, "y": -21, "w": 9, "d": 9, "rot": 56, "levels": null },
+    { "id": "star_c", "name": "Star C", "x": 56, "y": 40, "w": 47, "d": 12, "rot": 55, "levels": null },
+    { "id": "octagon", "name": "The Octagon (IT Department)", "x": 186, "y": 27, "w": 43, "d": 42, "rot": 58, "levels": 1, "shape": "octagon" },
+    { "id": "fad_block", "name": "FAD Block", "x": -418, "y": 5, "w": 21, "d": 46, "rot": 0, "levels": null }
+  ],
+  "unnamed_academic_blocks": [
+    { "x": -65, "y": 62, "w": 63, "d": 42, "rot": 0, "osm": "commercial" },
+    { "x": -59, "y": 20, "w": 54, "d": 21, "rot": 0, "osm": "commercial" },
+    { "x": -78, "y": 38, "w": 17, "d": 12, "rot": 4, "osm": "commercial" },
+    { "x": -95, "y": 34, "w": 7, "d": 28, "rot": 1, "osm": "commercial" },
+    { "x": -1, "y": 16, "w": 47, "d": 12, "rot": 0, "osm": "building" },
+    { "x": -88, "y": 104, "w": 29, "d": 9, "rot": 1, "osm": "industrial" },
+    { "x": -87, "y": 115, "w": 21, "d": 6, "rot": 0, "osm": "office" },
+    { "x": -82, "y": 144, "w": 14, "d": 14, "rot": 2, "osm": "university" },
+    { "x": -42, "y": 136, "w": 18, "d": 7, "rot": 1, "osm": "shed" }
+  ],
+  "admin_and_services": [
+    { "id": "afeti_auditorium", "name": "G. M. Afeti Auditorium", "x": 255, "y": 164, "w": 106, "d": 40, "rot": 26, "levels": null, "note": "Google's 'Ho Technical University' pin is here (main/admin side, east of Poly Rd)" },
+    { "id": "e_library", "name": "E-Library", "x": 43, "y": 188, "w": 42, "d": 10, "rot": 0, "levels": null },
+    { "id": "discussion_area", "name": "Discussion Area", "x": 37, "y": 172, "w": 27, "d": 18, "rot": 0, "levels": null },
+    { "id": "reading_room", "name": "HTU Reading Room", "x": 85, "y": 175, "w": null, "d": null, "rot": 0, "levels": null },
+    { "id": "student_loan", "name": "Student Loan Office", "x": 99, "y": 161, "w": null, "d": null, "rot": 0, "levels": null },
+    { "id": "gcb_bank", "name": "GCB Bank", "x": 115, "y": 172, "w": null, "d": null, "rot": 0, "levels": null },
+    { "id": "zenith_bank", "name": "Zenith Bank", "x": 100, "y": 190, "w": null, "d": null, "rot": 0, "levels": null },
+    { "id": "clinic", "name": "HTU Clinic", "x": -268, "y": 184, "w": null, "d": null, "rot": 0, "levels": 1 },
+    { "id": "radio", "name": "Volta Premier 98.1 FM", "x": -81, "y": -92, "w": 11, "d": 19, "rot": 3, "levels": 1 },
+    { "id": "taxi_rank", "name": "HTU Taxi Rank", "x": 87, "y": 63, "w": 10, "d": 5, "rot": 53, "levels": 1, "note": "Beside Poly Rd" },
+    { "id": "mosque", "name": "Campus Mosque", "x": -7, "y": -31, "w": 14, "d": 4, "rot": 0, "levels": 1 },
+    { "id": "aog_ministry", "name": "Assemblies of God Campus Ministry", "x": 149, "y": -194, "w": 13, "d": 26, "rot": 49, "levels": null }
+  ],
+  "student_life": [
+    { "id": "acolatse_hall", "name": "Acolatse Hall", "x": -222, "y": -63, "w": 59, "d": 50, "rot": 0, "levels": 2, "type": "hall" },
+    { "id": "acolatse_annex", "name": "Acolatse Hall (annex)", "x": -258, "y": -56, "w": 9, "d": 12, "rot": 0, "levels": null, "type": "hall" },
+    { "id": "vodzi_hall", "name": "Vodzi Hall", "x": -58, "y": -71, "w": 41, "d": 12, "rot": 8, "levels": 2, "type": "hall" },
+    { "id": "dorm_a", "name": "Dormitory block", "x": -98, "y": -70, "w": 17, "d": 18, "rot": 8, "levels": null, "type": "hall" },
+    { "id": "dorm_b", "name": "Dormitory block", "x": -31, "y": -74, "w": 8, "d": 30, "rot": 9, "levels": null, "type": "hall" },
+    { "id": "src_jcr", "name": "SRC JCR", "x": -152, "y": -73, "w": 32, "d": 40, "rot": 3, "levels": 1, "type": "common_room" },
+    { "id": "mummys_kitchen", "name": "Mummy's Kitchen", "x": -129, "y": -3, "w": 18, "d": 14, "rot": 0, "levels": 1, "type": "food" },
+    { "id": "ho_poly_park", "name": "Ho Poly Park (sports field)", "x": -249, "y": 32, "w": 123, "d": 75, "rot": 1, "levels": 0, "type": "pitch" }
+  ],
+  "staff_housing": [
+    { "x": -135, "y": 70, "w": 15, "d": 14, "rot": 0, "type": "bungalow" },
+    { "x": -151, "y": 71, "w": 7, "d": 15, "rot": 2, "type": "bungalow" },
+    { "x": -147, "y": 132, "w": 7, "d": 9, "rot": 1, "type": "semi_detached" },
+    { "x": -226, "y": 188, "w": 7, "d": 5, "rot": 1, "type": "bungalow" }
+  ],
+  "off_campus_nearby": [
+    { "name": "Private hostel cluster (Mawuli, Cambridge, Jimfugah, HTU Private Hostels)", "x": 150, "y": -200, "note": "South-east of campus; Private Hostel at (335,-241) is 2 storeys, 17x51 m" },
+    { "name": "Melcom", "x": 110, "y": -215 },
+    { "name": "Nogorah Junction + hostels (Roseland, Nogora, Ananda Guest House)", "x": 250, "y": 340 },
+    { "name": "Rental of Hostels / Volta Vicharles Hotel", "x": -150, "y": 340 },
+    { "name": "Daa Eli Chop Bar", "x": -48, "y": 285 },
+    { "name": "Hot Pot (fast food)", "x": 223, "y": 272 },
+    { "name": "Backyard Gob3 / Obolo & Sons / SelfBoss Repairs", "x": 205, "y": -60 }
+  ]
+}

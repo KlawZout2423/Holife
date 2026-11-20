@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Ho Life — Prototype 004</title>
+  <title>Ho Life — Prototype 007</title>
   <style>
     html, body { margin: 0; height: 100%; overflow: hidden; background: #000; }
     canvas { display: block; }
@@ -14,16 +14,33 @@
       white-space: pre; pointer-events: none;
     }
     #help {
-      position: fixed; bottom: 8px; left: 8px;
-      font: 12px/1.5 system-ui, sans-serif; color: #fff;
-      background: rgba(0, 0, 0, .45); padding: 6px 8px; border-radius: 4px;
-      pointer-events: none;
+      position: fixed; bottom: 10px; left: 50%; transform: translateX(-50%);
+      font: 12px/1.5 system-ui, -apple-system, sans-serif; color: rgba(255,255,255,0.85);
+      background: rgba(0, 0, 0, .55); padding: 5px 12px; border-radius: 4px;
+      pointer-events: none; white-space: nowrap;
+    }
+    #hint, #prompt, #gait {
+      position: fixed; left: 50%; transform: translateX(-50%);
+      font: 14px/1.4 system-ui, sans-serif; color: #fff;
+      background: rgba(0, 0, 0, .55); padding: 6px 12px; border-radius: 6px;
+      pointer-events: none; white-space: nowrap;
+    }
+    #hint { top: 12px; }
+    #prompt { bottom: 22%; font-size: 16px; }
+    #gait { bottom: 8px; font-size: 12px; }
+    kbd {
+      display: inline-block; min-width: 1.2em; padding: 0 5px; margin-right: 6px; text-align: center;
+      font: bold 13px/1.6 system-ui, sans-serif; color: #111; background: #f2f2f2; border-radius: 4px;
+      box-shadow: 0 2px 0 #999;
     }
   </style>
 </head>
 <body>
   <div id="hud">loading…</div>
-  <div id="help">WASD / arrows: walk · Shift: run · Q / E: turn camera</div>
+  <div id="hint">Click to look around with the mouse · scroll to zoom</div>
+  <div id="prompt" style="display: none"></div>
+  <div id="gait" style="display: none">Walking (Caps Lock)</div>
+  <div id="help">WASD / Right-click: move · Shift: sprint · Caps Lock: walk · Mouse: look · Wheel: zoom · F: sit / stand</div>
   <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

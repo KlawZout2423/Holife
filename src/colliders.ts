@@ -34,3 +34,16 @@ export function collidersFromScene(root: THREE.Object3D): Rect[] {
   });
   return out;
 }
+
+/**
+ * Outlines at any angle that block the player: every `userData.solidRings` (a list of rings, in world
+ * coordinates, on a mesh that is not moved) under `root`. walls.ts turns them into wall segments.
+ */
+export function ringsFromScene(root: THREE.Object3D): number[][] {
+  const out: number[][] = [];
+  root.traverse((obj) => {
+    const rings = obj.userData.solidRings as number[][] | undefined;
+    if (rings) out.push(...rings);
+  });
+  return out;
+}

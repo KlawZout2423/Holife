@@ -28,22 +28,35 @@ export function logDeviceInfo(renderer: THREE.WebGLRenderer): void {
 // The console line covers five readings (about 5 s); its worst frame and stall count are over all five.
 const log = { readings: 0, worstMs: 0, stalls: 0, hidden: false };
 
+export interface NetHudInfo {
+  connected: boolean;
+  pingMs: number;
+  playerCount: number;
+}
+
 /**
  * Call once per frame with the REAL time since the last frame (not the game's capped step),
  * so pauses show up. Updates the on-screen counter about once a second.
  */
-export function updateHud(realSeconds: number, renderer: THREE.WebGLRenderer): void {
+export function updateHud(realSeconds: number, renderer: THREE.WebGLRenderer, net?: NetHudInfo): void {
   const r = stats.push(realSeconds);
   if (!r) return;
 
   const info = renderer.info.render;
   const heap = mem ? `${(mem.usedJSHeapSize / 1048576).toFixed(0)} MB` : 'n/a (Chrome/Edge only)';
   const canvas = renderer.domElement;
+  const netLine = net
+    ? net.connected
+      ? `Online: ${net.playerCount} player${net.playerCount === 1 ? '' : 's'} (${net.pingMs} ms)\n`
+      : `Online: connecting...\n`
+    : '';
+
   el.textContent =
     `FPS ${r.fps.toFixed(0)}   (10 s low ${r.low10.toFixed(0)})\n` +
     `frame ${r.avgMs.toFixed(1)} ms   (worst ${r.worstMs.toFixed(0)} ms)\n` +
     `draw calls ${info.calls}   triangles ${info.triangles}\n` +
     `JS heap ${heap}\n` +
+    netLine +
     `${canvas.width}x${canvas.height} @ ${renderer.getPixelRatio()}x\n` +
     gpuLabel;
 

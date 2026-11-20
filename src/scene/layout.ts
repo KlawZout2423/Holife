@@ -90,8 +90,11 @@ export const BOULEVARD = {
   end: -153, // where the median stops, at the roundabout
 };
 
-/** The taxi-rank roundabout at the end of the boulevard. [map] position; [photo] kerbed island with hedge and a street light. */
-export const ROUNDABOUT = { z: -165, road: 14, island: 5, armWidth: 8 };
+/**
+ * The taxi-rank roundabout at the end of the boulevard. [osm] the ring road's centreline is a circle of radius 8.3
+ * round (-0.4, -174.2); [photo] kerbed island with a hedge and a street light; [guess] the island's size.
+ */
+export const ROUNDABOUT = { z: -174, road: 12, island: 5 };
 
 /** West of the boulevard. */
 export const WEST = {
@@ -109,10 +112,6 @@ export const WEST = {
   /** F. O. Kwami Block, main administration (map no. 2), joined on behind the auditorium. [map] place, [guess] size. */
   admin: { minX: -66, maxX: -42, minZ: -38, maxZ: -20 } as Area,
   adminHeight: 12,
-  /** [map] the taxi rank: a gravel lot with a shelter, by the roundabout. */
-  taxiRank: { minX: -36, maxX: -18, minZ: -184, maxZ: -171 } as Area,
-  /** Computer Science block, "the octagon" / ICT lab (map no. 8): a cross shape. [map] place, [guess] size. */
-  ict: { x: -52, z: -183, arm: 24, width: 9 },
 };
 
 /** East of the boulevard. */
@@ -146,13 +145,75 @@ export const APPROACH = {
   road: [[0, 54], [7.3, 156.9], [10.2, 262.4]] as Point2[], // [osm] Poly Road: merge -> Nogora Junction -> on
   roadWidth: 7.5, // [osm] width tag on Poly Street
   junction: { x: 7.3, z: 156.9 }, // [osm] Nogora Junction (Google: Nogorah), crossroads with Wudake Avenue
-  gbalave: [[0.1, 56.8], [73.1, -4.2], [153.8, -77.5]] as Point2[], // [osm] Gbalave Street, towards SSNIT
-  wudakeNW: [[7.3, 156.9], [66.8, 177.4], [108.4, 191.7]] as Point2[], // [osm]
-  wudakeS: [[7.3, 156.9], [-31.5, 143.5], [-59.9, 121.6], [-107.8, 78.7]] as Point2[], // [osm] unnamed in OSM; Google: Wudake Ave
+  /** [osm] Gbalave Street, towards SSNIT, along the campus's +x side; straightened between the first three points. */
+  gbalave: [[0.1, 56.8], [73.1, -4.2], [153.8, -77.5], [178.3, -88.8], [220, -106.5], [238.8, -114.6], [297.4, -138.4], [315.1, -145.1], [473.2, -208.4], [536.7, -235.6]] as Point2[],
+  wudakeNW: [[7.3, 156.9], [66.8, 177.4], [108.4, 191.7], [161.2, 204.7]] as Point2[], // [osm]
+  /** [osm] unnamed in OSM (Google: Wudake Ave): round the -x side of the campus, past the octagon. */
+  wudakeS: [[7.3, 156.9], [-31.5, 143.5], [-59.9, 121.6], [-107.8, 78.7], [-133.2, 54.3], [-151.3, 32.1], [-151.9, 20.4], [-151.5, 0.1], [-155.5, -149.9]] as Point2[],
   sideRoadWidth: 6.5, // [guess]
   shoulder: 2.5, // [guess] packed earth either side of every road
   shopStrip: { fromZ: 95, toZ: 147, depth: 6 }, // [satellite] shopfronts between Poly Road and Wudake Ave
 };
 
-/** Where the player can walk: Nogora Junction in the south/outwards, the taxi rank and the octagon in the north. */
-export const BOUNDS = { minX: -70, maxX: 60, minZ: -185, maxZ: 175 };
+/**
+ * Street life round Poly Road (Prototype 006, "More of Ho"): vendors, gutters, electricity poles and the walls
+ * round people's houses. [guess] all of it, from how Ghanaian roadsides and university gates usually look; none of
+ * it is checked against Poly Road itself yet. Positions are found by code (market.ts, compounds.ts): these are the
+ * rules it follows.
+ */
+export const STREET = {
+  /**
+   * Where vendors set up, as stretches of road side: `front` is how far behind the road's edge their fronts
+   * stand (behind the walkway), `side` -1 for the -x side, +1 for the +x side.
+   */
+  market: [
+    { name: 'gate', fromZ: 5, toZ: 53, side: -1, frontX: -10.9 }, // behind the walkway out of the -x pedestrian gate
+    { name: 'poly east', fromZ: 58, toZ: 152, side: 1 }, // +x side of Poly Road, behind its earth walkway
+    { name: 'poly west', fromZ: 57, toZ: 94, side: -1 }, // -x side, short of the shop strip (houses leave little room)
+  ] as { name: string; fromZ: number; toZ: number; side: -1 | 1; frontX?: number }[],
+  /** Open concrete gutter just off the tarmac: channel width, kerb width, and slab crossings this wide. */
+  drain: { width: 0.6, lip: 0.12, offset: 0.4, slab: 1.3 },
+  /** Concrete electricity poles on the +x side of Poly Road: spacing, height, distance outside the tarmac. */
+  poles: { every: 34, height: 9, offset: 2.2, sag: 0.7 },
+  /** Walls round houses in town: how far out from the house (tried in turn), height, thickness, gate opening. */
+  compound: { margins: [3, 2.3, 1.7], height: 2.0, thickness: 0.2, gate: 3.0, smallGate: 1.4, maxArea: 450 },
+};
+
+/** Where the player can walk: from Nogora Junction (outwards) to the halls and the FAD Block (far in), and from the
+ * road round the octagon's side of the campus to the clinic on the other. Past the ends of the front wall it is open. */
+export const BOUNDS = { minX: -180, maxX: 420, minZ: -600, maxZ: 175 };
+
+/**
+ * The rest of the campus and the town round it: buildings from OpenStreetMap outlines (osmData.ts, made by
+ * tools/osm-extract.ts). [osm] outlines, names, storeys where tagged; [list] the footprint list of 2026-11-17
+ * (docs/reference/htu-footprints-2026-11-17.json), which names some outlines OSM leaves unnamed; [guess] the rest.
+ */
+export const FOOTPRINTS = {
+  storey: 3.2, // [guess] floor to floor
+  parapet: 0.5, // [guess] slab and parapet above the top floor
+  /** [guess] storeys where neither OSM nor the list says: two for outlines bigger than this many m², else one. */
+  twoStoreysFrom: { campus: 450, town: 300 },
+  /** An outline closer than this to anything solid built by hand is left out: the hand-built version wins. */
+  margin: 1.5,
+  /** [list] names and storeys for OSM outlines (by OSM way id) that do not carry them. */
+  fromList: {
+    517495029: { name: 'Vodzi Hall', levels: 2 },
+    492862954: { name: 'Dormitory block' },
+    517495031: { name: 'Dormitory block' },
+    1148075922: { name: 'Student Loan Office' },
+    1148075923: { name: 'GCB Bank' },
+    1148075920: { name: 'Zenith Bank' },
+    1331660928: { name: 'Campus Mosque', levels: 1 },
+    1149589333: { name: 'Assemblies of God Campus Ministry' },
+    1332494117: { name: 'Taxi Rank', levels: 1 },
+    314562254: { name: 'The Octagon (IT Department)' },
+    517496171: { levels: 1 },
+    1204253738: { levels: 1 },
+  } as Record<number, { name?: string; levels?: number }>,
+};
+
+/** The octagon (OSM way 314562254): an octagonal hall [map] where the four arms of the cross meet. [guess] heights. */
+export const OCTAGON = { id: 314562254, hallRadius: 9.5, hallHeight: 7.5, roofRise: 3 };
+
+/** [osm] the taxi rank shelter is at x 7.2..12.1, z -201..-190.6, another block just past it on +x; [guess] taxis waiting on its -x side. */
+export const TAXIS: Point2[] = [[3.8, -191.5], [3.8, -197], [3.8, -202.5]];

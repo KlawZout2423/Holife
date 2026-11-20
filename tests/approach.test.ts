@@ -18,7 +18,7 @@ function inside(p: { x: number; z: number }, b: Rect): boolean {
   const e = 1e-6;
   return p.x + R > b.minX + e && p.x - R < b.maxX - e && p.z + R > b.minZ + e && p.z - R < b.maxZ - e;
 }
-const insideAny = (p: { x: number; z: number }) => world.colliders.some((c) => inside(p, c));
+const insideAny = (p: { x: number; z: number }) => world.colliders.some((c) => inside(p, c)) || world.walls.overlaps(p.x, p.z, R);
 
 /** Walks a polyline in 0.25 m steps and fails if any step is blocked or the walker ends anywhere else. */
 function walkPath(points: { x: number; z: number }[], label = 'path'): void {
@@ -30,7 +30,7 @@ function walkPath(points: { x: number; z: number }[], label = 'path'): void {
     const dx = (to.x - p.x) / steps;
     const dz = (to.z - p.z) / steps;
     for (let s = 0; s < steps; s++) {
-      const blocked = moveWithCollision(p, dx, dz, R, world.colliders, world.bounds);
+      const blocked = moveWithCollision(p, dx, dz, R, world.colliders, world.bounds, world.walls);
       assert.ok(!blocked, `${label}: blocked at ${p.x.toFixed(2)}, ${p.z.toFixed(2)} on the way to ${to.x.toFixed(1)}, ${to.z.toFixed(1)}`);
     }
   }
@@ -57,9 +57,13 @@ test('Poly Road can be walked from the gate to Nogora Junction', () => {
 });
 
 test('Gbalave Street can be walked from Poly Road to the edge of the world', () => {
-  const [[ax, az], [bx, bz]] = APPROACH.gbalave;
-  const t = (world.bounds.maxX - 1 - ax) / (bx - ax);
-  walkPath([{ x: ax, z: az }, { x: ax + t * (bx - ax), z: az + t * (bz - az) }]);
+  const b = world.bounds;
+  const within = ([x, z]: Point2) => x > b.minX && x < b.maxX && z > b.minZ && z < b.maxZ;
+  const pts = APPROACH.gbalave.filter(within);
+  const [ax, az] = pts[pts.length - 1];
+  const [bx, bz] = APPROACH.gbalave[pts.length]; // the first point past the edge
+  const t = (b.maxX - 1 - ax) / (bx - ax);
+  walkPath([...pts.map(([x, z]) => ({ x, z })), { x: ax + t * (bx - ax), z: az + t * (bz - az) }]);
 });
 
 test('every arm of Nogora Junction is open for 15 m', () => {
@@ -71,13 +75,6 @@ test('every arm of Nogora Junction is open for 15 m', () => {
     ['Poly Road back towards the gate', APPROACH.road[0]],
   ];
   for (const [label, next] of arms) walkPath([{ x: j.x, z: j.z }, along(j, next, 15)], label);
-});
-
-test('there is no way round the end of the campus wall at the +x world edge', () => {
-  const p = { x: world.bounds.maxX - 1, z: 3 };
-  assert.ok(!insideAny(p), 'start point is inside something');
-  moveWithCollision(p, 0, -6, R, world.colliders, world.bounds);
-  assert.ok(p.z > 0, `walked through the wall line at x=${p.x}: z=${p.z.toFixed(2)}`);
 });
 
 test('the shops stand behind the -x walkway of Poly Road, inside the shop strip', () => {

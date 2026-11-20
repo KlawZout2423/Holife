@@ -1,10 +1,14 @@
 // Lightweight player collision on the ground plane (x/z). No physics engine.
 //
-// Buildings are axis-aligned boxes (they are never rotated), so each one is a rectangle
-// on the ground. The player is a square of half-size `radius`. Movement is done one axis
-// at a time: X first, then Z. That gives wall sliding for free (a diagonal move into a
-// wall loses only the blocked axis), and because each axis is swept against every box
-// "ahead" of the player, even a huge step cannot tunnel through a thin wall.
+// Most solids are axis-aligned boxes (never rotated), so each one is a rectangle on the
+// ground. The player is a square of half-size `radius`. Movement is done one axis at a
+// time: X first, then Z. That gives wall sliding for free (a diagonal move into a wall
+// loses only the blocked axis), and because each axis is swept against every box "ahead"
+// of the player, even a huge step cannot tunnel through a thin wall.
+//
+// Building outlines at other angles are rings of wall segments (walls.ts). Against those
+// the player is a circle of the same radius, pushed back out after each box sweep.
+import type { Walls } from './walls.ts';
 
 /** A rectangle on the ground: x/z extents in metres. */
 export interface Rect {
@@ -53,8 +57,12 @@ function sweepZ(x: number, z: number, dz: number, r: number, boxes: readonly Rec
 }
 
 /**
- * Moves `pos` by (dx, dz), stopping at buildings and at the world edge, sliding along both.
+ * Moves  by (dx, dz), stopping at buildings and at the world edge, sliding along both.
  * Mutates pos.x / pos.z only. Returns true if any part of the move was blocked.
+ *
+ * With `walls`, the move is cut into steps of at most half the radius; each step sweeps the boxes,
+ * then pushes the player out of any wall it touches. A step that would still end inside something
+ * (a push into a box, or a tight corner that does not settle) is undone and the move stops there.
  */
 export function moveWithCollision(
   pos: GroundPosition,
@@ -63,12 +71,26 @@ export function moveWithCollision(
   radius: number,
   boxes: readonly Rect[],
   bounds: Rect,
+  walls?: Walls,
 ): boolean {
   const wantX = pos.x + dx;
   const wantZ = pos.z + dz;
 
-  pos.x = clamp(sweepX(pos.x, pos.z, dx, radius, boxes), bounds.minX, bounds.maxX);
-  pos.z = clamp(sweepZ(pos.x, pos.z, dz, radius, boxes), bounds.minZ, bounds.maxZ);
+  const steps = walls ? Math.max(1, Math.ceil(Math.hypot(dx, dz) / (radius * 0.5))) : 1;
+  for (let k = 0; k < steps; k++) {
+    const fromX = pos.x;
+    const fromZ = pos.z;
+    pos.x = clamp(sweepX(pos.x, pos.z, dx / steps, radius, boxes), bounds.minX, bounds.maxX);
+    pos.z = clamp(sweepZ(pos.x, pos.z, dz / steps, radius, boxes), bounds.minZ, bounds.maxZ);
+    if (!walls || !walls.pushOut(pos, radius)) continue;
+    pos.x = clamp(pos.x, bounds.minX, bounds.maxX);
+    pos.z = clamp(pos.z, bounds.minZ, bounds.maxZ);
+    if (walls.overlaps(pos.x, pos.z, radius) || overlapsAny(pos.x, pos.z, radius, boxes)) {
+      pos.x = fromX;
+      pos.z = fromZ;
+      break;
+    }
+  }
 
   return Math.abs(pos.x - wantX) > SKIN || Math.abs(pos.z - wantZ) > SKIN;
 }

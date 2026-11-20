@@ -9,6 +9,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { boxes, canvasTexture, fitText, lambert, placed, railingWalls, seeded, single, type BoxSpec, type Placement } from './kit.ts';
 import { GATE, GATEHOUSE, LANES, MEDIAN, OUTER_PILLAR_X, PED_OPENINGS, WALL } from './layout.ts';
+import { leafyShrubs } from './nature.ts';
 
 const CREAM = 0xe7e1d2; // [photo] gate, guard houses
 const VAULT_BROWN = 0x7a5045; // [photo] the faces inside the arches
@@ -175,7 +176,7 @@ function buildMedian(scene: THREE.Scene): void {
   for (let z = m.startZ + 0.6; z < m.endZ - 0.4; z += 0.85) {
     shrubs.push({ x: (rand() - 0.5) * 0.5, y: 0.6 + rand() * 0.2, z, scale: 0.45 + rand() * 0.3, rotY: rand() * 6, color: greens[Math.floor(rand() * greens.length)] });
   }
-  scene.add(placed('island shrubs', new THREE.IcosahedronGeometry(1, 0), shrubs, greens[0]));
+  scene.add(leafyShrubs('island shrubs', shrubs, greens[0]));
 }
 
 // ---- shapes ----

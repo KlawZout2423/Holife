@@ -1,21 +1,21 @@
-// Campus buildings, from the photos and the campus map.
+// The two big buildings on the boulevard, modelled by hand from the photos and the campus map. Every other
+// building comes from its OpenStreetMap outline (footprints.ts); OSM has no outline for the Asogli Complex, and
+// its outline of the auditorium overlaps this one, so this one wins (layout.ts, FOOTPRINTS.margin).
 // [photo] G. M. Afeti Auditorium: cream walls, pale green roof, two round blue-glass stair towers and blue
 //   window bands on the boulevard side, its name across the top floor. Asogli Complex: a big cream-white
-//   block with a balcony on every floor along the boulevard side. The octagon: green roofs (aerial photo).
-//   The taxi rank: a shelter with a dark timber roof on a gravel lot (photo on the campus map).
+//   block with a balcony on every floor along the boulevard side.
 // [map] where each building stands and its shape: the F. O. Kwami Block joined on behind the auditorium,
-//   the Asogli Complex round a courtyard, the octagon a cross, the academic core past the roundabout.
-// [guess] heights and every size. Everything past the roundabout is scenery, outside the walkable area.
+//   the Asogli Complex round a courtyard.
+// [guess] heights and every size.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { areaBox, blockers, boxes, canvasTexture, fitText, grow, lambert, roof, roundFootprint, single, type BoxSpec } from './kit.ts';
 import { EAST, WEST, type Area } from './layout.ts';
+import { plasterMaterial } from './nature.ts';
 
 const CREAM = 0xefe4c8; // [photo] auditorium, F. O. Kwami Block
 const WHITE = 0xf3efe6; // [photo] Asogli Complex
-const OLD_CREAM = 0xe6dccb; // the older blocks
 const GREEN_ROOF = 0x8fcaa6; // [photo]
-const GREY_ROOF = 0x8d9094; // [photo] the older blocks have grey sheet roofs (drone photo)
 const BLUE_GLASS = 0x4f7fc0; // [photo]
 const DARK_WINDOWS = 0x3d4b5a;
 const LETTER_BLUE = '#1d5fb4';
@@ -27,22 +27,17 @@ interface Parts {
   windows: BoxSpec[]; // dark window bands
   trim: BoxSpec[]; // white balconies and parapets, overhead
   greenRoofs: THREE.BufferGeometry[];
-  greyRoofs: THREE.BufferGeometry[];
 }
 
 export function buildCampusBuildings(scene: THREE.Scene): void {
-  const p: Parts = { walls: [], glass: [], windows: [], trim: [], greenRoofs: [], greyRoofs: [] };
+  const p: Parts = { walls: [], glass: [], windows: [], trim: [], greenRoofs: [] };
   auditorium(scene, p);
   asogli(p);
-  octagon(scene, p);
-  taxiShelter(scene);
-  academicCore(p);
-  scene.add(boxes('campus buildings', p.walls, WHITE, { solid: true }));
+  scene.add(boxes('campus buildings', p.walls, WHITE, { solid: true, material: plasterMaterial(0xffffff) }));
   scene.add(boxes('blue glass', p.glass, BLUE_GLASS));
   scene.add(boxes('windows', p.windows, DARK_WINDOWS));
   scene.add(boxes('balconies', p.trim, WHITE));
   scene.add(single('green roofs', mergeGeometries(p.greenRoofs), lambert({ color: GREEN_ROOF, flatShading: true })));
-  scene.add(single('grey roofs', mergeGeometries(p.greyRoofs), lambert({ color: GREY_ROOF, flatShading: true })));
 }
 
 /** Window heights for `n` floors: the bottom of each band. */
@@ -50,13 +45,19 @@ const floors = (n: number, first = 1.1, every = 3.6) => Array.from({ length: n }
 
 type Side = 'n' | 's' | 'e' | 'w';
 
-/** A band of windows on every floor along one outside face of an area, stopping `inset` short of each corner. */
-function bands(out: BoxSpec[], a: Area, side: Side, ys: readonly number[], h: number, inset = 1): void {
+/** A band of windows on every floor along one outside face of an area, stopping `inset` short of each corner.
+ * The band is recessed `depth` m from the face so the reveal catches light from the hemisphere. */
+function bands(out: BoxSpec[], a: Area, side: Side, ys: readonly number[], h: number, inset = 1, depth = 0.28): void {
   for (const y of ys) {
     if (side === 'n' || side === 's') {
-      out.push({ x: (a.minX + a.maxX) / 2, z: side === 'n' ? a.minZ - 0.02 : a.maxZ + 0.02, w: a.maxX - a.minX - 2 * inset, d: 0.04, h, y });
+      const faceZ = side === 'n' ? a.minZ : a.maxZ;
+      const sign = side === 'n' ? -1 : 1;
+      // Recessed glass pane
+      out.push({ x: (a.minX + a.maxX) / 2, z: faceZ + sign * depth / 2, w: a.maxX - a.minX - 2 * inset, d: depth, h, y });
     } else {
-      out.push({ x: side === 'w' ? a.minX - 0.02 : a.maxX + 0.02, z: (a.minZ + a.maxZ) / 2, w: 0.04, d: a.maxZ - a.minZ - 2 * inset, h, y });
+      const faceX = side === 'w' ? a.minX : a.maxX;
+      const sign = side === 'w' ? -1 : 1;
+      out.push({ x: faceX + sign * depth / 2, z: (a.minZ + a.maxZ) / 2, w: depth, d: a.maxZ - a.minZ - 2 * inset, h, y });
     }
   }
 }
@@ -126,63 +127,5 @@ function asogli(p: Parts): void {
   for (const y of [3.5, 7.1, 10.7]) {
     p.trim.push({ x: a.minX - 0.7, z: cz, w: 1.4, d: len, h: 0.2, y });
     p.trim.push({ x: a.minX - 1.34, z: cz, w: 0.12, d: len, h: 1.0, y: y + 0.2 });
-  }
-}
-
-/** Computer Science block, "the octagon" / ICT lab (map no. 8): an octagonal hall with four wings. */
-function octagon(scene: THREE.Scene, p: Parts): void {
-  const o = WEST.ict;
-  const arms: Area[] = [
-    { minX: o.x - o.arm / 2, maxX: o.x + o.arm / 2, minZ: o.z - o.width / 2, maxZ: o.z + o.width / 2 },
-    { minX: o.x - o.width / 2, maxX: o.x + o.width / 2, minZ: o.z - o.arm / 2, maxZ: o.z + o.arm / 2 },
-  ];
-  for (const arm of arms) {
-    p.walls.push(areaBox(arm, 7, 0, CREAM));
-    p.greenRoofs.push(roof(grow(arm, 0.8), 7, 2.4, true));
-  }
-  bands(p.glass, arms[1], 's', floors(2), 1.8, 0.8); // the wing that faces the roundabout
-  bands(p.glass, arms[0], 's', floors(2), 1.8, 0.8);
-  bands(p.glass, arms[0], 'e', floors(2), 1.8, 0.8);
-
-  const hall = 6.5;
-  scene.add(single('octagon hall', new THREE.CylinderGeometry(hall, hall, 9, 8).rotateY(Math.PI / 8).translate(o.x, 4.5, o.z), lambert({ color: CREAM, flatShading: true })));
-  scene.add(single('octagon roof', new THREE.ConeGeometry(hall + 0.8, 3.2, 8).rotateY(Math.PI / 8).translate(o.x, 9 + 1.6, o.z), lambert({ color: GREEN_ROOF, flatShading: true })));
-  scene.add(blockers('octagon footprint', roundFootprint(o.x, o.z, hall)));
-}
-
-/** [map] The taxi rank: a long shelter with a dark timber roof at the back of a gravel lot. */
-function taxiShelter(scene: THREE.Scene): void {
-  const t = WEST.taxiRank;
-  const s: Area = { minX: t.minX + 2, maxX: t.maxX - 2, minZ: t.minZ + 0.5, maxZ: t.minZ + 4.5 };
-  const posts: BoxSpec[] = [];
-  for (const x of [s.minX + 0.2, (s.minX + s.maxX) / 2, s.maxX - 0.2]) {
-    for (const z of [s.minZ + 0.2, s.maxZ - 0.2]) posts.push({ x, z, w: 0.25, d: 0.25, h: 3 });
-  }
-  posts.push({ x: (s.minX + s.maxX) / 2, z: s.minZ + 1.4, w: 8, d: 0.5, h: 0.45 }); // bench
-  scene.add(boxes('taxi rank shelter posts', posts, 0x5b4a3a, { solid: true }));
-  scene.add(boxes('taxi rank shelter roof', [areaBox(grow(s, 0.3), 0.25, 3)], 0x6e5b48));
-}
-
-/**
- * [map] The academic core past the roundabout, and a few blocks east of the Asogli Complex: long blocks
- * with grey gabled roofs. [map, rough] places; [guess] sizes. Scenery only.
- */
-const CORE: [Area, number][] = [
-  [{ minX: -46, maxX: -26, minZ: -245, maxZ: -205 }, 7], // 9 Auto Bay
-  [{ minX: -22, maxX: -8, minZ: -272, maxZ: -248 }, 7], // 10 Amatrol Laboratory
-  [{ minX: 8, maxX: 26, minZ: -250, maxZ: -210 }, 7], // 11 Mechanical Bay
-  [{ minX: 30, maxX: 52, minZ: -222, maxZ: -200 }, 9], // 12 Old Library
-  [{ minX: 32, maxX: 60, minZ: -262, maxZ: -240 }, 6], // 24-26 workshops
-  [{ minX: 62, maxX: 100, minZ: -198, maxZ: -186 }, 8], // 13-14 along the east road: Agric Machine Shop, Afese Block
-  [{ minX: 72, maxX: 92, minZ: -100, maxZ: -84 }, 10], // 5 Non-residential Student Facilities
-  [{ minX: 100, maxX: 124, minZ: -132, maxZ: -114 }, 10], // 6 Nunya Library
-];
-
-function academicCore(p: Parts): void {
-  for (const [a, h] of CORE) {
-    p.walls.push(areaBox(a, h, 0, OLD_CREAM));
-    p.greyRoofs.push(roof(grow(a, 0.6), h, 2.5, false));
-    bands(p.windows, a, 's', floors(Math.round(h / 3.5)), 1.4);
-    bands(p.windows, a, a.minX > 0 ? 'w' : 'e', floors(Math.round(h / 3.5)), 1.4);
   }
 }
