@@ -1,8 +1,8 @@
 import * as THREE from 'three';
-import { CharacterBody, loadCharacter, type CharacterAsset, CHARACTER_URL } from '../character.ts';
+import { CharacterBody, loadCharacter, type CharacterAsset } from '../character.ts';
 import { angleTo } from '../locomotion.ts';
 import { AVATAR_OPTIONS } from './identity.ts';
-import type { PlayerSnapshot, GaitType } from './protocol.ts';
+import type { PlayerSnapshot } from './protocol.ts';
 
 // Shared asset cache so we don't reload GLBs across remote players
 const assetCache = new Map<string, Promise<CharacterAsset>>();
@@ -38,7 +38,10 @@ export function makeNameSprite(name: string, isSelf = false): THREE.Sprite {
     } else {
       ctx.fillRect(8, 8, 240, 48);
     }
-    ctx.font = 'bold 24px system-ui, -apple-system, sans-serif';
+    // Shrink the type until the name fits the tag (names are up to 20 characters).
+    let size = 24;
+    do ctx.font = `bold ${size}px system-ui, -apple-system, sans-serif`;
+    while (ctx.measureText(name).width > 224 && --size > 12);
     ctx.fillStyle = isSelf ? '#aadcff' : '#ffffff';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -60,6 +63,8 @@ export class RemotePlayer {
   readonly id: string;
   name: string;
   modelIndex: number;
+  /** Has joined voice chat. */
+  voice = false;
   readonly group: THREE.Group;
   readonly body: CharacterBody;
 
@@ -67,11 +72,11 @@ export class RemotePlayer {
   private nameSprite: THREE.Sprite | null = null;
   private targetPos = new THREE.Vector3();
   private targetYaw = 0;
-  private targetSpeed = 0;
-  private targetGait: GaitType = 'idle';
   private targetSeated = false;
-
-  private currentSpeed = 0;
+  /** The next update jumps straight to the target instead of gliding (first sight, or a teleport). */
+  private snap = true;
+  /** Counts avatar loads, so a slow load that finishes after a newer one doesn't put the old avatar back on. */
+  private loadId = 0;
   private disposed = false;
 
   constructor(scene: THREE.Scene, snapshot: PlayerSnapshot, anisotropy = 1) {
@@ -106,11 +111,11 @@ export class RemotePlayer {
 
   private loadModel(modelIdx: number): void {
     const opt = AVATAR_OPTIONS[modelIdx] ?? AVATAR_OPTIONS[0];
+    const id = ++this.loadId;
     getOrLoadAsset(opt.url, this.anisotropy, opt.stride)
       .then((asset) => {
-        if (this.disposed) return;
-        const ph = this.group.getObjectByName('remote_placeholder');
-        if (ph) this.group.remove(ph);
+        if (this.disposed || id !== this.loadId) return;
+        this.removePlaceholder();
         this.body.attach(asset);
       })
       .catch((err) => console.warn(`[RemotePlayer] failed to load avatar ${opt.url} for ${this.id}:`, err));
@@ -121,7 +126,7 @@ export class RemotePlayer {
       this.name = snap.name;
       if (this.nameSprite) {
         this.group.remove(this.nameSprite);
-        this.nameSprite.material.dispose();
+        disposeSprite(this.nameSprite);
         this.nameSprite = makeNameSprite(this.name);
         this.group.add(this.nameSprite);
       }
@@ -134,14 +139,23 @@ export class RemotePlayer {
 
     this.targetPos.set(snap.x, snap.y, snap.z);
     this.targetYaw = snap.yaw;
-    this.targetSpeed = snap.speed;
-    this.targetGait = snap.gait;
     this.targetSeated = !!snap.seated;
+    this.voice = snap.voice === true;
+    // Further than anyone can run between two snapshots: they teleported (spawned, ?at=...), so don't glide there.
+    if (this.group.position.distanceTo(this.targetPos) > TELEPORT) this.snap = true;
   }
 
   update(dt: number): void {
     if (this.disposed) return;
 
+    this.body.seated = this.targetSeated;
+    if (this.snap) {
+      this.snap = false;
+      this.group.position.copy(this.targetPos);
+      this.group.rotation.y = this.targetYaw;
+      this.body.settleNow(); // don't play a sprint for the jump
+      return;
+    }
     // Smooth exponential decay interpolation for position (lambda = 16)
     const factor = 1 - Math.exp(-16 * dt);
     this.group.position.lerp(this.targetPos, factor);
@@ -150,19 +164,30 @@ export class RemotePlayer {
     const diff = angleTo(this.group.rotation.y, this.targetYaw);
     this.group.rotation.y += diff * factor;
 
-    // Smooth speed interpolation
-    this.currentSpeed += (this.targetSpeed - this.currentSpeed) * factor;
-
-    // Update body animations
-    this.body.seated = this.targetSeated;
+    // The body animates from how far the root moved, so the gait follows from the movement itself.
     this.body.update(dt);
   }
 
   dispose(scene: THREE.Scene): void {
     this.disposed = true;
-    if (this.nameSprite) {
-      this.nameSprite.material.dispose();
-    }
+    if (this.nameSprite) disposeSprite(this.nameSprite);
+    this.removePlaceholder();
     scene.remove(this.group);
   }
+
+  private removePlaceholder(): void {
+    const ph = this.group.getObjectByName('remote_placeholder') as THREE.Mesh | undefined;
+    if (!ph) return;
+    this.group.remove(ph);
+    ph.geometry.dispose();
+    (ph.material as THREE.Material).dispose();
+  }
+}
+
+/** Metres between snapshots beyond which a remote player is moved at once rather than glided. */
+const TELEPORT = 8;
+
+function disposeSprite(sprite: THREE.Sprite): void {
+  sprite.material.map?.dispose(); // the canvas texture is not freed with the material
+  sprite.material.dispose();
 }

@@ -184,13 +184,57 @@ const GROUND_SHADER = {
       groundWorld = instanceMatrix * groundWorld;
     #endif
     vGroundXZ = (modelMatrix * groundWorld).xz;`,
-  fragmentHead: 'varying vec2 vGroundXZ; uniform sampler2D groundDetail; uniform sampler2D groundMacro; uniform float groundTile; uniform float groundMacroAmount;',
+  fragmentHead: `varying vec2 vGroundXZ; uniform sampler2D groundDetail; uniform sampler2D groundMacro; uniform float groundTile; uniform float groundMacroAmount;
+    uniform sampler2D groundPhoto; uniform sampler2D groundPhotoBump; uniform vec3 groundPhotoMean; uniform float groundPhotoTile; uniform float groundPhotoAmount; uniform float groundPhotoBumpAmount;`,
   fragment: `
     vec2 gp = vGroundXZ / groundTile;
     vec3 gd = mix(texture2D(groundDetail, gp).rgb, texture2D(groundDetail, mat2(0.8, -0.6, 0.6, 0.8) * gp * 0.37 + 0.31).rgb, 0.35);
     float gm = texture2D(groundMacro, vGroundXZ / 170.0).r;
+    // The photo's grain and cracks on top of the painted patches, divided by its own mean so the colours hold; two
+    // turned scales mixed so its 2 m tile doesn't show.
+    vec2 pp = vGroundXZ / groundPhotoTile;
+    vec3 ph = mix(texture2D(groundPhoto, pp).rgb, texture2D(groundPhoto, mat2(0.6, 0.8, -0.8, 0.6) * pp * 0.53 + 0.17).rgb, 0.4);
+    gd *= mix(vec3(1.0), ph / groundPhotoMean, groundPhotoAmount);
     diffuseColor.rgb *= gd * (1.0 - groundMacroAmount + 2.0 * groundMacroAmount * gm);`,
+  normal: `
+    vec2 gb = texture2D(groundPhotoBump, vGroundXZ / groundPhotoTile).xy * 2.0 - 1.0;
+    vec3 gn = (vec4(normal, 0.0) * viewMatrix).xyz;
+    gn = normalize(gn + vec3(gb.x, 0.0, gb.y) * groundPhotoBumpAmount); // as surfAlong does for flat ground
+    normal = normalize((viewMatrix * vec4(gn, 0.0)).xyz);`,
 };
+
+/**
+ * [Poly Haven] cracked_red_ground, 2 m: Ho's red laterite, dry and cracked in November, laid over the painted
+ * earth. Grass has no photo yet (its blades are grass.ts).
+ */
+const EARTH_PHOTO = { folder: 'textures/cracked_red_ground/', tile: 2, amount: 0.85, bump: 0.7 };
+const earthPhoto = {
+  photo: { value: null as THREE.Texture | null },
+  bump: { value: null as THREE.Texture | null },
+  mean: { value: new THREE.Vector3(1, 1, 1) },
+  amount: { value: 0 },
+  bumpAmount: { value: 0 },
+};
+let earthPhotoAsked = false;
+
+/** The laterite photo's uniforms, its pictures loading in the background (flat white and no bumps till then). */
+function earthPhotoUniforms(): typeof earthPhoto {
+  if (!earthPhotoAsked && typeof document !== 'undefined') {
+    earthPhotoAsked = true;
+    earthPhoto.photo.value = solidTexture(0xffffff, THREE.SRGBColorSpace);
+    earthPhoto.bump.value = solidTexture(0x8080ff, THREE.NoColorSpace);
+    sharedPhoto(`${EARTH_PHOTO.folder}diff.jpg`, true, (tex) => {
+      earthPhoto.mean.value = averageLinear(tex.image as HTMLImageElement);
+      earthPhoto.photo.value = tex;
+      earthPhoto.amount.value = EARTH_PHOTO.amount;
+    });
+    sharedPhoto(`${EARTH_PHOTO.folder}nor.jpg`, false, (tex) => {
+      earthPhoto.bump.value = tex;
+      earthPhoto.bumpAmount.value = EARTH_PHOTO.bump;
+    });
+  }
+  return earthPhoto;
+}
 
 /**
  * A ground material: `kind`'s texture laid on in world space (no UVs needed, so it fits any flat shape), with
@@ -207,12 +251,21 @@ export function groundMaterial(kind: 'grass' | 'earth', tint = 0xffffff, brightn
     shader.uniforms.groundMacro = { value: macro };
     shader.uniforms.groundTile = { value: kind === 'grass' ? 8 : 10 };
     shader.uniforms.groundMacroAmount = { value: kind === 'grass' ? 0.22 : 0.15 };
+    const ep = earthPhotoUniforms();
+    const none = kind === 'grass';
+    shader.uniforms.groundPhoto = none ? { value: ep.photo.value } : ep.photo;
+    shader.uniforms.groundPhotoBump = none ? { value: ep.bump.value } : ep.bump;
+    shader.uniforms.groundPhotoMean = none ? { value: new THREE.Vector3(1, 1, 1) } : ep.mean;
+    shader.uniforms.groundPhotoTile = { value: EARTH_PHOTO.tile };
+    shader.uniforms.groundPhotoAmount = none ? { value: 0 } : ep.amount;
+    shader.uniforms.groundPhotoBumpAmount = none ? { value: 0 } : ep.bumpAmount;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\n${GROUND_SHADER.vertexHead}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n${GROUND_SHADER.vertex}`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\n${GROUND_SHADER.fragmentHead}`)
-      .replace('#include <color_fragment>', `#include <color_fragment>\n${GROUND_SHADER.fragment}`);
+      .replace('#include <color_fragment>', `#include <color_fragment>\n${GROUND_SHADER.fragment}`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${GROUND_SHADER.normal}`);
   };
   m.customProgramCacheKey = () => `ground-${kind}`;
   return m;
@@ -308,7 +361,7 @@ function plasterTexture(): THREE.CanvasTexture | null {
 // ---------------------------------------------------------------------------------------------------------
 // Photo textures for the hard surfaces (Poly Haven, CC0: see public/textures/CREDITS.md)
 
-type SurfaceKind = 'asphalt' | 'concrete' | 'plaster';
+type SurfaceKind = 'asphalt' | 'concrete' | 'plaster' | 'blocks' | 'container';
 
 interface Photo {
   /** The painted texture: shown until the photo arrives, and the colour the photo is matched to. */
@@ -324,13 +377,22 @@ interface Photo {
   contrast: number;
   /** How strongly the normal map tilts the light, 0 = flat. */
   bump: number;
+  /** How far up the foot of a wall red earth is splashed, 0..1: rain throws laterite up the bottom half metre. */
+  splash?: number;
 }
 
-/** [Poly Haven] asphalt_01 2.08 m, concrete_floor_02 2 m, beige_wall_001 3 m. */
+/**
+ * [Poly Haven] asphalt_01 2.08 m, concrete_floor_02 2 m, painted_plaster_wall 2 m (tools/fetch_textures.py says why
+ * each). The plaster is near-white paint over cement render, so the paint colours chosen for the buildings hold.
+ */
 export const PHOTOS: Record<SurfaceKind, Photo> = {
   asphalt: { painted: asphaltTexture, paintedTile: 6, folder: 'textures/asphalt_01/', tile: 2.08, contrast: 1.8, bump: 1.6 },
   concrete: { painted: concreteTexture, paintedTile: 2, folder: 'textures/concrete_floor_02/', tile: 2, contrast: 0.6, bump: 0.8 },
-  plaster: { painted: plasterTexture, paintedTile: 4, folder: 'textures/beige_wall_001/', tile: 3, keepPainted: true, contrast: 1, bump: 1 },
+  plaster: { painted: plasterTexture, paintedTile: 4, folder: 'textures/painted_plaster_wall/', tile: 2, contrast: 1.1, bump: 1.1, splash: 1 },
+  // Bare sandcrete blocks and their mortar courses: how most compound walls in Ho are left.
+  blocks: { painted: concreteTexture, paintedTile: 2, folder: 'textures/concrete_block_wall/', tile: 2, contrast: 1.0, bump: 1.2, splash: 1 },
+  // Corrugated container steel (made neutral grey), for the kiosks: its ribs run up and down, as on a container.
+  container: { painted: concreteTexture, paintedTile: 2, folder: 'textures/container_side/', tile: 1.94, contrast: 1.0, bump: 1.4, splash: 0.5 },
 };
 
 /**
@@ -339,6 +401,7 @@ export const PHOTOS: Record<SurfaceKind, Photo> = {
  * the colours tuned against the painted texture still hold once the photo replaces it.
  */
 interface Surface {
+  kind: SurfaceKind;
   detail: { value: THREE.Texture };
   tile: { value: number };
   mean: { value: THREE.Vector3 };
@@ -348,6 +411,7 @@ interface Surface {
   bumpTile: { value: number };
   bumpAmount: { value: number };
   macro: { value: THREE.Texture };
+  splash: { value: number };
 }
 
 const surfaces = new Map<SurfaceKind, Surface | null>();
@@ -366,6 +430,7 @@ function surface(kind: SurfaceKind): Surface | null {
   flat.needsUpdate = true;
   const target = averageLinear(painted.image as HTMLCanvasElement);
   const s: Surface = {
+    kind,
     detail: { value: painted },
     tile: { value: photo.paintedTile },
     mean: { value: target.clone() },
@@ -375,6 +440,7 @@ function surface(kind: SurfaceKind): Surface | null {
     bumpTile: { value: photo.tile },
     bumpAmount: { value: 0 },
     macro: { value: macro },
+    splash: { value: photo.splash ?? 0 },
   };
   surfaces.set(kind, s);
   if (!photo.keepPainted) {
@@ -450,7 +516,7 @@ const SURFACE_SHADER = {
     varying vec3 vSurfPos; varying vec3 vSurfNormal;
     uniform sampler2D surfDetail; uniform sampler2D surfBump; uniform sampler2D surfMacro;
     uniform float surfTile; uniform float surfBumpTile; uniform float surfContrast; uniform float surfBumpAmount;
-    uniform vec3 surfMean; uniform vec3 surfTarget;
+    uniform vec3 surfMean; uniform vec3 surfTarget; uniform float surfSplash;
     vec2 surfPlane(vec3 p, vec3 n) {
       vec3 a = abs(n);
       return a.y >= max(a.x, a.z) ? p.xz : (a.x > a.z ? p.zy : p.xy);
@@ -464,7 +530,12 @@ const SURFACE_SHADER = {
     vec3 surfD = mix(texture2D(surfDetail, surfUv).rgb, texture2D(surfDetail, mat2(0.8, -0.6, 0.6, 0.8) * surfUv * 0.61 + 0.31).rgb, 0.35);
     surfD = surfTarget * max(vec3(0.0), 1.0 + surfContrast * (surfD / surfMean - 1.0));
     float surfM = texture2D(surfMacro, vSurfPos.xz / 170.0).r;
-    diffuseColor.rgb *= surfD * (0.88 + 0.24 * surfM);`,
+    diffuseColor.rgb *= surfD * (0.88 + 0.24 * surfM);
+    // Red earth splashed up the foot of the walls, higher in some places than others.
+    float surfSide = 1.0 - smoothstep(0.35, 0.7, abs(normalize(vSurfNormal).y));
+    float surfReach = 0.2 + 0.55 * texture2D(surfMacro, vec2(surfPlane(vSurfPos, vSurfNormal).x / 6.0, 0.37)).r;
+    float surfSplashed = surfSplash * surfSide * (1.0 - smoothstep(0.12 * surfReach, surfReach, vSurfPos.y));
+    diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.72, 0.47, 0.33), surfSplashed * 0.85);`,
   normal: `
     vec2 surfB = texture2D(surfBump, surfPlane(vSurfPos, vSurfNormal) / surfBumpTile).xy * 2.0 - 1.0;
     vec3 surfN = (vec4(normal, 0.0) * viewMatrix).xyz; // view to world: the view matrix is a rotation
@@ -472,9 +543,10 @@ const SURFACE_SHADER = {
     normal = normalize((viewMatrix * vec4(surfN, 0.0)).xyz);`,
 };
 
-function surfaceMaterial(s: Surface, tint: number, brightness: number): THREE.MeshLambertMaterial {
-  const m = lambert({ color: tint });
+function surfaceMaterial(s: Surface, tint: number, brightness: number, vertexColors = false): THREE.MeshLambertMaterial {
+  const m = lambert({ color: tint, vertexColors });
   m.color.multiplyScalar(brightness);
+  m.userData.surface = s.kind; // which photo: ground.ts tells surfaces apart by it
   m.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, {
       surfDetail: s.detail,
@@ -486,6 +558,7 @@ function surfaceMaterial(s: Surface, tint: number, brightness: number): THREE.Me
       surfBumpTile: s.bumpTile,
       surfBumpAmount: s.bumpAmount,
       surfMacro: s.macro,
+      surfSplash: s.splash,
     });
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\n${SURFACE_SHADER.vertexHead}`)
@@ -500,20 +573,64 @@ function surfaceMaterial(s: Surface, tint: number, brightness: number): THREE.Me
 }
 
 /** Asphalt or concrete pavement, for flat ground. `tint` and `brightness` multiply it. */
-export function pavementMaterial(kind: 'asphalt' | 'concrete', tint = 0xffffff, brightness = 1): THREE.MeshLambertMaterial {
+export function pavementMaterial(kind: 'asphalt' | 'concrete', tint = 0xffffff, brightness = 1, vertexColors = false): THREE.MeshLambertMaterial {
   const s = surface(kind);
-  if (!s) return lambert({ color: kind === 'asphalt' ? multiply(0x3d3e40, tint) : multiply(0x8f8b84, tint) });
-  return surfaceMaterial(s, tint, brightness);
+  if (!s) return lambert({ color: kind === 'asphalt' ? multiply(0x3d3e40, tint) : multiply(0x8f8b84, tint), vertexColors });
+  return surfaceMaterial(s, tint, brightness, vertexColors);
 }
 
 /**
  * Painted cement plaster for walls, on any box face. `tint` is the paint colour (e.g. 0xf2e3c6 cream),
- * multiplied into the near-white plaster.
+ * multiplied into the near-white plaster; with `vertexColors` each vertex's colour is its paint as well.
  */
-export function plasterMaterial(tint = 0xffffff, brightness = 1): THREE.MeshLambertMaterial {
+export function plasterMaterial(tint = 0xffffff, brightness = 1, vertexColors = false): THREE.MeshLambertMaterial {
   const s = surface('plaster');
-  if (!s) return lambert({ color: multiply(0xe8dfc8, tint) });
-  return surfaceMaterial(s, tint, brightness);
+  if (!s) return lambert({ color: multiply(0xe8dfc8, tint), vertexColors });
+  return surfaceMaterial(s, tint, brightness, vertexColors);
+}
+
+/** Painted container steel (market.ts kiosks): `tint` and the vertex colours are the paint. */
+export function containerMaterial(tint = 0xffffff, brightness = 1, vertexColors = false): THREE.MeshLambertMaterial {
+  const s = surface('container');
+  if (!s) return lambert({ color: tint, vertexColors });
+  return surfaceMaterial(s, tint, brightness, vertexColors);
+}
+
+/** Bare sandcrete block walls (compounds.ts), on any box face; `vertexColors` multiplies in each vertex's colour. */
+export function blockMaterial(tint = 0xffffff, brightness = 1, vertexColors = false): THREE.MeshLambertMaterial {
+  const s = surface('blocks');
+  if (!s) return lambert({ color: multiply(0xa9a49a, tint), vertexColors });
+  return surfaceMaterial(s, tint, brightness, vertexColors);
+}
+
+/**
+ * Roofing sheets, the two kinds on Ho's roofs: corrugated galvanised "zinc" on older houses (it rusts brown), and
+ * box-profile long-span aluminium, painted, on newer houses and the HTU blocks. [Poly Haven] corrugated_iron 1.12 m,
+ * box_profile_metal_sheet 2 m (made neutral grey by tools/fetch_textures.py). The geometry carries UVs in tiles,
+ * running down the slope so the corrugations do too (footprints.ts).
+ */
+export const SHEETS = {
+  zinc: { folder: 'textures/corrugated_iron/', tile: 1.12, bump: 1.2 },
+  span: { folder: 'textures/box_profile_metal_sheet/', tile: 2, bump: 1.0 },
+} as const;
+export type SheetKind = keyof typeof SHEETS;
+
+/**
+ * A roof of `kind` sheets, coloured by its vertices. The photo is divided by its own mean colour, so on average a
+ * roof shows the colour its vertices were given, with the photo's ridges, dents and streaks on top.
+ */
+export function sheetMaterial(kind: SheetKind): THREE.MeshLambertMaterial {
+  const def = SHEETS[kind];
+  if (typeof document === 'undefined') return lambert({ vertexColors: true });
+  const m = lambert({ vertexColors: true, map: solidTexture(0xffffff, THREE.SRGBColorSpace), normalMap: solidTexture(0x8080ff, THREE.NoColorSpace) });
+  m.normalScale.set(def.bump, def.bump);
+  sharedPhoto(`${def.folder}diff.jpg`, true, (tex) => {
+    const mean = averageLinear(tex.image as HTMLImageElement);
+    m.color.setRGB(1 / mean.x, 1 / mean.y, 1 / mean.z);
+    m.map = tex;
+  });
+  sharedPhoto(`${def.folder}nor.jpg`, false, (tex) => (m.normalMap = tex));
+  return m;
 }
 
 function multiply(a: number, b: number): number {
@@ -624,11 +741,48 @@ function treeMaterial(params: THREE.MeshLambertMaterialParameters, def: TreeKind
   return m;
 }
 
+/**
+ * Leaf pictures rendered from leaves modelled at real size in Blender (tools/blender/build_leaves.py): mango
+ * rosettes with copper-red young leaves, neem's toothed leaflets, a coconut frond. Same layouts as the painted
+ * pictures (trees.ts leafTexture), which show until these load: row 0 at v = 0, so flipY stays off.
+ */
+const LEAF_PICTURES: Record<LeafKind, string> = {
+  broad: 'textures/leaves/broad.png',
+  fine: 'textures/leaves/fine.png',
+  frond: 'textures/leaves/frond.png',
+};
+const leafPictures = new Map<LeafKind, { tex?: THREE.Texture; waiting: ((tex: THREE.Texture) => void)[] }>();
+
+function renderedLeaf(kind: LeafKind, done: (tex: THREE.Texture) => void): void {
+  const known = leafPictures.get(kind);
+  if (known?.tex) return done(known.tex);
+  if (known) return void known.waiting.push(done);
+  const entry: { tex?: THREE.Texture; waiting: ((tex: THREE.Texture) => void)[] } = { waiting: [done] };
+  leafPictures.set(kind, entry);
+  new THREE.TextureLoader().load(
+    LEAF_PICTURES[kind],
+    (tex) => {
+      tex.flipY = false;
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.wrapS = THREE.ClampToEdgeWrapping;
+      tex.wrapT = THREE.ClampToEdgeWrapping;
+      tex.anisotropy = 4;
+      entry.tex = tex;
+      for (const w of entry.waiting) w(tex);
+      entry.waiting = [];
+    },
+    undefined,
+    () => console.warn(`[nature] ${LEAF_PICTURES[kind]} did not load; keeping the painted leaves`),
+  );
+}
+
 function leafMaterial(def: TreeKindDef, key: string): THREE.MeshLambertMaterial {
   if (!leafTextures.has(def.leaf)) leafTextures.set(def.leaf, leafTexture(def.leaf));
   const map = leafTextures.get(def.leaf);
   if (!map) return treeMaterial({ vertexColors: true, color: 0x557f36, side: THREE.DoubleSide }, def, 'leaves', key);
-  return treeMaterial({ vertexColors: true, map, alphaTest: 0.5, side: THREE.DoubleSide }, def, 'leaves', key);
+  const m = treeMaterial({ vertexColors: true, map, alphaTest: 0.5, side: THREE.DoubleSide }, def, 'leaves', key);
+  renderedLeaf(def.leaf, (tex) => (m.map = tex));
+  return m;
 }
 
 /** Shrubs: small neem-like leaves, no wood, no sway (they are low), a slight flutter. */

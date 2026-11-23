@@ -15,6 +15,13 @@ const M_PER_DEG_LON = 111412.84 * Math.cos(PHI) - 93.5 * Math.cos(3 * PHI);
 const IN = [Math.sin(BEARING_IN * RAD), Math.cos(BEARING_IN * RAD)]; // into the campus, as (east, north)
 const RIGHT = [Math.sin((BEARING_IN + 90) * RAD), Math.cos((BEARING_IN + 90) * RAD)]; // scene +x, as (east, north)
 
+/** A compass bearing (degrees clockwise from north) as a unit direction on the scene's ground plane. */
+export function bearingToScene(bearing: number): { x: number; z: number } {
+  const east = Math.sin(bearing * RAD);
+  const north = Math.cos(bearing * RAD);
+  return { x: east * RIGHT[0] + north * RIGHT[1], z: -(east * IN[0] + north * IN[1]) };
+}
+
 /**
  * Converts a latitude/longitude (WGS84, as OpenStreetMap and Google Maps give them) to scene metres:
  * x to your right as you face the gate from outside, z out of the campus.

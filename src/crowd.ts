@@ -9,7 +9,7 @@
 // along it), and someone who still gets stuck turns back.
 import { moveWithCollision, overlapsAny } from './collision.ts';
 import { angleTo, stepLocomotion, type Gait, type Locomotion } from './locomotion.ts';
-import { seatedRoot, standSpot, taken, type Seat, type Spot } from './seating.ts';
+import { boardingOf, chooseWay, onCarrier3, seatedRoot, standSpot, taken, yawToward, type Seat, type Spot, type Way } from './seating.ts';
 import type { WorldInfo } from './world.ts';
 
 export type P2 = [number, number];
@@ -49,6 +49,7 @@ export const CROWD = {
 };
 
 const SETTLE = 0.6; // s to sit down or get up, as the player
+const STEP = 0.45; // s to step up into a keke's cab, or down out of it
 const DEFAULT_HIPS = { x: 0, y: 0.55, z: 0.1 };
 
 /** A tiny seeded random number generator (mulberry32), so a crowd is the same each run of a test. */
@@ -157,7 +158,12 @@ export function lanePoint(g: WalkGraph, a: number, b: number, side: number, jitt
   return [B.x - dz * off, B.z + dx * off]; // right of the way you're going is (-dz, dx)
 }
 
-export type AgentState = 'walk' | 'pause' | 'toSeat' | 'sitting' | 'seated' | 'rising' | 'rejoin';
+/**
+ * What a townsperson is doing. The keke passengers' states (fares.ts, crowdRiders.ts): `wait` standing by the road
+ * for a keke (or just got out of one), `toKeke` walking to its door, `stepIn` / `stepOut` stepping up into the cab or
+ * down out of it; on the seat itself they `sit`, are `seated` and are `rising` like anyone on a bench.
+ */
+export type AgentState = 'walk' | 'pause' | 'toSeat' | 'sitting' | 'seated' | 'rising' | 'rejoin' | 'wait' | 'toKeke' | 'stepIn' | 'stepOut';
 
 export interface Agent {
   readonly id: number;
@@ -186,6 +192,15 @@ export interface Agent {
   /** For the body: seated (plays Sit) and scripted (being glided, don't read the movement as walking). */
   seated: boolean;
   scripted: boolean;
+  /**
+   * Somebody else (the fares) has them: they stay where they're told and aren't sent away however far the player
+   * goes, and they don't get up from a seat by themselves. release() lets them go.
+   */
+  held: boolean;
+  /** Asked to get up (leaveSeat) while still sitting down: they get up as soon as they're sat. */
+  leaving: boolean;
+  /** The way into (or out of) a vehicle seat: its door and where they stand inside. */
+  way: Way | null;
 }
 
 /** What the crowd needs from the world. */
@@ -241,7 +256,7 @@ export class Crowd {
     const gone: Agent[] = [];
     for (let i = this.agents.length - 1; i >= 0; i--) {
       const a = this.agents[i];
-      if (Math.hypot(a.x - focus.x, a.z - focus.z) > CROWD.despawn) {
+      if (!a.held && Math.hypot(a.x - focus.x, a.z - focus.z) > CROWD.despawn) {
         this.remove(i);
         gone.push(a);
       }
@@ -269,11 +284,11 @@ export class Crowd {
     this.agents.splice(i, 1);
   }
 
-  private make(x: number, z: number, from: number, to: number): Agent {
+  private make(x: number, z: number, from: number, to: number, model?: number): Agent {
     const r = this.rand;
     return {
       id: this.nextId++,
-      model: Math.floor(r() * this.models),
+      model: model ?? Math.floor(r() * this.models),
       x,
       y: 0,
       z,
@@ -292,7 +307,101 @@ export class Crowd {
       stuck: 0,
       seated: false,
       scripted: false,
+      held: false,
+      leaving: false,
+      way: null,
     };
+  }
+
+  // --- keke passengers (crowdRiders.ts) ---------------------------------------------------------------------------
+
+  /**
+   * Somebody waiting for a keke (or for you) at (x, z), or the nearest clear point within a metre or so, facing
+   * (faceX, faceZ): held, so they stay there. `wants` picks which bodies will do (a woman's, say). Null if there's
+   * no room.
+   */
+  placeWaiting(x: number, z: number, faceX: number, faceZ: number, wants?: (model: number) => boolean): Agent | null {
+    const p = this.clearNear(x, z);
+    if (!p) return null;
+    const n = this.nearestNode(p.x, p.z);
+    const fit = wants ? [...Array(this.models).keys()].filter(wants) : [];
+    const a = this.make(p.x, p.z, n, n, fit.length ? fit[Math.floor(this.rand() * fit.length)] : undefined);
+    a.state = 'wait';
+    a.held = true;
+    a.yaw = a.loco.heading = yawToward(faceX - p.x, faceZ - p.z);
+    this.agents.push(a);
+    return a;
+  }
+
+  /**
+   * Sends somebody to sit in `seat`: a vehicle's by its nearer clear door, stepping up into the cab, any other as
+   * they'd go to a bench. The seat is theirs at once. False if it's taken or there's no way to it.
+   */
+  boardSeat(a: Agent, seat: Seat): boolean {
+    if (a.seat || taken.has(seat)) return false;
+    const b = boardingOf(seat);
+    if (b) {
+      const way = chooseWay(b, a.x, a.z, (x, z) => this.world.isClear(x, z));
+      if (!way) return false;
+      a.way = way;
+      a.state = 'toKeke';
+    } else {
+      const spot = standSpot(seat, (x, z) => this.world.isClear(x, z));
+      if (!spot) return false;
+      a.spot = spot;
+      a.state = 'toSeat';
+    }
+    taken.add(seat);
+    a.seat = seat;
+    a.timer = 20;
+    a.stuck = 0;
+    a.leaving = false;
+    return true;
+  }
+
+  /** Gets somebody up from their seat (out of a vehicle by a clear door); held, they then stand and wait ('wait'). */
+  leaveSeat(a: Agent): void {
+    if (a.state === 'toKeke' || a.state === 'toSeat') {
+      this.freeSeat(a);
+      a.state = a.held ? 'wait' : 'rejoin';
+      if (!a.held) this.rejoin(a);
+    } else if (a.seat) a.leaving = true; // seated (or still sitting down): up as soon as they can
+  }
+
+  /** Lets go of somebody held: they give up any seat they were heading for, get out of any they're in, and walk on. */
+  release(a: Agent): void {
+    a.held = false;
+    if (a.state === 'toKeke' || a.state === 'toSeat') this.giveUpSeat(a);
+    else if (a.seat) a.leaving = true;
+  }
+
+  private freeSeat(a: Agent): void {
+    if (a.seat) taken.delete(a.seat);
+    a.seat = null;
+    a.spot = null;
+    a.way = null;
+  }
+
+  /** (x, z) if somebody fits there, else the nearest point that fits within about a metre, or null. */
+  private clearNear(x: number, z: number): { x: number; z: number } | null {
+    for (const r of [0, 0.4, 0.8, 1.2]) {
+      for (let k = 0; k < (r ? 8 : 1); k++) {
+        const [px, pz] = [x + r * Math.cos((k * Math.PI) / 4), z + r * Math.sin((k * Math.PI) / 4)];
+        if (this.world.isClear(px, pz) && !this.agents.some((o) => Math.hypot(o.x - px, o.z - pz) < 2 * CROWD.radius)) return { x: px, z: pz };
+      }
+    }
+    return null;
+  }
+
+  /** On a moving seat (a keke's), the seated go where it goes. */
+  private followSeat(a: Agent): void {
+    const s = a.seat!;
+    const p = seatedRoot(s, this.hips(a.model));
+    a.x = p.x;
+    a.y = p.y;
+    a.z = p.z;
+    a.yaw = s.yaw;
+    a.loco.heading = s.yaw;
   }
 
   /** The links that pass within CROWD.spawnFar of the focus, refreshed once it has moved 5 m. */
@@ -429,11 +538,30 @@ export class Crowd {
       }
       case 'sitting':
       case 'rising':
+      case 'stepIn':
+      case 'stepOut':
         this.settle(a);
         break;
       case 'seated':
-        if (a.timer <= 0) this.stand(a);
+        if (boardingOf(a.seat!)) this.followSeat(a);
+        if (a.leaving || (!a.held && a.timer <= 0)) this.stand(a);
         break;
+      case 'wait':
+        if (!a.held) this.rejoin(a);
+        else this.walkTo(a, a.x, a.z, 'walk', dt); // come to a stop and stand
+        break;
+      case 'toKeke': {
+        const b = boardingOf(a.seat!)!;
+        const door = onCarrier3(b.carrier, a.way!.door.x, 0, a.way!.door.z);
+        if (Math.hypot(door.x - a.x, door.z - a.z) < 0.25) this.startSettle(a, 'stepIn');
+        else if (a.stuck > 1.5) {
+          // Something's in the way: try the other door.
+          const other = b.ways.find((w) => w.door.x !== a.way!.door.x && this.world.isClear(onCarrier3(b.carrier, w.door.x, 0, w.door.z).x, onCarrier3(b.carrier, w.door.x, 0, w.door.z).z));
+          if (other) a.way = other;
+          a.stuck = 0;
+        } else this.walkTo(a, door.x, door.z, 'walk', dt, false);
+        break;
+      }
       case 'rejoin': {
         const n = this.world.graph.nodes[a.to];
         if (Math.hypot(n.x - a.x, n.z - a.z) < 1.5) {
@@ -489,10 +617,10 @@ export class Crowd {
   }
 
   private giveUpSeat(a: Agent): void {
-    if (a.seat) taken.delete(a.seat);
-    a.seat = null;
-    a.spot = null;
-    this.rejoin(a);
+    this.freeSeat(a);
+    // Somebody held (waiting for a keke, or for you) goes back to waiting; anyone else walks on.
+    if (a.held) a.state = 'wait';
+    else this.rejoin(a);
   }
 
   private rejoin(a: Agent): void {
@@ -509,54 +637,102 @@ export class Crowd {
 
   private stand(a: Agent): void {
     const s = a.seat!;
+    const b = boardingOf(s);
+    if (b) {
+      // Out of a vehicle by the nearer door that's clear (of things and of people).
+      const way = chooseWay(b, a.x, a.z, (x, z) => this.world.isClear(x, z) && !this.agents.some((o) => o !== a && !o.scripted && Math.hypot(o.x - x, o.z - z) < 2 * CROWD.radius));
+      if (!way) {
+        a.timer = 1; // somebody's in the way: try again in a moment
+        return;
+      }
+      a.way = way;
+      a.leaving = false;
+      this.startSettle(a, 'rising');
+      return;
+    }
     const spot = standSpot(s, (x, z) => this.world.isClear(x, z) && !this.crowded(x, z, a));
     if (!spot) {
       a.timer = 3; // somebody's in the way: try again in a moment
       return;
     }
     a.spot = spot;
+    a.leaving = false;
     this.startSettle(a, 'rising');
   }
 
-  private startSettle(a: Agent, state: 'sitting' | 'rising'): void {
+  private startSettle(a: Agent, state: 'sitting' | 'rising' | 'stepIn' | 'stepOut'): void {
     a.settleFrom = { x: a.x, y: a.y, z: a.z, yaw: a.yaw };
     a.state = state;
-    a.timer = SETTLE;
+    a.timer = state === 'stepIn' || state === 'stepOut' ? STEP : SETTLE;
     a.loco.speed = 0;
     a.scripted = true;
     a.seated = state === 'sitting';
   }
 
-  /** Glides between the seat and the spot by it while the body blends in or out of the seated pose. */
+  /**
+   * Where a glide ends: on the seat (sitting); standing in the cab in front of it (stepping in, or rising from a
+   * vehicle seat); down at its door (stepping out); or at the spot beside a bench (rising from one).
+   */
+  private glideTarget(a: Agent): { x: number; y: number; z: number; yaw: number } {
+    const s = a.seat!;
+    if (a.state === 'sitting') return { ...seatedRoot(s, this.hips(a.model)), yaw: s.yaw };
+    const b = boardingOf(s);
+    if (b && a.way) {
+      const feet = onCarrier3(b.carrier, a.way.feet.x, b.floor, a.way.feet.z);
+      if (a.state !== 'stepOut') return { ...feet, yaw: s.yaw };
+      const door = onCarrier3(b.carrier, a.way.door.x, 0, a.way.door.z);
+      return { ...door, yaw: yawToward(door.x - feet.x, door.z - feet.z) };
+    }
+    return { x: a.spot!.x, y: 0, z: a.spot!.z, yaw: a.spot!.yaw };
+  }
+
+  /**
+   * Glides between the seat and the spot by it while the body blends in or out of the seated pose; for a vehicle,
+   * from its door up into the cab and onto the seat, and back down. Targets are worked out afresh each frame, so
+   * a vehicle that moves takes them along.
+   */
   private settle(a: Agent): void {
-    const k = Math.min(1, 1 - a.timer / SETTLE);
+    const k = Math.min(1, 1 - a.timer / (a.state === 'stepIn' || a.state === 'stepOut' ? STEP : SETTLE));
     const e = k * k * (3 - 2 * k);
     const s = a.seat!;
-    const to = a.state === 'sitting' ? { ...seatedRoot(s, this.hips(a.model)), yaw: s.yaw } : { x: a.spot!.x, y: 0, z: a.spot!.z, yaw: a.spot!.yaw };
+    const to = this.glideTarget(a);
     const f = a.settleFrom;
     a.x = f.x + (to.x - f.x) * e;
     a.y = f.y + (to.y - f.y) * e;
     a.z = f.z + (to.z - f.z) * e;
     a.yaw = f.yaw + angleTo(f.yaw, to.yaw) * e;
     if (k < 1) return;
-    if (a.state === 'sitting') {
-      a.state = 'seated';
-      a.timer = 20 + this.rand() * 100;
-    } else {
-      taken.delete(s);
-      a.seat = null;
-      a.loco.heading = a.yaw;
-      a.scripted = false;
-      a.y = 0;
-      this.rejoin(a);
+    const vehicle = !!boardingOf(s);
+    switch (a.state) {
+      case 'stepIn':
+        this.startSettle(a, 'sitting');
+        return;
+      case 'sitting':
+        a.state = 'seated';
+        // Somebody let go on the way in gets straight out of a vehicle again.
+        a.timer = vehicle && !a.held ? 0 : 20 + this.rand() * 100;
+        return;
+      case 'rising':
+        if (vehicle) {
+          this.startSettle(a, 'stepOut');
+          return;
+        }
+        break;
     }
+    // On the ground again.
+    this.freeSeat(a);
+    a.loco.heading = a.yaw;
+    a.scripted = false;
+    a.y = 0;
+    if (a.held) a.state = 'wait';
+    else this.rejoin(a);
   }
 
   /**
    * Walks towards (tx, tz) with momentum and collision, stepping round the player and other people: a push away
    * from anyone within the personal distance, stronger the closer they are, added to the way they want to go.
    */
-  private walkTo(a: Agent, tx: number, tz: number, gait: Gait, dt: number): void {
+  private walkTo(a: Agent, tx: number, tz: number, gait: Gait, dt: number, shy = true): void {
     let [ix, iz] = [tx - a.x, tz - a.z];
     const len = Math.hypot(ix, iz);
     if (len < 0.05) [ix, iz] = [0, 0];
@@ -573,8 +749,9 @@ export class Crowd {
         sx += (dx / d) * w * 1.5 - wz * w * 0.6; // right of (wx, wz) is (-wz, wx)
         sz += (dz / d) * w * 1.5 + wx * w * 0.6;
       };
-      push(this.focus.x, this.focus.z, CROWD.personal + 0.4);
-      for (const o of this.agents) if (o !== a && o.state !== 'seated') push(o.x, o.z, CROWD.personal);
+      // Not shy of the player when walking up to the keke they're driving.
+      if (shy) push(this.focus.x, this.focus.z, CROWD.personal + 0.4);
+      for (const o of this.agents) if (o !== a && o.state !== 'seated' && !o.scripted) push(o.x, o.z, CROWD.personal);
       [ix, iz] = [wx + sx, wz + sz];
       const l2 = Math.hypot(ix, iz);
       if (l2 > 1e-6) [ix, iz] = [ix / l2, iz / l2];
@@ -630,7 +807,8 @@ export function crowdWorld(world: WorldInfo, lines: readonly WalkLine[]): CrowdW
     inside(x, z) && !overlapsAny(x, z, r, world.colliders) && !world.walls.overlaps(x, z, r) && world.indoors(x, z) === null;
   return {
     graph: buildWalkGraph(lines, inside, isClear),
-    seats: world.seats.filter((s) => world.indoors(s.x, s.z) === null),
+    // Not a keke's seats: a seated townsperson stays where they sat down, and a keke drives off (boarding is for later).
+    seats: world.seats.filter((s) => world.indoors(s.x, s.z) === null && !boardingOf(s)),
     move: (p, dx, dz, radius) => moveWithCollision(p, dx, dz, radius, world.colliders, world.bounds, world.walls),
     isClear,
   };

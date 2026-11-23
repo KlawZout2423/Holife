@@ -11,6 +11,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { areaBox, blockers, boxes, canvasTexture, fitText, grow, lambert, roof, roundFootprint, single, type BoxSpec } from './kit.ts';
 import { EAST, WEST, type Area } from './layout.ts';
+import { buildAuditorium } from './auditorium.ts';
 import { plasterMaterial } from './nature.ts';
 
 const CREAM = 0xefe4c8; // [photo] auditorium, F. O. Kwami Block
@@ -66,9 +67,12 @@ function bands(out: BoxSpec[], a: Area, side: Side, ys: readonly number[], h: nu
 function auditorium(scene: THREE.Scene, p: Parts): void {
   const a = WEST.auditorium;
   const h = WEST.auditoriumHeight;
-  p.walls.push(areaBox(a, h, 0, CREAM));
+  // Its walls with the door between the towers, and the inside (auditorium.ts); the boulevard face's ground-floor
+  // glass goes either side of the door, so here only the floors above.
+  buildAuditorium(scene, p, h);
   p.greenRoofs.push(roof(grow(a, 1.2), h, 3.5, true));
-  for (const side of ['e', 's', 'n'] as const) bands(p.glass, a, side, floors(4), 2.0);
+  for (const side of ['s', 'n'] as const) bands(p.glass, a, side, floors(4), 2.0);
+  bands(p.glass, a, 'e', floors(4).slice(1), 2.0);
 
   const k = WEST.admin;
   p.walls.push(areaBox(k, WEST.adminHeight, 0, CREAM));

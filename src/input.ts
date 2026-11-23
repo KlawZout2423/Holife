@@ -23,7 +23,11 @@ if (typeof window !== 'undefined') {
     down.delete(e.code);
     capsLock = e.getModifierState('CapsLock');
   });
-  window.addEventListener('blur', () => down.clear()); // release keys when the tab loses focus
+  window.addEventListener('blur', () => {
+    // Release keys (and the right-button run) when the tab loses focus: their keyup/mouseup goes elsewhere.
+    down.clear();
+    mouseMove = false;
+  });
 }
 
 export const isDown = (...codes: string[]): boolean => codes.some((c) => down.has(c));

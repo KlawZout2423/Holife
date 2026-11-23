@@ -1,172 +1,209 @@
 import { WebSocketServer, WebSocket } from 'ws';
-import type { Server as HttpServer } from 'node:http';
-import type { ClientMessage, ServerMessage, PlayerSnapshot, GaitType } from '../src/network/protocol.ts';
+import type { Server as HttpServer, IncomingMessage } from 'node:http';
+import type { Duplex } from 'node:stream';
+import {
+  cleanModelIndex,
+  cleanName,
+  cleanState,
+  cleanText,
+  MAX_CHAT,
+  MAX_MESSAGE_BYTES,
+  type PlayerSnapshot,
+  type ServerMessage,
+} from '../src/network/protocol.ts';
+import {
+  cleanEmote,
+  cleanId,
+  cleanRtc,
+  EMOTE_BURST,
+  EMOTE_REFILL_MS,
+  RTC_BURST,
+  RTC_REFILL_MS,
+  TokenBucket,
+} from '../src/network/socialProtocol.ts';
 
 export interface ServerOptions {
   server?: HttpServer;
   port?: number;
   tickRate?: number; // Snapshot broadcast rate in Hz (default 20)
+  /** Milliseconds between liveness pings; a client that misses one is dropped (default 10 s). */
+  heartbeatMs?: number;
+}
+
+/** Chat flood limit: a burst of this many lines, then one more every CHAT_REFILL_MS. */
+const CHAT_BURST = 5;
+const CHAT_REFILL_MS = 1500;
+
+interface Connection {
+  readonly snap: PlayerSnapshot;
+  /** Has sent a position. Until then nobody else is told about this player (it would show at the gate, 0,0). */
+  ready: boolean;
+  /** Answered the last liveness ping. */
+  alive: boolean;
+  chatTokens: number;
+  chatRefilled: number;
+  /** Flood limits on emotes and on voice signalling. */
+  readonly emotes: TokenBucket;
+  readonly signals: TokenBucket;
 }
 
 export function createMultiplayerServer(options: ServerOptions = {}) {
   const tickRate = options.tickRate ?? 20;
   const tickInterval = 1000 / tickRate;
+  const heartbeatMs = options.heartbeatMs ?? 10_000;
 
   let wss: WebSocketServer;
+  let onUpgrade: ((req: IncomingMessage, socket: Duplex, head: Buffer) => void) | null = null;
   if (options.server) {
-    wss = new WebSocketServer({ noServer: true });
-    options.server.on('upgrade', (req, socket, head) => {
-      // Only handle requests targeting /ws or root when standalone
-      const url = req.url ?? '';
-      if (url.startsWith('/ws')) {
-        wss.handleUpgrade(req, socket, head, (ws) => {
-          wss.emit('connection', ws, req);
-        });
-      }
-    });
+    wss = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE_BYTES });
+    onUpgrade = (req, socket, head) => {
+      // Only /ws: Vite's own hot-reload socket shares this HTTP server.
+      if (new URL(req.url ?? '/', 'http://localhost').pathname !== '/ws') return;
+      wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
+    };
+    options.server.on('upgrade', onUpgrade);
   } else {
-    wss = new WebSocketServer({ port: options.port ?? 3000 });
+    wss = new WebSocketServer({ port: options.port ?? 3000, maxPayload: MAX_MESSAGE_BYTES });
   }
 
-  const players = new Map<WebSocket, PlayerSnapshot>();
+  const players = new Map<WebSocket, Connection>();
+  /** Sockets by player id, for voice signals addressed to one player. */
+  const sockets = new Map<string, WebSocket>();
   let nextId = 1;
+
+  function send(ws: WebSocket, msg: ServerMessage) {
+    if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
+  }
 
   function broadcast(msg: ServerMessage, skipWs?: WebSocket) {
     const payload = JSON.stringify(msg);
     for (const client of players.keys()) {
-      if (client !== skipWs && client.readyState === WebSocket.OPEN) {
-        client.send(payload);
-      }
+      if (client !== skipWs && client.readyState === WebSocket.OPEN) client.send(payload);
     }
+  }
+
+  /** Everyone who has a position, by id. */
+  function readyPlayers(): Record<string, PlayerSnapshot> {
+    const out: Record<string, PlayerSnapshot> = {};
+    for (const c of players.values()) if (c.ready) out[c.snap.id] = c.snap;
+    return out;
   }
 
   wss.on('connection', (ws) => {
     const id = `p_${nextId++}_${Math.random().toString(36).slice(2, 7)}`;
-    const newPlayer: PlayerSnapshot = {
-      id,
-      name: `Player ${id.slice(-4)}`,
-      modelIndex: 0,
-      x: 0,
-      y: 0,
-      z: 0,
-      yaw: 0,
-      speed: 0,
-      gait: 'idle',
-      seated: false,
-      time: Date.now(),
+    const conn: Connection = {
+      snap: { id, name: `Player ${id.slice(-4)}`, modelIndex: 0, x: 0, y: 0, z: 0, yaw: 0, speed: 0, gait: 'idle', seated: false, voice: false, time: Date.now() },
+      ready: false,
+      alive: true,
+      chatTokens: CHAT_BURST,
+      chatRefilled: Date.now(),
+      emotes: new TokenBucket(EMOTE_BURST, EMOTE_REFILL_MS),
+      signals: new TokenBucket(RTC_BURST, RTC_REFILL_MS),
     };
+    send(ws, { type: 'welcome', id, players: readyPlayers() });
+    players.set(ws, conn);
+    sockets.set(id, ws);
 
-    // Send welcome with current players
-    const existingPlayers: Record<string, PlayerSnapshot> = {};
-    for (const p of players.values()) {
-      existingPlayers[p.id] = p;
-    }
-
-    const welcomeMsg: ServerMessage = {
-      type: 'welcome',
-      id,
-      players: existingPlayers,
-    };
-    ws.send(JSON.stringify(welcomeMsg));
-
-    players.set(ws, newPlayer);
-
-    // Notify other players
-    const joinedMsg: ServerMessage = {
-      type: 'player_joined',
-      id,
-      player: newPlayer,
-    };
-    broadcast(joinedMsg, ws);
+    ws.on('pong', () => {
+      conn.alive = true;
+    });
 
     ws.on('message', (data) => {
+      let msg: Record<string, unknown>;
       try {
-        const msg = JSON.parse(data.toString()) as ClientMessage;
-        if (msg.type === 'state') {
-          const current = players.get(ws);
-          if (current) {
-            current.x = msg.x;
-            current.y = msg.y;
-            current.z = msg.z;
-            current.yaw = msg.yaw;
-            current.speed = msg.speed;
-            current.gait = msg.gait as GaitType;
-            current.seated = msg.seated;
-            current.time = Date.now();
-          }
-        } else if (msg.type === 'join') {
-          const current = players.get(ws);
-          if (current) {
-            if (msg.name) current.name = msg.name;
-            if (typeof msg.modelIndex === 'number') current.modelIndex = msg.modelIndex;
-            broadcast({ type: 'player_joined', id: current.id, player: current }, ws);
-          }
-        } else if (msg.type === 'ping') {
-          const pongMsg: ServerMessage = {
-            type: 'pong',
-            clientTime: msg.clientTime,
-            serverTime: Date.now(),
-          };
-          if (ws.readyState === WebSocket.OPEN) {
-            ws.send(JSON.stringify(pongMsg));
-          }
-        } else if (msg.type === 'chat') {
-          const sender = players.get(ws);
-          if (sender && msg.text && typeof msg.text === 'string') {
-            const text = msg.text.trim().slice(0, 200);
-            if (text) {
-              const chatMsg: ServerMessage = {
-                type: 'chat',
-                id: sender.id,
-                name: sender.name,
-                text,
-                serverTime: Date.now(),
-              };
-              // Broadcast to all including sender so they see their own message
-              const payload = JSON.stringify(chatMsg);
-              for (const client of players.keys()) {
-                if (client.readyState === WebSocket.OPEN) client.send(payload);
-              }
-            }
-          }
+        const parsed: unknown = JSON.parse(data.toString());
+        if (!parsed || typeof parsed !== 'object') return;
+        msg = parsed as Record<string, unknown>;
+      } catch {
+        return; // not JSON: ignore it
+      }
+      const snap = conn.snap;
+      if (msg.type === 'state') {
+        const state = cleanState(msg);
+        if (!state) return;
+        Object.assign(snap, state, { time: Date.now() });
+        if (!conn.ready) {
+          conn.ready = true;
+          broadcast({ type: 'player_joined', id, player: snap }, ws);
         }
-      } catch (err) {
-        console.warn('[MultiplayerServer] invalid message format', err);
+      } else if (msg.type === 'join') {
+        // Name and avatar reach the others in the next snapshot.
+        const name = cleanName(msg.name);
+        const model = cleanModelIndex(msg.modelIndex);
+        if (name) snap.name = name;
+        if (model !== null) snap.modelIndex = model;
+      } else if (msg.type === 'ping') {
+        if (typeof msg.clientTime === 'number' && Number.isFinite(msg.clientTime)) {
+          send(ws, { type: 'pong', clientTime: msg.clientTime, serverTime: Date.now() });
+        }
+      } else if (msg.type === 'chat') {
+        const now = Date.now();
+        const refill = Math.floor((now - conn.chatRefilled) / CHAT_REFILL_MS);
+        if (refill > 0) {
+          conn.chatTokens = Math.min(CHAT_BURST, conn.chatTokens + refill);
+          conn.chatRefilled += refill * CHAT_REFILL_MS;
+        }
+        const text = cleanText(msg.text, MAX_CHAT);
+        if (!text || conn.chatTokens <= 0) return;
+        conn.chatTokens--;
+        // To everyone including the sender, so they see their own line in the same order as everybody else.
+        broadcast({ type: 'chat', id, name: snap.name, text, serverTime: now });
+      } else if (msg.type === 'emote') {
+        // To the others only: the sender shows its own at once. A bad target is dropped, not the emote.
+        const emote = cleanEmote(msg.emote);
+        if (!emote || !conn.ready || !conn.emotes.take()) return;
+        const target = cleanId(msg.target);
+        broadcast(target ? { type: 'emote', id, emote, target } : { type: 'emote', id, emote }, ws);
+      } else if (msg.type === 'voice') {
+        // Reaches the others in the next snapshot; voice.ts links up the people near each other who are in.
+        snap.voice = msg.on === true;
+      } else if (msg.type === 'rtc') {
+        // Setting up a voice link: passed to the one player it's for, stamped with who it's from.
+        const to = cleanId(msg.to);
+        const data = cleanRtc(msg.data);
+        const target = to && to !== id ? sockets.get(to) : undefined;
+        if (!target || !data || !conn.signals.take()) return;
+        send(target, { type: 'rtc', from: id, data });
       }
     });
 
     ws.on('close', () => {
-      const leaving = players.get(ws);
-      if (leaving) {
-        players.delete(ws);
-        broadcast({ type: 'player_left', id: leaving.id });
-      }
+      players.delete(ws);
+      sockets.delete(id);
+      if (conn.ready) broadcast({ type: 'player_left', id });
     });
 
     ws.on('error', (err) => {
-      console.warn(`[MultiplayerServer] client ${id} error:`, err);
+      console.warn(`[MultiplayerServer] client ${id} error:`, err.message);
     });
   });
 
-  // Broadcast snapshot at fixed tick rate
+  // Snapshots at a fixed rate: only worth sending once there is somebody else to see.
   const timer = setInterval(() => {
-    if (players.size === 0) return;
-    const snap: Record<string, PlayerSnapshot> = {};
-    for (const p of players.values()) {
-      snap[p.id] = p;
-    }
-    const msg: ServerMessage = {
-      type: 'snapshot',
-      serverTime: Date.now(),
-      players: snap,
-    };
-    broadcast(msg);
+    if (players.size < 2) return;
+    broadcast({ type: 'snapshot', serverTime: Date.now(), players: readyPlayers() });
   }, tickInterval);
+
+  // A phone that drops off a hotspot often never sends a close; without this its player would stand there for good.
+  const heartbeat = setInterval(() => {
+    for (const [ws, conn] of players) {
+      if (!conn.alive) {
+        ws.terminate(); // fires 'close', which tells the others
+        continue;
+      }
+      conn.alive = false;
+      try {
+        ws.ping();
+      } catch {}
+    }
+  }, heartbeatMs);
 
   return {
     wss,
     close: () => {
       clearInterval(timer);
+      clearInterval(heartbeat);
+      if (options.server && onUpgrade) options.server.off('upgrade', onUpgrade);
       for (const client of players.keys()) {
         try {
           client.terminate();
@@ -179,7 +216,7 @@ export function createMultiplayerServer(options: ServerOptions = {}) {
   };
 }
 
-// Allow direct CLI execution: node --loader ts-node server/server.ts
+// Direct CLI execution (npm run server): a standalone server for a built game hosted elsewhere.
 if (process.argv[1]?.endsWith('server.ts') || process.argv[1]?.endsWith('server.js')) {
   const port = Number(process.env.PORT) || 3000;
   console.log(`[HoLife] Starting standalone multiplayer server on port ${port}...`);

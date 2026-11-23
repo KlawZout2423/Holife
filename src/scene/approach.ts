@@ -6,7 +6,7 @@
 import type * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { flatRing, flats, lambert, LAYER, roadStrip, single } from './kit.ts';
-import { ACCESS_HALF_WIDTH, APPROACH, BOUNDS, type Point2 } from './layout.ts';
+import { ACCESS_HALF_WIDTH, APPROACH, BOUNDS, STREET, type Point2 } from './layout.ts';
 import { groundMaterial, pavementMaterial, type TreeSpot } from './nature.ts';
 import { buildShops } from './shops.ts';
 import { offsetLine } from './street.ts';
@@ -69,6 +69,16 @@ export function roadCentreX(z: number): number {
   return road[road.length - 1][0];
 }
 
+/**
+ * The Poly Road sidewalk's inner and outer edges, in metres from the road's centreline on the shops' side: from
+ * just outside the gutter's outer lip to 2.7 m past the tarmac.
+ */
+export function sidewalkBand(): [number, number] {
+  const d = STREET.drain;
+  const half = APPROACH.roadWidth / 2;
+  return [half + d.offset + d.width / 2 + d.lip, half + 2.7];
+}
+
 /** The roads named in APPROACH with their widths: Poly Road, Gbalave Street and both arms of Wudake Avenue. */
 export function approachRoads(): [Point2[], number][] {
   const a = APPROACH;
@@ -77,8 +87,9 @@ export function approachRoads(): [Point2[], number][] {
 
 function buildRoads(scene: THREE.Scene): void {
   const a = APPROACH;
-  // The split section, gate to merge: one flat across the full gate width; the island stands on it.
-  scene.add(flats('approach split tarmac', [{ x: 0, z: a.splitEnd / 2, w: 2 * ACCESS_HALF_WIDTH, d: a.splitEnd }], TARMAC, LAYER.tarmac));
+  // The split section, gate to merge: one flat across the full gate width; the island stands on it. Poly Road's
+  // ribbon overlaps it at the same height, so it is the same asphalt (a plain colour here flickered against it).
+  scene.add(flats('approach split tarmac', [{ x: 0, z: a.splitEnd / 2, w: 2 * ACCESS_HALF_WIDTH, d: a.splitEnd }], 0xffffff, LAYER.tarmac, pavementMaterial('asphalt')));
 
   const roads = approachRoads();
   scene.add(single('approach roads', mergeGeometries(roads.map(([line, width]) => roadStrip(line, width, LAYER.tarmac))), pavementMaterial('asphalt')));
@@ -88,12 +99,11 @@ function buildRoads(scene: THREE.Scene): void {
   const path = { z: a.splitEnd / 2 + 0.1, w: 2.6, d: a.splitEnd - 0.2 };
   scene.add(flats('approach paths', [{ x: -8.6, ...path }, { x: 8.6, ...path }], PAVING, LAYER.paving));
 
-  // Paved city sidewalk in front of the shops on Poly Road (-x side)
-  const sidewalkCenter = offsetLine(a.road, a.roadWidth / 2 + 1.4);
-  const curbEdge = offsetLine(a.road, a.roadWidth / 2 + 0.1);
-  scene.add(single('approach sidewalk paving', roadStrip(sidewalkCenter, 2.6, LAYER.paving), pavementMaterial('concrete')));
-  scene.add(single('approach sidewalk curb', roadStrip(curbEdge, 0.2, LAYER.concrete), pavementMaterial('concrete', 0xb5b0a6)));
-
+  // Paved city sidewalk in front of the shops on Poly Road (-x side), behind the open gutter (street.ts), whose
+  // inner lip is the kerb. Laid over the gutter it z-fought with it: both are at LAYER.paving.
+  const [inner, outer] = sidewalkBand();
+  const sidewalkCenter = offsetLine(a.road, (inner + outer) / 2);
+  scene.add(single('approach sidewalk paving', roadStrip(sidewalkCenter, outer - inner, LAYER.paving), pavementMaterial('concrete')));
 
   // Authentic Ghanaian highway road markings on Poly Road:
   // 1. Broken yellow centerline along Poly Road main arm

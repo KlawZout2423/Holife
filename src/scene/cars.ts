@@ -392,7 +392,7 @@ export function carParts(kind: CarKind): CarParts {
  * A sky to reflect, painted once: blue overhead fading to a pale haze at the horizon, a few clouds, a dark band of
  * trees and buildings, then the ground. Null outside a browser (the Node tests).
  */
-function skyReflection(): THREE.Texture | null {
+export function skyReflection(): THREE.Texture | null {
   if (typeof document === 'undefined') return null;
   const [w, h] = [512, 256];
   const canvas = document.createElement('canvas');

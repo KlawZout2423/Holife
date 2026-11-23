@@ -54,6 +54,14 @@ export function cycleRate(speed: number, w: Weights, strides: Readonly<Record<Mo
   return moving > 0 ? (speed * moving) / stride : 0;
 }
 
+/**
+ * Did a foot strike the ground as the cycle went from `prev` to `next` (both 0..1)? The clips are lined up so the
+ * left foot is furthest forward, i.e. landing, at phase 0 (see `footfall`), and the right half a cycle later.
+ */
+export function footstrike(prev: number, next: number): boolean {
+  return next < prev || (prev < 0.5 && next >= 0.5);
+}
+
 /** Everything one loaded character model needs, shared by every character that wears it. */
 export interface CharacterAsset {
   readonly template: THREE.Object3D;
@@ -64,6 +72,10 @@ export interface CharacterAsset {
   readonly sitHips: THREE.Vector3;
   /** Metres per cycle of its walk, jog and sprint clips (build_glb.py's pelvis drift). */
   readonly stride: Readonly<Record<Moving, number>>;
+  /** For ducking under a low roof; without it the body never ducks. */
+  readonly duck?: DuckFit;
+  /** The ankles standing still (left, right), in the character's frame (front -Z, right +X, feet on y 0). */
+  readonly stance?: readonly [THREE.Vector3, THREE.Vector3];
 }
 
 const assets = new Map<string, Promise<CharacterAsset>>();
@@ -129,7 +141,7 @@ function bone(root: THREE.Object3D, name: string): THREE.Object3D | undefined {
 }
 
 /** Plays each clip on a copy of the model to find where the feet fall and where the hips sit. */
-function measure(scene: THREE.Object3D, clips: ReadonlyMap<Clip, THREE.AnimationClip>): Pick<CharacterAsset, 'footfall' | 'sitHips'> {
+function measure(scene: THREE.Object3D, clips: ReadonlyMap<Clip, THREE.AnimationClip>): Pick<CharacterAsset, 'footfall' | 'sitHips' | 'duck' | 'stance'> {
   const footfall: Record<Moving, number> = { Walk: 0, Run: 0, Sprint: 0 };
   const sitHips = new THREE.Vector3(0, 0.55, 0.05);
   const frame = new THREE.Group();
@@ -170,11 +182,50 @@ function measure(scene: THREE.Object3D, clips: ReadonlyMap<Clip, THREE.Animation
     hips.getWorldPosition(sitHips);
     mixer.clipAction(sit).stop();
   }
-  return { footfall, sitHips };
+  const idle = clips.get('Idle');
+  const rFoot = bone(probe, 'Bip01 R Foot') ?? bone(probe, 'foot_r');
+  let stance: [THREE.Vector3, THREE.Vector3] | undefined;
+  if (idle && foot && rFoot) {
+    pose(idle, 0);
+    stance = [foot.getWorldPosition(new THREE.Vector3()), rFoot.getWorldPosition(new THREE.Vector3())];
+  }
+  return { footfall, sitHips, stance, duck: measureDuck(probe, frame, idle, pose) };
+}
+
+/** Standing still: where the top of the head is (the skin's highest point), and how far full duck brings it down. */
+function measureDuck(
+  probe: THREE.Object3D,
+  frame: THREE.Object3D,
+  idle: THREE.AnimationClip | undefined,
+  pose: (clip: THREE.AnimationClip, t: number) => THREE.AnimationAction,
+): DuckFit | undefined {
+  const rig = duckRig(probe);
+  if (!rig || !idle) return undefined;
+  pose(idle, 0);
+  let top = -Infinity;
+  const box = new THREE.Box3();
+  probe.traverse((o) => {
+    const skinned = o as THREE.SkinnedMesh;
+    if (!skinned.isSkinnedMesh) return;
+    skinned.computeBoundingBox(); // with the bones as posed
+    top = Math.max(top, box.copy(skinned.boundingBox!).applyMatrix4(skinned.matrixWorld).max.y);
+  });
+  if (!Number.isFinite(top)) return undefined;
+  const at = rig.head.getWorldPosition(new THREE.Vector3());
+  const crown = rig.head.worldToLocal(new THREE.Vector3(at.x, top, at.z));
+  const before = headTop(rig, crown, new THREE.Vector3()).y;
+  reshape(rig, frame, 1, 1, -DUCK_DROP, [0, 0]);
+  const depth = before - headTop(rig, crown, new THREE.Vector3()).y;
+  frame.position.y = 0;
+  return depth > 0.1 ? { crown, depth } : undefined;
 }
 
 const SIT_FADE = 0.5; // seconds to settle into the seat or get up out of it
 const MAX_LEAN = 0.2; // radians (about 11°) leaning into a turn
+/** Height of the ankle joint over the sole: Rocketbox's foot bone stands 0.104 m up on flat ground. */
+const ANKLE = 0.1;
+/** [guess] Ankles standing still, before a model has measured its own (character frame: front -Z, right +X). */
+const DEFAULT_STANCE: readonly [THREE.Vector3, THREE.Vector3] = [new THREE.Vector3(-0.1, 0.105, 0), new THREE.Vector3(0.1, 0.105, 0)];
 
 interface LegBones {
   readonly thigh: THREE.Object3D;
@@ -211,6 +262,7 @@ const _q0Orig = new THREE.Quaternion();
 const _q1Orig = new THREE.Quaternion();
 const _targetQ0 = new THREE.Quaternion();
 const _targetQ1 = new THREE.Quaternion();
+const _footTarget = new THREE.Vector3();
 
 /**
  * Analytical Two-Bone IK solver for leg bones (Thigh -> Calf -> Foot).
@@ -222,7 +274,9 @@ function solveTwoBoneIK(
   bone2: THREE.Object3D,
   targetWorld: THREE.Vector3,
   weight: number,
-  rootFrame: THREE.Object3D
+  rootFrame: THREE.Object3D,
+  /** Which way the middle joint should bend (a knee: forward), or undefined for the way it's bent now. */
+  pole?: THREE.Vector3,
 ): void {
   if (weight <= 0) return;
   _q0Orig.copy(bone0.quaternion);
@@ -244,7 +298,9 @@ function solveTwoBoneIK(
   _effectiveTarget.copy(_pA).addScaledVector(_targetDirNorm, dist);
 
   _curAB.subVectors(_pB, _pA).normalize();
-  _curPole.subVectors(_pB, _pA);
+  // the bend's way: as asked, or as the joint is bent now (unstable when the limb is nearly straight)
+  if (pole) _curPole.copy(pole);
+  else _curPole.subVectors(_pB, _pA);
   _planeNormal.crossVectors(_targetDirNorm, _curPole);
   if (_planeNormal.lengthSq() < 1e-6) _planeNormal.set(1, 0, 0);
   else _planeNormal.normalize();
@@ -283,6 +339,188 @@ function solveTwoBoneIK(
   rootFrame.updateMatrixWorld(true);
 }
 
+// --- ducking under a low roof -------------------------------------------------------------------------------------
+// Getting into a keke, a grown man folds himself in two: its cab is about 1.3 m high inside. The clips have no such
+// move, so it's bent on top of whatever is playing: the hips come down (the knees bend) and the back bends forward,
+// most of it at the hips (Rocketbox's thighs hang from Bip01 Spine, so bending that bone with the feet held where
+// they were by leg IK is a hip hinge), the rest up the spine and neck. Only as deep as the roof needs.
+
+/** [guess] At full duck: how far the hips come down, and how far the back bends forward (radians, about 66°). */
+const DUCK_DROP = 0.2;
+const DUCK_BEND = 1.15;
+/** How the bend is shared up the back. The first bone carries the thighs: bending it is bending at the hips. */
+const DUCK_SHARE: readonly [string, number][] = [
+  ['Bip01 Spine', 0.55],
+  ['Bip01 Spine1', 0.2],
+  ['Bip01 Spine2', 0.15],
+  ['Bip01 Neck', 0.1],
+];
+/** [guess] The hips' part of how far a full duck brings the head down: more than their share, the longest lever. */
+const HIP_DEPTH = 0.7;
+/** Bent over, the arms hang down rather than following the back: this much of the bend is taken off them. */
+const ARM_HANG = 0.8;
+/** Seated and hunched under a roof, the head comes back up to look ahead: this much of the back's bend. */
+const HEAD_LEVEL = 0.8;
+/** How fast (m/s) a foot rises onto a step or reaches down off one, as it crosses the edge. */
+const FOOT_RATE = 1.6;
+/** Room kept between the top of the head and a roof (m). */
+const HEAD_CLEAR = 0.04;
+/** The top of the head is a ball this big (m) round the skull's centre: bent over, its highest point is the back. */
+const SKULL = 0.1;
+/** Look this far ahead (m, plus DUCK_LEAD per m/s) for a roof, so the head goes down before the roof's edge. */
+const DUCK_LOOK = 0.35;
+const DUCK_LEAD = 0.3;
+/** How fast (full ducks per second) the body bends down, and straightens up again. */
+const DUCK_DOWN_RATE = 3.5;
+const DUCK_UP_RATE = 2;
+
+/** What one model needs to duck: where the top of its head is, and how far down full duck brings it. */
+export interface DuckFit {
+  /** The top of the head standing, in the head bone's own frame. */
+  readonly crown: THREE.Vector3;
+  /** How far (m) the top of the head comes down at full duck, standing. */
+  readonly depth: number;
+}
+
+interface DuckRig {
+  readonly spine: readonly { readonly bone: THREE.Object3D; readonly share: number; readonly hip: boolean }[];
+  readonly head: THREE.Object3D;
+  readonly legs: readonly LegBones[];
+  readonly upperArms: readonly THREE.Object3D[];
+  /** Every bone reshape turns, so a pose can be put back and tried again. */
+  readonly touched: readonly THREE.Object3D[];
+}
+
+function duckRig(model: THREE.Object3D): DuckRig | null {
+  const head = bone(model, 'Bip01 Head');
+  const spine: { bone: THREE.Object3D; share: number; hip: boolean }[] = [];
+  for (const [name, share] of DUCK_SHARE) {
+    const b = bone(model, name);
+    if (b) spine.push({ bone: b, share, hip: name === DUCK_SHARE[0][0] });
+  }
+  const legs: LegBones[] = [];
+  for (const s of ['L', 'R']) {
+    const thigh = bone(model, `Bip01 ${s} Thigh`);
+    const calf = bone(model, `Bip01 ${s} Calf`);
+    const foot = bone(model, `Bip01 ${s} Foot`);
+    if (thigh && calf && foot) legs.push({ thigh, calf, foot });
+  }
+  const upperArms = ['L', 'R'].map((s) => bone(model, `Bip01 ${s} UpperArm`)).filter((b): b is THREE.Object3D => !!b);
+  if (!head || !spine.length || legs.length !== 2) return null;
+  const touched = [...spine.map((s) => s.bone), head, ...upperArms, ...legs.flatMap((l) => [l.thigh, l.calf, l.foot])];
+  return { spine, head, legs, upperArms, touched };
+}
+
+/** Turns a bone by `angle` about a world axis, on top of its pose, and brings its world matrix up to date. */
+function turnInWorld(b: THREE.Object3D, axis: THREE.Vector3, angle: number): void {
+  _duckQ.setFromAxisAngle(axis, angle);
+  b.parent!.getWorldQuaternion(_duckP);
+  _duckPi.copy(_duckP).invert();
+  b.quaternion.premultiply(_duckPi.multiply(_duckQ).multiply(_duckP)); // the world turn, in the parent's frame
+  b.updateMatrixWorld(true);
+}
+
+const _duckAxis = new THREE.Vector3();
+const _duckQ = new THREE.Quaternion();
+const _duckP = new THREE.Quaternion();
+const _duckPi = new THREE.Quaternion();
+const _duckFeet = [new THREE.Vector3(), new THREE.Vector3()];
+const _footTurn = [new THREE.Quaternion(), new THREE.Quaternion()];
+const _kneeWay = new THREE.Vector3();
+const _kneeQ = new THREE.Quaternion();
+
+/** Knees bend forward: the body's front (its -Z), in the world, into _kneeWay. */
+function kneesForward(frame: THREE.Object3D): THREE.Vector3 {
+  frame.getWorldQuaternion(_kneeQ);
+  return _kneeWay.set(0, 0, -1).applyQuaternion(_kneeQ);
+}
+const _headAt = new THREE.Vector3();
+const _crownDir = new THREE.Vector3();
+const _top = new THREE.Vector3();
+
+/**
+ * Reshapes the posed body: moves it down (or up) by `shift` (m); bends the back forward by `d` (0..1 of
+ * DUCK_BEND), `hip` (0..1) of the hips' share of it (seated, the thighs stay on the seat); and puts each foot back
+ * where the clip had it, raised by `lifts[i]` (m: onto a step, or down off one). `frame` is the group the model
+ * hangs in, upright, its -Z the body's front: it is what's moved.
+ */
+function reshape(
+  rig: DuckRig,
+  frame: THREE.Object3D,
+  d: number,
+  hip: number,
+  shift: number,
+  lifts: readonly number[],
+  feetAt: readonly THREE.Vector3[] | null = null,
+  feetWeight = 0,
+): void {
+  rig.legs.forEach((leg, i) => {
+    leg.foot.getWorldPosition(_duckFeet[i]);
+    _duckFeet[i].y += lifts[i];
+    if (feetAt) _duckFeet[i].lerp(feetAt[i], feetWeight);
+    leg.foot.getWorldQuaternion(_footTurn[i]); // the foot's lie as the clip has it, flat on the ground
+  });
+  frame.position.y = shift;
+  frame.updateMatrixWorld(true);
+  if (d > 0) {
+    frame.getWorldQuaternion(_duckP);
+    _duckAxis.set(1, 0, 0).applyQuaternion(_duckP); // the body's right: turning about it by -angle tips the head forward
+    let bent = 0; // the back's whole bend, which the shoulders and head have been turned by
+    let upper = 0; // the part above the hips
+    for (const s of rig.spine) {
+      const a = DUCK_BEND * d * s.share * (s.hip ? hip : 1);
+      turnInWorld(s.bone, _duckAxis, -a);
+      bent += a;
+      if (!s.hip) upper += a;
+    }
+    // the arms hang down from the bent shoulders; seated, the head comes up to look ahead (only once well down
+    // onto the seat: halfway, it would lift the head into the roof)
+    for (const arm of rig.upperArms) turnInWorld(arm, _duckAxis, bent * ARM_HANG);
+    if (hip < 1) turnInWorld(rig.head, _duckAxis, upper * HEAD_LEVEL * (1 - hip) ** 2);
+  }
+  // the legs only need solving if the hips moved or a foot did
+  if (shift !== 0 || hip * d > 0 || lifts[0] !== 0 || lifts[1] !== 0 || (feetAt && feetWeight > 0)) {
+    kneesForward(frame);
+    rig.legs.forEach((leg, i) => {
+      solveTwoBoneIK(leg.thigh, leg.calf, leg.foot, _duckFeet[i], 1, frame, _kneeWay);
+      // keep the foot lying as it did, not tipped by the knee bending more
+      leg.foot.parent!.getWorldQuaternion(_duckP);
+      leg.foot.quaternion.copy(_duckP.invert().multiply(_footTurn[i]));
+      leg.foot.updateMatrixWorld(true);
+    });
+  }
+}
+
+/** The highest point of the head now, in the world, into `out`. */
+function headTop(rig: DuckRig, crown: THREE.Vector3, out: THREE.Vector3): THREE.Vector3 {
+  rig.head.getWorldPosition(_headAt);
+  rig.head.localToWorld(out.copy(crown));
+  // the skull's centre is SKULL back from the crown towards the neck; its top is SKULL above that
+  _crownDir.subVectors(out, _headAt).normalize();
+  out.addScaledVector(_crownDir, -SKULL);
+  out.y += SKULL;
+  return out;
+}
+
+/**
+ * How much to duck (0..1) to bring the top of the head down by `need` (m), given that full duck brings it down
+ * `depth`, `drop` of that by the knees (straight in d) and the rest by the bend (1 - cos: little at first).
+ */
+export function duckFor(need: number, depth: number, drop: number): number {
+  if (need <= 0) return 0;
+  if (need >= depth) return 1;
+  const bendPart = Math.max(0, depth - drop);
+  const f = (d: number) => drop * d + (bendPart * (1 - Math.cos(DUCK_BEND * d))) / (1 - Math.cos(DUCK_BEND));
+  let lo = 0;
+  let hi = 1;
+  for (let i = 0; i < 14; i++) {
+    const mid = (lo + hi) / 2;
+    if (f(mid) < need) lo = mid;
+    else hi = mid;
+  }
+  return hi;
+}
+
 /**
  * Animates one character from how its root moves: the walk, jog and sprint blend by speed on one clock tied to the
  * ground covered, so the feet don't slide; it leans into turns; it settles into a seated pose. It reads only the
@@ -299,6 +537,8 @@ export class CharacterBody {
   private readonly last = new THREE.Vector3();
   private lastHeading: number;
   private speed = 0;
+  /** How fast the root is going over the ground, however it's moved (speed is only walking). */
+  private rootSpeed = 0;
   private turnRate = 0;
   private lean = 0;
   private phase = 0;
@@ -310,8 +550,46 @@ export class CharacterBody {
   /** Callback fired at each footstrike (left and right) for audio effects. */
   onFootstep?: (speed: number) => void;
 
+  /**
+   * While seated, the floor the feet rest on (a vehicle's raised floor), or null to leave the legs as the clip has
+   * them (a chair on the ground). The Sit clip was made on a chair 0.49 m high; a keke's bench is 0.36 m over its
+   * floor, so the feet are lifted onto it by IK and the knees come up, as they do in a keke.
+   */
+  floorY: number | null = null;
+  /**
+   * While seated, where the hands hold on (a handlebar's grips), in world space, or null. Two-bone IK reaches the
+   * arms there; the elbows bend the way the clip already bends them (the pole is the elbow's own position).
+   */
+  grips: { readonly left: THREE.Vector3; readonly right: THREE.Vector3 } | null = null;
+  /**
+   * The height of whatever is overhead at a point on the ground (a keke's roof), or null in the open. The body
+   * ducks under it, just as far as it must, and straightens up again once out.
+   */
+  ceilingAt: ((x: number, z: number) => number | null) | null = null;
+  /**
+   * The height of the ground (or a floor) under a point, or null to take it as flat at the root's height. Each foot
+   * then stands on what's under it: stepping up into a keke, the leading foot goes up onto its floor first.
+   */
+  groundAt: ((x: number, z: number) => number) | null = null;
+  /**
+   * Where the ankles go (left, right), in world space, while stepping into or out of a vehicle (steps.ts), or null
+   * to leave the feet to the clips. Eased out as the body sits down and in as it stands up.
+   */
+  feetAt: readonly [THREE.Vector3, THREE.Vector3] | null = null;
+
+  private rig: DuckRig | null = null;
+  /** How far ducked now, 0..1. */
+  private duck = 0;
+  /** How far (m) each foot (left, right) stands above the root's ground, eased as it crosses an edge. */
+  private readonly footLift = [0, 0];
+  /** The same, as applied this frame (none when seated). */
+  private readonly lifts = [0, 0];
+  /** The rig's bones as played, while a reshaped pose is checked against a roof. */
+  private readonly saved = Array.from({ length: 16 }, () => new THREE.Quaternion());
   private leftLeg: LegBones | null = null;
   private rightLeg: LegBones | null = null;
+  private leftArm: LegBones | null = null;
+  private rightArm: LegBones | null = null;
   private readonly leftPlant: FootPlant = { planted: false, worldPos: new THREE.Vector3(), weight: 0 };
   private readonly rightPlant: FootPlant = { planted: false, worldPos: new THREE.Vector3(), weight: 0 };
 
@@ -334,6 +612,7 @@ export class CharacterBody {
   settleNow(): void {
     this.sit = this.seated ? 1 : 0;
     this.speed = 0;
+    this.rootSpeed = 0;
     this.turnRate = 0;
     this.last.copy(this.root.position);
     this.lastHeading = this.root.rotation.y;
@@ -343,10 +622,15 @@ export class CharacterBody {
     this.rightPlant.weight = 0;
   }
 
-  /** Puts a loaded model on this character and hides the placeholder. */
+  /** Puts a loaded model on this character (replacing any it had) and hides the placeholder. */
   attach(asset: CharacterAsset): void {
-    for (const child of this.root.children) if (child !== this.tilt) child.visible = false; // the capsule, head and nose
+    // The capsule, head and nose: meshes only, so a name tag (a sprite) on the root stays visible.
+    for (const child of this.root.children) if (child !== this.tilt && (child as THREE.Mesh).isMesh) child.visible = false;
+    this.mixer?.stopAllAction();
+    this.actions.clear();
     this.tilt.clear();
+    this.leftPlant.planted = this.rightPlant.planted = false;
+    this.leftPlant.weight = this.rightPlant.weight = 0;
     const model = cloneSkinned(asset.template);
     model.rotation.y = Math.PI; // the model faces +Z; the character's front is -Z
     this.tilt.add(model);
@@ -370,9 +654,139 @@ export class CharacterBody {
     const rCalf = bone(model, 'Bip01 R Calf') ?? bone(model, 'calf_r');
     const rFoot = bone(model, 'Bip01 R Foot') ?? bone(model, 'foot_r');
     this.rightLeg = (rThigh && rCalf && rFoot) ? { thigh: rThigh, calf: rCalf, foot: rFoot } : null;
+
+    // Arms as the same three-joint chain: upper arm, forearm, hand.
+    const arm = (side: 'L' | 'R', s: 'l' | 'r'): LegBones | null => {
+      const upper = bone(model, `Bip01 ${side} UpperArm`) ?? bone(model, `upperarm_${s}`);
+      const fore = bone(model, `Bip01 ${side} Forearm`) ?? bone(model, `lowerarm_${s}`);
+      const hand = bone(model, `Bip01 ${side} Hand`) ?? bone(model, `hand_${s}`);
+      return upper && fore && hand ? { thigh: upper, calf: fore, foot: hand } : null;
+    };
+    this.leftArm = arm('L', 'l');
+    this.rightArm = arm('R', 'r');
+    this.rig = duckRig(model);
+    this.duck = 0;
+    this.footLift.fill(0);
+    this.lifts.fill(0);
   }
 
-  private groundLeg(leg: LegBones, plant: FootPlant, dt: number): void {
+  /** How far ducked under a roof now: 0 upright, 1 bent right over. */
+  get ducking(): number {
+    return this.duck;
+  }
+
+  /** The ankles standing still (left, right) in the character's frame: the model's own, or a man's guessed. */
+  get stance(): readonly [THREE.Vector3, THREE.Vector3] {
+    return this.asset?.stance ?? DEFAULT_STANCE;
+  }
+
+  /** Where an ankle (0 left, 1 right) is now, in world space; under the root if there's no model yet. */
+  footAt(i: 0 | 1, out: THREE.Vector3): THREE.Vector3 {
+    const leg = this.rig?.legs[i];
+    if (leg) return leg.foot.getWorldPosition(out);
+    const s = DEFAULT_STANCE[i];
+    return this.root.localToWorld(out.copy(s));
+  }
+
+  /**
+   * Fits the pose as played to what's round the body. Each foot stands on the ground under it (`groundAt`), the
+   * body on the lower of the two, the other knee bending up onto its step. Under a roof (there, or a little ahead)
+   * the body ducks just enough to clear it, easing down and back up. Seated (`s`, 0..1) the thighs stay on the
+   * seat: only the back bends, if the head would touch, and the feet are left to seatedReach.
+   */
+  private shapeLegs(dt: number, s: number): void {
+    if (this.tilt.position.y !== 0) {
+      this.tilt.position.y = 0;
+      this.tilt.updateMatrixWorld(true);
+    }
+    const rig = this.rig;
+    if (!rig) return;
+    const standing = 1 - s;
+
+    const fit = this.asset?.duck;
+    // seated the hips don't bend, so a full duck brings the head down less
+    const drop = DUCK_DROP * standing;
+    const depth = fit ? drop + (fit.depth - DUCK_DROP) * (1 - HIP_DEPTH * s) : 0;
+    let want = 0;
+    if (fit && this.ceilingAt) {
+      const top = headTop(rig, fit.crown, _top);
+      const ahead = DUCK_LOOK + DUCK_LEAD * this.rootSpeed;
+      const yaw = this.root.rotation.y; // the front is -Z: forward is (-sin, -cos)
+      const here = this.ceilingAt(top.x, top.z);
+      const next = this.ceilingAt(top.x - Math.sin(yaw) * ahead, top.z - Math.cos(yaw) * ahead);
+      const roof = here === null ? next : next === null ? here : Math.min(here, next);
+      if (roof !== null) want = duckFor(top.y - (roof - HEAD_CLEAR), depth, drop);
+    }
+    const rate = want > this.duck ? DUCK_DOWN_RATE : DUCK_UP_RATE;
+    this.duck += THREE.MathUtils.clamp(want - this.duck, -rate * dt, rate * dt);
+    if (this.duck < 0.001) this.duck = 0;
+
+    if (this.feetAt) {
+      // the feet are placed (stepping in or out): the root already stands where they put it
+      this.footLift.fill(0);
+      this.lifts.fill(0);
+    } else {
+      for (let i = 0; i < 2; i++) {
+        let to = 0;
+        if (this.groundAt && standing > 0) {
+          rig.legs[i].foot.getWorldPosition(_pC);
+          to = this.groundAt(_pC.x, _pC.z) - this.root.position.y;
+        }
+        this.footLift[i] += THREE.MathUtils.clamp(to - this.footLift[i], -FOOT_RATE * dt, FOOT_RATE * dt);
+        this.lifts[i] = Math.abs(this.footLift[i]) < 1e-4 ? 0 : this.footLift[i] * standing;
+      }
+    }
+    const pose = () => {
+      const shift = (this.feetAt ? 0 : Math.min(this.lifts[0], this.lifts[1])) - DUCK_DROP * this.duck * standing;
+      if (!this.feetAt && this.duck === 0 && shift === 0 && this.lifts[0] === 0 && this.lifts[1] === 0) return;
+      reshape(rig, this.tilt, this.duck, standing, shift, this.lifts, this.feetAt, standing);
+    };
+    if (!fit || !this.ceilingAt) {
+      pose();
+      return;
+    }
+    // Never into the roof: if the head still touches it as posed (the duck is easing down, or its depth was misjudged
+    // halfway onto a seat), bend further at once.
+    rig.touched.forEach((b, i) => this.saved[i].copy(b.quaternion));
+    pose();
+    for (let k = 0; k < 3 && this.duck < 1; k++) {
+      const top = headTop(rig, fit.crown, _top);
+      const roof = this.ceilingAt(top.x, top.z);
+      const over = roof === null ? 0 : top.y - (roof - HEAD_CLEAR / 2);
+      if (over <= 0.002) break;
+      rig.touched.forEach((b, i) => b.quaternion.copy(this.saved[i]));
+      this.tilt.position.y = 0;
+      this.tilt.updateMatrixWorld(true);
+      this.duck = Math.min(1, this.duck + Math.max(0.03, (2 * over) / Math.max(0.1, depth)));
+      pose();
+    }
+  }
+
+  /**
+   * Seated in a vehicle: the feet onto its floor and the hands onto its grips, as far as the seated pose has blended
+   * in (`w`), so they ease on as you sit and off as you get up.
+   */
+  private seatedReach(w: number): void {
+    if (w <= 0.001) return;
+    if (this.floorY !== null) {
+      kneesForward(this.tilt);
+      for (const leg of [this.leftLeg, this.rightLeg]) {
+        if (!leg) continue;
+        leg.foot.getWorldPosition(_pC);
+        const lift = this.floorY + ANKLE - _pC.y;
+        if (lift <= 0) continue; // already on or over the floor
+        _footTarget.set(_pC.x, _pC.y + lift, _pC.z);
+        solveTwoBoneIK(leg.thigh, leg.calf, leg.foot, _footTarget, w, this.tilt, _kneeWay);
+      }
+    }
+    if (this.grips) {
+      if (this.leftArm) solveTwoBoneIK(this.leftArm.thigh, this.leftArm.calf, this.leftArm.foot, this.grips.left, w, this.tilt);
+      if (this.rightArm) solveTwoBoneIK(this.rightArm.thigh, this.rightArm.calf, this.rightArm.foot, this.grips.right, w, this.tilt);
+    }
+  }
+
+  /** `lift`: how far this foot's ground is above the root's (shapeLegs). */
+  private groundLeg(leg: LegBones, plant: FootPlant, dt: number, lift: number): void {
     if (this.speed <= 0.1) {
       plant.planted = false;
       plant.weight = Math.max(0, plant.weight - 20 * dt);
@@ -381,14 +795,15 @@ export class CharacterBody {
     leg.foot.getWorldPosition(_pC);
     leg.thigh.getWorldPosition(_pA);
 
-    const footRelY = _pC.y - this.root.position.y;
+    const ground = this.root.position.y + lift;
+    const footRelY = _pC.y - ground;
     const isContact = footRelY <= 0.140;
 
     if (isContact) {
       if (!plant.planted) {
         plant.planted = true;
         plant.worldPos.copy(_pC);
-        plant.worldPos.y = this.root.position.y + 0.105;
+        plant.worldPos.y = ground + 0.105;
       }
       if (_pA.distanceTo(plant.worldPos) > 0.785) {
         plant.planted = false;
@@ -410,7 +825,9 @@ export class CharacterBody {
     if (dt <= 0) return;
     const p = this.root.position;
     const still = this.seated || this.scripted;
-    const moved = still ? 0 : Math.hypot(p.x - this.last.x, p.z - this.last.z) / dt;
+    const travel = Math.hypot(p.x - this.last.x, p.z - this.last.z) / dt;
+    this.rootSpeed += (travel - this.rootSpeed) * Math.min(1, 10 * dt); // stepping in or out too, for ducking ahead
+    const moved = still ? 0 : travel;
     const turned = still ? 0 : angleTo(this.lastHeading, this.root.rotation.y) / dt;
     this.last.copy(p);
     this.lastHeading = this.root.rotation.y;
@@ -429,10 +846,8 @@ export class CharacterBody {
     const w = locomotionWeights(this.speed);
     const prevPhase = this.phase;
     this.phase = (this.phase + cycleRate(this.speed, w, this.asset.stride) * dt) % 1;
-    if (this.onFootstep && this.speed > 0.35 && !this.seated && !this.scripted) {
-      if ((prevPhase < 0.25 && this.phase >= 0.25) || (prevPhase < 0.75 && this.phase >= 0.75) || this.phase < prevPhase) {
-        this.onFootstep(this.speed);
-      }
+    if (this.onFootstep && this.speed > 0.35 && !this.seated && !this.scripted && footstrike(prevPhase, this.phase)) {
+      this.onFootstep(this.speed);
     }
     const s = this.sit * this.sit * (3 - 2 * this.sit); // ease in and out of the seat
     for (const [name, a] of this.actions) {
@@ -444,10 +859,13 @@ export class CharacterBody {
       }
     }
     this.mixer.update(dt);
+    this.root.updateMatrixWorld(true);
+    this.shapeLegs(dt, s);
+    this.seatedReach(s);
 
     if (this.leftLeg && this.rightLeg && !this.seated && !this.scripted) {
-      this.groundLeg(this.leftLeg, this.leftPlant, dt);
-      this.groundLeg(this.rightLeg, this.rightPlant, dt);
+      this.groundLeg(this.leftLeg, this.leftPlant, dt, this.lifts[0]);
+      this.groundLeg(this.rightLeg, this.rightPlant, dt, this.lifts[1]);
     }
   }
 }

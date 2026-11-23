@@ -148,6 +148,10 @@ test('every seat sits on top of something solid, faces a sensible way, and has r
     const label = `seat at (${s.x}, ${s.z})`;
     assert.ok(s.y > 0.3 && s.y < 0.8, `${label}: seat top ${s.y}`);
     assert.ok(Number.isFinite(s.yaw) && Math.abs(s.yaw) <= Math.PI + 1e-9, `${label}: yaw ${s.yaw}`);
+    if ((s as any).boarding) {
+      // Vehicle seats are part of the vehicle and boarded from its side doors
+      continue;
+    }
     // Under the hips there is something solid: a box, or an outline (furniture indoors).
     const under = world.colliders.some((c) => s.x > c.minX && s.x < c.maxX && s.z > c.minZ && s.z < c.maxZ) || world.walls.insideRing(s.x, s.z) >= 0;
     assert.ok(under, `${label}: nothing solid under it`);

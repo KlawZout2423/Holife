@@ -4,19 +4,34 @@
 import * as THREE from 'three';
 import { CharacterBody, loadCharacter, type CharacterAsset } from './character.ts';
 import type { Agent } from './crowd.ts';
+import { dress, pickLook, restyle } from './outfits.ts';
+
+/** Metres per cycle of the women's clips (build report); the men's are character.ts STRIDE. */
+const WOMEN = { Walk: 1.457, Run: 2.12, Sprint: 3.765 };
+
+export interface CrowdModel {
+  readonly url: string;
+  /** Who they look like (faresGame.ts and life.ts tell women by "woman" here, or by `female`). */
+  readonly who: string;
+  readonly female?: boolean;
+  /** Made with light skin: outfits.ts brings their skin to a Ghanaian tone and darkens their hair. */
+  readonly tone?: boolean;
+  readonly stride?: { Walk: number; Run: number; Sprint: number };
+}
 
 /**
  * The townspeople's bodies: Microsoft Rocketbox avatars (MIT, public/models/LICENSE-Microsoft-Rocketbox.txt), built
- * by HoLife-rocketbox-spike/tools/build_glb.py with the men's or women's Idle/Walk/Run/Sprint/Sit clips. The woman
- * is listed twice so that about a third of the crowd are women; each person also gets their own clothing tint.
+ * by HoLife-rocketbox-spike/tools/build_glb.py with the men's or women's Idle/Walk/Run/Sprint/Sit clips. HTU is a
+ * campus, so most are students in casual clothes, listed twice to come up twice as often; a few are staff and
+ * builders. Each person also wears their own colours (outfits.ts).
  */
-export const CROWD_MODELS: readonly { url: string; who: string; stride?: { Walk: number; Run: number; Sprint: number } }[] = [
-  { url: 'models/male_adult_18.glb', who: 'man in a grey hoodie and jeans' },
-  { url: 'models/business_female_01.glb', who: 'woman in a skirt suit', stride: { Walk: 1.457, Run: 2.12, Sprint: 3.765 } },
+export const CROWD_MODELS: readonly CrowdModel[] = [
+  { url: 'models/male_adult_18.glb', who: 'student in a hoodie and jeans' },
+  { url: 'models/male_adult_18.glb', who: 'student in a hoodie and jeans' },
+  { url: 'models/business_female_01.glb', who: 'woman in a skirt suit', female: true, tone: true, stride: WOMEN },
   { url: 'models/construction_male_03.glb', who: 'builder in overalls and a hard hat' },
-  { url: 'models/wood_male_01.glb', who: 'man in a cap and denim shirt' },
-  { url: 'models/sports_male_03.glb', who: 'footballer in kit' },
-  { url: 'models/business_female_01.glb', who: 'woman in a skirt suit', stride: { Walk: 1.457, Run: 2.12, Sprint: 3.765 } },
+  { url: 'models/wood_male_01.glb', who: 'man in a cap and denim shirt', tone: true },
+  { url: 'models/sports_male_03.glb', who: 'student footballer in kit' },
 ];
 
 const DRAW_FAR = 75; // m: nobody further than this is drawn
@@ -28,7 +43,12 @@ interface Slot {
   body: CharacterBody;
   /** Game time not yet shown to the body (while hidden or skipped), handed over on its next update. */
   pending: number;
+  /** How far it is lifted onto the surface drawn under it (the crowd walks at y = 0; tarmac is 6 cm up). */
+  lift: number;
 }
+
+/** How fast people step up onto, or down off, a raised surface (m/s): a kerb's height in about a third of a second. */
+const STEP_RATE = 0.5;
 
 export class CrowdView {
   private readonly scene: THREE.Scene;
@@ -60,6 +80,12 @@ export class CrowdView {
   /** How many townspeople are drawn this frame (for the HUD and tests). */
   drawn = 0;
 
+  /**
+   * The height of the walkable surface at (x, z) (WorldInfo.ground). Walkers stand on it; people sitting down,
+   * seated or getting up keep the crowd's own height (their seat's), eased in and out so nobody pops.
+   */
+  ground: ((x: number, z: number) => number) | null = null;
+
   /** Puts everyone where the crowd says they are and animates those in view. Call after the camera has moved. */
   update(dt: number, agents: readonly Agent[], camera: THREE.Camera): void {
     this.frame++;
@@ -87,7 +113,9 @@ export class CrowdView {
         this.slots.set(a.id, slot);
       }
       const g = slot.group;
-      g.position.set(a.x, a.y, a.z);
+      const lift = this.ground && !a.seated && !a.scripted ? this.ground(a.x, a.z) : 0;
+      slot.lift = fresh ? lift : slot.lift + Math.max(-STEP_RATE * dt, Math.min(STEP_RATE * dt, lift - slot.lift));
+      g.position.set(a.x, a.y + slot.lift, a.z);
       g.rotation.y = a.yaw;
       slot.body.seated = a.seated;
       slot.body.scripted = a.scripted;
@@ -110,12 +138,13 @@ export class CrowdView {
     }
   }
 
-  /** A body wearing `model`, from the pool or newly made with its own clothing tint. Null until the model loads. */
+  /** A body wearing `model`, from the pool or newly made in its own clothes (outfits.ts). Null until the model loads. */
   private take(model: number): Slot | null {
     const free = this.pool.get(model);
     if (free?.length) {
       const s = free.pop()!;
       s.group.visible = true;
+      restyle(s.group, pickLook(this.rand)); // someone new: their own clothes
       return s;
     }
     const asset = this.assets[model];
@@ -124,27 +153,10 @@ export class CrowdView {
     group.userData.model = model;
     const body = new CharacterBody(group);
     body.attach(asset);
-    this.tint(group);
+    dress(group, asset.template, pickLook(this.rand), !!CROWD_MODELS[model].tone); // their own clothes (and skin)
     const k = 0.96 + this.rand() * 0.08; // heights vary by a few centimetres either way
     group.scale.setScalar(k);
     this.scene.add(group);
-    return { group, body, pending: 0 };
-  }
-
-  /** A gentle tint over the clothes (the body texture), so the same model doesn't look like a twin everywhere. */
-  private tint(group: THREE.Object3D): void {
-    const c = new THREE.Color().setHSL(this.rand(), 0.5, 0.6).lerp(new THREE.Color(1, 1, 1), 0.6);
-    group.traverse((o) => {
-      const mesh = o as THREE.Mesh;
-      if (!mesh.isMesh) return;
-      const mats = [mesh.material].flat() as THREE.MeshStandardMaterial[];
-      const out = mats.map((m) => {
-        if (!/_body/.test(m.name)) return m;
-        const t = m.clone();
-        t.color.multiply(c);
-        return t;
-      });
-      mesh.material = Array.isArray(mesh.material) ? out : out[0];
-    });
+    return { group, body, pending: 0, lift: 0 };
   }
 }

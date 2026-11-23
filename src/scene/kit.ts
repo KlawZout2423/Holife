@@ -113,9 +113,12 @@ export function flatRing(ring: readonly number[], y: number): THREE.BufferGeomet
   return g;
 }
 
-/** Flat patches on the ground at height y. Keep layers about a centimetre apart so they don't flicker. */
-export function flats(name: string, specs: readonly FlatSpec[], color: number, y: number): THREE.InstancedMesh {
-  const mesh = new THREE.InstancedMesh(UNIT_FLAT, lambert(), specs.length);
+/**
+ * Flat patches on the ground at height y. Keep layers about a centimetre apart so they don't flicker, and where a
+ * patch must overlap another at the same height, give both the same material (tests/ground.test.ts checks).
+ */
+export function flats(name: string, specs: readonly FlatSpec[], color: number, y: number, material?: THREE.Material): THREE.InstancedMesh {
+  const mesh = new THREE.InstancedMesh(UNIT_FLAT, material ?? lambert(), specs.length);
   specs.forEach((f, i) => {
     m4.compose(pos.set(f.x, y, f.z), quat.identity(), scl.set(f.w, 1, f.d));
     mesh.setMatrixAt(i, m4);

@@ -1,0 +1,456 @@
+// Student life in the game: the phone's offers become missions in the world. A lecture is attended sat in a
+// classroom of its block (the campus blocks' rooms, interiors.ts) or in the Afeti Auditorium; a friend you meet is
+// a townsperson waiting at the place, who turns to you, sits down when you do, and talks; a ride asked for is a
+// passenger booked with the fares (fares.ts book). main.ts makes it once (createLife) and calls update() each frame.
+import type * as THREE from 'three';
+import type { Crowd } from './crowd.ts';
+import { isFemaleModel, type FaresGame } from './faresGame.ts';
+import type { Fare } from './fares.ts';
+import {
+  ACHIEVEMENTS,
+  courseLines,
+  Director,
+  FRIEND_LINES,
+  FRIENDS,
+  Life,
+  LIFE,
+  LectureMission,
+  MeetupMission,
+  REPLIES,
+  timetable,
+  type LifeCtx,
+  type Offer,
+  type Place,
+  type Venue,
+} from './life.ts';
+import { isTyping } from './network/identity.ts';
+import { formatTime } from './scene/dayclock.ts';
+import { FOOTPRINTS, WEST } from './scene/layout.ts';
+import { OSM_BUILDINGS } from './scene/osmData.ts';
+import { boardingOf, taken, type Seat } from './seating.ts';
+import { browserStorage } from './settings.ts';
+import { beacon, dispose, labelSprite } from './ui/fares.ts';
+import type { MapMarker, Minimap } from './ui/minimap.ts';
+import { PhoneView, type AlertText, type MissionRow } from './ui/phone.ts';
+import { toast } from './ui/toast.ts';
+import { cedis, WORK_AND_PAY } from './wallet.ts';
+import { pointInRing } from './walls.ts';
+import type { WorldInfo } from './world.ts';
+import type { FareStop } from './fares.ts';
+
+/** Seconds an alert stays up before it's gone. */
+const ALERT_LIFE = 20;
+const LECTURE_COLOR = '#60a5fa';
+const FRIEND_COLOR = '#f472b6';
+const RIDE_COLOR = '#f6c628';
+
+/** Not teaching blocks: halls of residence, the kitchen, the mosque, the clinic, the banks, the radio station. */
+const NOT_TAUGHT = /hall|hostel|dormitory|kitchen|mosque|clinic|bank|jcr|loan|fm|auditorium/i;
+const SHORT: Record<string, string> = { Octagon: 'Octagon (IT)', 'The Octagon (IT Department)': 'Octagon (IT)' };
+
+/**
+ * Where lectures are held: every named campus block with at least `minSeats` places to sit inside (its classrooms),
+ * and the Afeti Auditorium for the big classes.
+ */
+export function lifeVenues(world: WorldInfo, minSeats = 6): Venue[] {
+  const out: Venue[] = [];
+  const seated = (ring: readonly number[]) => world.seats.filter((s) => !boardingOf(s) && pointInRing(s.x, s.z, ring as number[])).length;
+  const a = WEST.auditorium;
+  const hall = [a.minX, a.minZ, a.maxX, a.minZ, a.maxX, a.maxZ, a.minX, a.maxZ];
+  if (seated(hall) >= minSeats) out.push({ name: 'Afeti Auditorium', x: (a.minX + a.maxX) / 2, z: (a.minZ + a.maxZ) / 2, ring: hall });
+  const seen = new Set(out.map((v) => v.name));
+  for (const f of OSM_BUILDINGS) {
+    if (!f.campus) continue;
+    const raw = f.name ?? FOOTPRINTS.fromList[f.id]?.name;
+    if (!raw || NOT_TAUGHT.test(raw)) continue;
+    const name = SHORT[raw] ?? raw;
+    if (seen.has(name) || seated(f.ring) < minSeats) continue;
+    let [x, z] = [0, 0];
+    for (let i = 0; i < f.ring.length; i += 2) [x, z] = [x + f.ring[i], z + f.ring[i + 1]];
+    const n = f.ring.length / 2;
+    out.push({ name, x: x / n, z: z / n, ring: f.ring });
+    seen.add(name);
+  }
+  return out;
+}
+
+/** [ho] Where friends hang out: the food, the JCR, the pitch, the library, the gate, the junction. */
+const HANGOUT_NAMES = ['Mummy’s Kitchen', "Mummy's Kitchen", 'SRC JCR', 'Discussion Area', 'Football pitch', 'E-Library', 'Reading Room', 'Afeti Auditorium', 'HTU Gate', 'Nogora Junction', 'Roundabout'];
+
+/** Meet-up places: those stops, your friend waiting where passengers do (off the road). */
+export function lifeHangouts(stops: readonly FareStop[]): Place[] {
+  return stops.filter((s) => HANGOUT_NAMES.includes(s.name)).map((s) => ({ name: s.name, x: s.wait.x, z: s.wait.z }));
+}
+
+export interface LifeGame {
+  /** One frame: the clock's hours, where you are and whether you're sat down. */
+  update(dt: number, hours: number, me: { x: number; z: number }, seated: boolean): void;
+  /** A new game: lectures, friends, achievements and money start again. */
+  reset(): void;
+  /** Puts the next lecture on the phone now (the welcome's hand-off). */
+  firstMission(): void;
+}
+
+const dist = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(a.x - b.x, a.z - b.z);
+const metres = (d: number) => (d < 1000 ? `${Math.round(d / 10) * 10} m` : `${(d / 1000).toFixed(1)} km`);
+const pick = <T>(list: readonly T[]): T => list[Math.floor(Math.random() * list.length)];
+
+/**
+ * The phone and its missions, or null without townspeople (?nocrowd, the fixed views). `ready` holds the offers
+ * back until it says so (the welcome and the controls are done). Browser only.
+ */
+export function createLife(opts: {
+  scene: THREE.Scene;
+  world: WorldInfo;
+  crowd: Crowd | null;
+  minimap: Minimap | null;
+  fares: FaresGame | null;
+  seed?: number;
+  ready?: () => boolean;
+}): LifeGame | null {
+  const { scene, world, crowd, minimap, fares } = opts;
+  if (!crowd) return null;
+  const venues = lifeVenues(world);
+  const stops = fares?.stops ?? [];
+  const life = new Life(browserStorage());
+  const director = new Director({ venues, hangouts: lifeHangouts(stops), stops, seed: opts.seed });
+  const view = new PhoneView();
+  const results = new Map<string, 'attended' | 'missed'>();
+
+  let offer: Offer | null = null;
+  let offerAge = 0;
+  let lecture: { m: LectureMission; mark: THREE.Group; talk: number } | null = null;
+  let meet: { m: MeetupMission; agent: number; tag: THREE.Sprite; talk: number; turn: number } | null = null;
+  let ride: { fare: Fare } | null = null;
+  let phoneOpen = false;
+  let hoursNow = 0;
+  const me = { x: 0, z: 0 };
+
+  const announce = (ids: readonly string[]) => {
+    for (const id of ids) toast(`🏆 ${ACHIEVEMENTS[id].title}: ${ACHIEVEMENTS[id].text}`, 'achieve');
+  };
+
+  const alertText = (o: Offer): AlertText => {
+    switch (o.kind) {
+      case 'lecture': {
+        const l = o.lecture;
+        const late = hoursNow >= l.start;
+        return {
+          icon: '📚',
+          from: 'HTU timetable',
+          title: `${l.code} ${l.title}`,
+          body: `${late ? 'Started' : 'Starts'} at ${formatTime(l.start)}, ${l.venue.name} (${metres(dist(me, l.venue))}). Sit in a classroom there for most of the hour.`,
+        };
+      }
+      case 'meetup': {
+        const her = o.friend.female ? 'her' : 'him';
+        return { icon: '💬', from: o.friend.name, title: `"Chale, I dey ${o.place.name}. Come let's chill 😄"`, body: `Meet ${her} there (${metres(dist(me, o.place))}).` };
+      }
+      case 'ride':
+        return {
+          icon: '🛺',
+          from: 'Ride request',
+          title: `${o.name} needs a keke: ${o.from.name} to ${o.to.name}`,
+          body: `${cedis(o.price)} with the booking bonus. Pick-up is ${metres(dist(me, o.from))} away.`,
+        };
+    }
+  };
+
+  const accept = () => {
+    const o = offer;
+    if (!o) return;
+    offer = null;
+    if (o.kind === 'lecture') {
+      const l = o.lecture;
+      const mark = beacon(`${l.code} · ${l.venue.name}`, LECTURE_COLOR, 'rgba(20, 40, 90, .88)');
+      mark.position.set(l.venue.x, 0, l.venue.z);
+      scene.add(mark);
+      lecture = { m: new LectureMission(l), mark, talk: 6 };
+      toast(`📚 ${l.code} at ${l.venue.name}, ${formatTime(l.start)}. Find a seat in a classroom there.`, 'class');
+    } else if (o.kind === 'meetup') {
+      const p = o.place;
+      const a = crowd.placeWaiting(p.x, p.z, p.x + 1, p.z, (m) => isFemaleModel(m) === o.friend.female);
+      if (!a) {
+        toast(`${o.friend.name}: "Hmm, change of plans. Another time!"`, 'friend');
+        return;
+      }
+      const tag = labelSprite(`💬 ${o.friend.name}`, 'rgba(219, 39, 119, .92)', '#ffffff', 0.5);
+      scene.add(tag);
+      meet = { m: new MeetupMission(o.friend, p), agent: a.id, tag, talk: 4, turn: 0 };
+      toast(`📍 Meet ${o.friend.name} at ${p.name}.`, 'friend');
+    } else if (fares) {
+      const f = fares.job.book(o.from, o.to, { name: o.name, female: o.female, price: o.price });
+      if (!f) {
+        toast(`${o.name} found another keke.`);
+        return;
+      }
+      ride = { fare: f };
+      toast(`🛺 ${o.name} is waiting at ${o.from.name}. Get a keke and pick them up.`, 'money');
+    }
+  };
+
+  const skip = () => {
+    offer = null;
+  };
+
+  const endMeet = () => {
+    if (!meet) return;
+    const a = crowd.agents.find((x) => x.id === meet!.agent);
+    if (a) crowd.release(a);
+    dispose(meet.tag);
+    meet = null;
+  };
+
+  const endLecture = () => {
+    if (!lecture) return;
+    dispose(lecture.mark);
+    lecture = null;
+  };
+
+  const treat = () => {
+    if (!meet || meet.m.state !== 'together' || !fares) return;
+    const m = meet.m;
+    if (m.treated) return;
+    if (m.treat(fares.wallet)) {
+      fares.showMoney();
+      toast(`You bought kelewele and Malta for two (${cedis(LIFE.treat)}).`, 'money');
+      toast(`${m.friend.name}: "Ei, thank you! You be correct person 😄"`, 'friend');
+      announce(life.unlock('treat') ? ['treat'] : []);
+    } else toast(`Food for two is ${cedis(LIFE.treat)}. Drive a keke to earn some cedis.`);
+  };
+
+  const togglePhone = () => {
+    phoneOpen = !phoneOpen;
+    if (phoneOpen && typeof document !== 'undefined' && document.pointerLockElement) document.exitPointerLock();
+  };
+
+  view.onAccept = accept;
+  view.onSkip = skip;
+  view.onPhone = togglePhone;
+  view.onAction = treat;
+  window.addEventListener('keydown', (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey || isTyping()) return;
+    if (e.code === 'KeyY' && offer) accept();
+    else if (e.code === 'KeyX' && offer) skip();
+    else if (e.code === 'KeyP') togglePhone();
+    else if (e.code === 'KeyB') treat();
+    else if (e.code === 'Escape' && phoneOpen) phoneOpen = false;
+    else return;
+    e.preventDefault();
+  });
+
+  /** A free seat on the ground within `r` m of (x, z), nearest first: where your friend sits down beside you. */
+  const seatNear = (x: number, z: number, r: number): Seat | null => {
+    let best: Seat | null = null;
+    let bd = r;
+    for (const s of world.seats) {
+      if (taken.has(s) || boardingOf(s)) continue;
+      const d = Math.hypot(s.x - x, s.z - z);
+      if (d < bd) [best, bd] = [s, d];
+    }
+    return best;
+  };
+
+  const phoneSections = () => {
+    const day = Math.floor(hoursNow / 24);
+    const today = timetable(day, venues).map((l): [string, string] => {
+      const r = results.get(l.id);
+      const now = lecture?.m.lecture.id === l.id ? ' · on your list' : '';
+      const mark = r === 'attended' ? ' ✅' : r === 'missed' ? ' ❌' : hoursNow >= l.end ? ' (over)' : '';
+      return [`${formatTime(l.start)} ${l.code} ${l.title}`, `${l.venue.name}${mark}${now}`];
+    });
+    const w = fares?.wallet;
+    return [
+      { title: `Today · ${formatTime(hoursNow)}`, rows: today.length ? today : [['No lectures', '']] as [string, string][] },
+      { title: 'Semester', rows: [[`Lectures attended`, `${life.attended} of ${LIFE.semester}`] as [string, string], { bar: life.attended / LIFE.semester }] },
+      { title: 'Friends', rows: FRIENDS.map((f): [string, string] => [f.name, '❤️'.repeat(life.hearts(f.name)) + '🤍'.repeat(LIFE.maxHearts - life.hearts(f.name))]) },
+      {
+        title: 'Money',
+        rows: w
+          ? ([
+              ['Cash', cedis(w.pesewas)],
+              ['Keke', w.owned ? 'Paid off: yours' : `${cedis(w.paidOwner)} of ${cedis(WORK_AND_PAY.price)} paid`],
+              ['Passengers carried', String(w.trips)],
+            ] as [string, string][])
+          : [],
+      },
+      {
+        title: `Achievements · ${life.achievements.length} of ${Object.keys(ACHIEVEMENTS).length}`,
+        rows: Object.entries(ACHIEVEMENTS).map(([id, a]) => (life.has(id) ? ([`🏆 ${a.title}`, a.text] as [string, string]) : { locked: [`🔒 ${a.title}`, a.text] as [string, string] })),
+      },
+    ];
+  };
+
+  return {
+    reset() {
+      endMeet();
+      endLecture();
+      ride = null;
+      offer = null;
+      results.clear();
+      life.reset();
+      fares?.wallet.reset();
+      fares?.showMoney();
+    },
+
+    firstMission() {
+      const o = director.nextLecture(hoursNow);
+      if (o) {
+        offer = o;
+        offerAge = 0;
+      }
+    },
+
+    update(dt, hours, at, seated) {
+      hoursNow = hours;
+      me.x = at.x;
+      me.z = at.z;
+      const ctx: LifeCtx = { hours, me, seated, seatedIn: (ring) => seated && pointInRing(me.x, me.z, ring as number[]) };
+      const ready = opts.ready?.() ?? true;
+
+      // The phone: one alert at a time; the next comes once it's taken, skipped or gone.
+      if (offer) {
+        offerAge += dt;
+        if (offerAge > ALERT_LIFE) offer = null;
+      } else if (ready) {
+        const o = director.update(dt, hours, me, { lecture: !!lecture, meetup: !!meet, ride: !!ride });
+        if (o) {
+          offer = o;
+          offerAge = 0;
+        }
+      }
+
+      // The lecture.
+      if (lecture) {
+        const L = lecture.m.lecture;
+        const r = lecture.m.update(ctx);
+        if (r === 'began') toast(lecture.m.inClass ? `📚 ${L.code} has started. Phones down!` : `📚 ${L.code} has started at ${L.venue.name}. Hurry!`, 'class');
+        else if (r === 'attended') {
+          results.set(L.id, 'attended');
+          const got = life.attend();
+          toast(`✅ Attended ${L.code} ${L.title}: ${life.attended} of ${LIFE.semester} this semester.`, 'class');
+          announce(got);
+        } else if (r === 'missed') {
+          results.set(L.id, 'missed');
+          life.miss();
+          toast(`❌ Missed ${L.code}. There's always the next one.`, 'class');
+        }
+        if (lecture.m.state === 'during' && lecture.m.inClass) {
+          lecture.talk -= dt;
+          if (lecture.talk <= 0) {
+            lecture.talk = 14;
+            toast(`Lecturer: "${pick(courseLines(L.code))}"`, 'class');
+          }
+        }
+        if (lecture.m.state === 'done' || lecture.m.state === 'failed') endLecture();
+      }
+
+      // The meet-up.
+      if (meet) {
+        const m = meet.m;
+        const a = crowd.agents.find((x) => x.id === meet!.agent) ?? null;
+        const name = m.friend.name;
+        if (a) {
+          meet.tag.position.set(a.x, a.y + 2.25, a.z);
+          if (m.state === 'together') {
+            // Turned to you while standing; sat down beside you when you sit, up again when you get up.
+            if (a.state === 'wait') a.yaw = a.loco.heading = Math.atan2(-(me.x - a.x), -(me.z - a.z));
+            if (seated && a.state === 'wait' && dist(a, me) < 5) {
+              const s = seatNear(me.x, me.z, 3);
+              if (s) crowd.boardSeat(a, s);
+            } else if (!seated && a.seat && !a.leaving && (a.state === 'seated' || a.state === 'sitting' || a.state === 'toSeat')) crowd.leaveSeat(a);
+          }
+        }
+        const r = m.update(dt, ctx, a ? { x: a.x, z: a.z } : null);
+        if (r === 'arrived') {
+          toast(`${name}: "${pick(['Ei, you finally come! 😄', 'How far? Come sit.', 'Chale, you dey late o 😂'])}"`, 'friend');
+          meet.talk = 5;
+        } else if (r === 'away') toast(`${name}: "Ah, you dey go? Come back o!"`, 'friend');
+        else if (r === 'back') toast(`${name}: "Ehen, you're back."`, 'friend');
+        else if (r === 'done') {
+          const got = life.befriend(name, m.hearts);
+          toast(`${name}: "That was nice. See you around!"`, 'friend');
+          toast(`❤️ +${m.hearts} with ${name}: ${life.hearts(name)} of ${LIFE.maxHearts}`, 'friend');
+          announce(got);
+          endMeet();
+        } else if (r === 'failed') {
+          toast(m.waited > LIFE.waitFor ? `${name} got tired of waiting and left.` : `${name} left.`, 'friend');
+          endMeet();
+        }
+        if (meet && a && m.state === 'together' && dist(a, me) <= LIFE.vibeNear) {
+          meet.talk -= dt;
+          if (meet.talk <= 0) {
+            meet.talk = 6;
+            toast(meet.turn++ % 2 ? `You: "${pick(REPLIES)}"` : `${name}: "${pick(FRIEND_LINES)}"`, 'friend');
+          }
+        }
+      }
+
+      // A ride asked for on the phone: done when they pay.
+      if (ride && fares) {
+        for (const e of fares.events) {
+          if (e.fare !== ride.fare) continue;
+          if (e.kind === 'paid') {
+            toast(`🛺 ${e.fare.name} paid ${cedis(e.fare.price)}, the booking bonus with it.`, 'money');
+            announce(life.unlock('booked_ride') ? ['booked_ride'] : []);
+            ride = null;
+            break;
+          }
+          if (e.kind === 'left') {
+            toast(`${e.fare.name} found another keke.`);
+            ride = null;
+            break;
+          }
+        }
+      }
+      if (fares) {
+        if (fares.wallet.trips > 0 && life.unlock('first_fare')) announce(['first_fare']);
+        if (fares.wallet.owned && life.unlock('keke_owner')) announce(['keke_owner']);
+      }
+
+      // On screen: the alert, the missions card, the phone, the minimap.
+      view.alert(offer ? alertText(offer) : null, 1 - offerAge / ALERT_LIFE);
+      const rows: MissionRow[] = [];
+      const marks: MapMarker[] = [];
+      if (lecture) {
+        const m = lecture.m;
+        const L = m.lecture;
+        const d = dist(me, L.venue);
+        const sub =
+          m.state === 'before'
+            ? `${L.venue.name} at ${formatTime(L.start)} · ${metres(d)}`
+            : m.inClass
+              ? `In class: stay for ${Math.round(LIFE.attendShare * 100)}% of it`
+              : `It has started! ${L.venue.name} · ${metres(d)}`;
+        rows.push({ color: LECTURE_COLOR, title: `${L.code} ${L.title}`, sub, meter: m.state === 'during' ? m.progress / LIFE.attendShare : undefined });
+        marks.push({ x: L.venue.x, z: L.venue.z, color: LECTURE_COLOR, label: L.code });
+        (lecture.mark.children[2] as THREE.Object3D).visible = d > 25;
+      }
+      if (meet) {
+        const m = meet.m;
+        const a = crowd.agents.find((x) => x.id === meet!.agent);
+        const at = a ?? m.place;
+        const her = m.friend.female ? 'her' : 'him';
+        rows.push({
+          color: FRIEND_COLOR,
+          title: `Meet ${m.friend.name}`,
+          sub: m.state === 'together' ? `Vibing at ${m.place.name}${seated ? '' : ' · sit down together'}` : `${m.place.name} · ${metres(dist(me, at))}`,
+          meter: m.state === 'together' ? m.vibe : undefined,
+          action: m.state === 'together' && !m.treated ? { label: `Buy ${her} food (${cedis(LIFE.treat)})`, key: 'B' } : undefined,
+        });
+        marks.push({ x: at.x, z: at.z, color: FRIEND_COLOR, label: m.friend.name });
+      }
+      if (ride) {
+        const f = ride.fare;
+        rows.push({
+          color: RIDE_COLOR,
+          title: `Ride: ${f.name}`,
+          sub: f.state === 'waiting' || f.state === 'boarding' ? `Pick up at ${f.from.name} · ${metres(dist(me, f.from))}` : `To ${f.to.name} · ${cedis(f.price)}`,
+        });
+      }
+      view.missions(rows, ready ? 'Your phone will buzz with lectures, friends and ride requests.' : 'Your phone is quiet for now.');
+      view.phone(phoneOpen, phoneOpen ? phoneSections() : []);
+      minimap?.setMarkers(marks, 'life');
+    },
+  };
+}

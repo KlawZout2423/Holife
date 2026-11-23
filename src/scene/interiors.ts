@@ -11,6 +11,7 @@ import { distanceToRing, pointInRing, type Ring } from '../walls.ts';
 import type { Footprint } from './footprints.ts';
 import { seeded, type Seat } from './kit.ts';
 import { alongYaw, plasticChairGeometry, type StaticBatch, UNIT_BOX } from './props.ts';
+import type { RealProps } from './realProps.ts';
 
 /** [guess] sizes inside. */
 export const INSIDE = {
@@ -129,7 +130,7 @@ const CEILING = 0xeeece6;
 const WOOD = 0x7a5537;
 const FABRIC = [0x7b2d26, 0x2f4f6f, 0x5b6b3a, 0x8a6d3b, 0x4a3b5c];
 const BEDDING = [0xe9e4da, 0xd7c6a5, 0xc9d8e6, 0xe7c9c3];
-const CHAIRS = [0xf2f2ee, 0xc0392b, 0x1f6fb2, 0x2e8b57];
+const CHAIRS = [0xffffff, 0xd2453a, 0x2f79c6, 0x3c9a63]; // multiply the real chair's white plastic
 
 /**
  * Decides one building's inside, or returns null when it should stay solid (no side with room for a door that
@@ -540,7 +541,7 @@ const rectOf = ([ua, va]: P2, [ub, vb]: P2) => ({ u0: Math.min(ua, ub), u1: Math
  * has them, on the ground floor), the door's reveals and an open door leaf, the floor and the ceiling, the
  * partitions and the furniture.
  */
-export function drawInterior(plan: InteriorPlan, f: Footprint, batch: StaticBatch): void {
+export function drawInterior(plan: InteriorPlan, f: Footprint, batch: StaticBatch, props?: RealProps): void {
   const T = INSIDE.wall;
   const C = INSIDE.ceiling;
   const Fy = INSIDE.floor;
@@ -607,13 +608,15 @@ export function drawInterior(plan: InteriorPlan, f: Footprint, batch: StaticBatc
     quadTri(batch, p, C, [0, -1, 0], CEILING, LIT_UP);
   }
   // Partitions and furniture.
+  // Plastic chairs are the real model (realProps.ts) when there is somewhere to put it, else the simple shape.
   const chair = plasticChairGeometry();
   const fr = plan.frame;
   if (!fr) return;
   const yaw = alongYaw(fr.ux, fr.uz);
   for (const b of plan.boxes) {
     const [x, z] = toWorld(fr, (b.u0 + b.u1) / 2, (b.v0 + b.v1) / 2);
-    if (b.geometry === 'chair') batch.placed(chair, { x, z, y: Fy, rotY: b.yaw ?? 0 }, b.color);
+    if (b.geometry === 'chair' && props) props.add('chair', { x, z, y: Fy, rotY: b.yaw ?? 0, tint: b.color });
+    else if (b.geometry === 'chair') batch.placed(chair, { x, z, y: Fy, rotY: b.yaw ?? 0 }, b.color);
     else batch.placed(UNIT_BOX, { x, z, y: Fy + b.y, rotY: yaw, scale: [b.u1 - b.u0, Math.max(b.h, 0.005), b.v1 - b.v0] }, b.color);
   }
 }

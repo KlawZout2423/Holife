@@ -11,13 +11,22 @@ export const SIT_REACH = 1.6;
 /** Seats somebody is on. NPCs and other players will claim seats here too, so two people never share one. */
 export const taken = new Set<Seat>();
 
-/** The nearest free seat within reach of (x, z), or null. */
+/**
+ * The nearest free seat within reach of (x, z), or null. A seat in a vehicle is as near as its nearest door: by a
+ * keke's front door you get the driver's seat, by its back door the bench, though the bench is the nearer seat.
+ */
 export function nearestSeat(seats: readonly Seat[], x: number, z: number, reach = SIT_REACH): Seat | null {
   let best: Seat | null = null;
   let bestD = reach;
   for (const s of seats) {
     if (taken.has(s)) continue;
-    const d = Math.hypot(s.x - x, s.z - z);
+    if (Math.abs(s.x - x) > reach + 2 || Math.abs(s.z - z) > reach + 2) continue;
+    const b = boardingOf(s);
+    let d = Math.hypot(s.x - x, s.z - z);
+    if (b) for (const w of b.ways) {
+      const door = onCarrier(b.carrier, w.door.x, w.door.z);
+      d = Math.min(d, Math.hypot(door.x - x, door.z - z));
+    }
     if (d <= bestD) {
       best = s;
       bestD = d;
@@ -61,14 +70,139 @@ export function standSpot(seat: Seat, isClear: (x: number, z: number) => boolean
     // [right, forward, turn]: distances in the seat's frame, and the facing relative to the seat's
     [0, 0.75, 0],
     [0, 0.95, 0],
+    [-0.6, 0.7, 0],
+    [0.6, 0.7, 0],
+    [-0.6, 0.85, 0],
+    [0.6, 0.85, 0],
     [0, -0.75, Math.PI],
     [0, -0.95, Math.PI],
     [-0.9, 0, 0],
     [0.9, 0, 0],
+    [-1.05, 0, 0],
+    [1.05, 0, 0],
   ];
   for (const [right, forward, turn] of tries) {
     const p = fromLocal(seat.x, seat.z, seat.yaw, right, -forward);
     if (isClear(p.x, p.z)) return { x: p.x, z: p.z, yaw: seat.yaw + turn };
   }
+  const b = boardingOf(seat);
+  if (b) {
+    for (const w of b.ways) {
+      const d = onCarrier(b.carrier, w.door.x, w.door.z);
+      if (isClear(d.x, d.z)) return { x: d.x, z: d.z, yaw: facingFront(b.carrier) };
+    }
+  }
   return null;
+}
+
+// --- seats in vehicles ------------------------------------------------------------------------------------------
+// A vehicle seat isn't walked up to like a bench. You go to a door beside the vehicle, step up into it to stand in
+// front of the seat, turn your back to it and sit down; getting out is the same backwards (Sketchbook's entry
+// points, MIT, github.com/swift502/Sketchbook). Its numbers are in the vehicle's own frame, so they move with it.
+
+/**
+ * Where a vehicle is: x, z on the ground and its yaw (front +z at yaw 0, as for the cars). A vehicle that's driven
+ * also has the height of the road under it (y) and how it leans (pitch, nose up positive; roll, its left side up
+ * positive: radians, a few degrees at most); one that's never moved can leave them out (0).
+ */
+export interface Carrier {
+  x: number;
+  z: number;
+  yaw: number;
+  y?: number;
+  pitch?: number;
+  roll?: number;
+}
+
+/** A point in a vehicle's own frame (front +z, its right-hand side -x), in the world. */
+export function onCarrier(c: Carrier, lx: number, lz: number): { x: number; z: number } {
+  const cos = Math.cos(c.yaw);
+  const sin = Math.sin(c.yaw);
+  return { x: c.x + lx * cos + lz * sin, z: c.z - lx * sin + lz * cos };
+}
+
+/**
+ * A point in a vehicle's own frame, height and all, in the world: leant by its roll, then its pitch, turned by its
+ * yaw and lifted onto the road (the same as three.js's Euler(-pitch, yaw, roll, 'YXZ')).
+ */
+export function onCarrier3(c: Carrier, lx: number, ly: number, lz: number): { x: number; y: number; z: number } {
+  const r = c.roll ?? 0;
+  const p = c.pitch ?? 0;
+  let x = lx;
+  let y = ly;
+  let z = lz;
+  if (r !== 0) [x, y] = [x * Math.cos(r) - y * Math.sin(r), x * Math.sin(r) + y * Math.cos(r)];
+  if (p !== 0) [y, z] = [y * Math.cos(p) + z * Math.sin(p), -y * Math.sin(p) + z * Math.cos(p)];
+  const cos = Math.cos(c.yaw);
+  const sin = Math.sin(c.yaw);
+  return { x: c.x + x * cos + z * sin, y: (c.y ?? 0) + y, z: c.z - x * sin + z * cos };
+}
+
+/** One way into a seat, in the vehicle's frame: the door beside it (on the ground) and where you stand inside. */
+export interface Way {
+  door: { x: number; z: number };
+  feet: { x: number; z: number };
+}
+
+export interface Boarding {
+  readonly carrier: Carrier;
+  /** The seat in the vehicle's frame (x, z under the hips, y the top of the seat). */
+  readonly at: { x: number; y: number; z: number };
+  /** Height of the floor the sitter stands on and rests their feet on, over the vehicle's base (carrier.y). */
+  readonly floor: number;
+  /**
+   * The underside of the vehicle's roof over a point in its frame, over its base, or null where there's no roof: you
+   * duck under it.
+   */
+  readonly roof?: (lx: number, lz: number) => number | null;
+  /** The ways in and out, the nearer door first when there's a choice. */
+  readonly ways: readonly Way[];
+  /** The driver's seat: sitting in it takes the controls. */
+  readonly driver?: boolean;
+  /** Where the hands hold on while seated (a handlebar's grips), in the vehicle's frame; moved as it steers. */
+  readonly grips?: { left: { x: number; y: number; z: number }; right: { x: number; y: number; z: number } };
+}
+
+export type VehicleSeat = Seat & { readonly boarding: Boarding };
+
+/** The seat's vehicle boarding, or null for a seat on the ground. */
+export function boardingOf(seat: Seat): Boarding | null {
+  return (seat as Partial<VehicleSeat>).boarding ?? null;
+}
+
+/** A seated person in a vehicle faces its front: a character's front is local -Z, so that's the vehicle's yaw + PI. */
+export function facingFront(c: Carrier): number {
+  return Math.atan2(Math.sin(c.yaw + Math.PI), Math.cos(c.yaw + Math.PI));
+}
+
+/** Puts a vehicle seat where its vehicle is now. */
+export function followCarrier(seat: Seat): void {
+  const b = boardingOf(seat);
+  if (!b) return;
+  const p = onCarrier3(b.carrier, b.at.x, b.at.y, b.at.z);
+  seat.x = p.x;
+  seat.y = p.y;
+  seat.z = p.z;
+  seat.yaw = facingFront(b.carrier);
+}
+
+/** The way out (or in) whose door is clear, nearest to (x, z); null if every door is blocked. */
+export function chooseWay(b: Boarding, x: number, z: number, isClear: (x: number, z: number) => boolean): Way | null {
+  let best: Way | null = null;
+  let bd = Infinity;
+  for (const w of b.ways) {
+    const d = onCarrier(b.carrier, w.door.x, w.door.z);
+    if (!isClear(d.x, d.z)) continue;
+    const dist = Math.hypot(d.x - x, d.z - z);
+    if (dist < bd) {
+      bd = dist;
+      best = w;
+    }
+  }
+  return best;
+}
+
+/** A character's yaw for walking in direction (dx, dz): its front is local -Z. */
+export function yawToward(dx: number, dz: number): number {
+  return Math.atan2(-dx, -dz);
 }

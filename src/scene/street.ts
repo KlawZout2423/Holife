@@ -15,6 +15,7 @@ import { ACCESS_HALF_WIDTH, APPROACH, STREET, type Point2 } from './layout.ts';
 import { buildMarket, planMarket, ringNear, type Stall, type StreetBatches } from './market.ts';
 import type { TreeSpot } from './nature.ts';
 import { smoke, StaticBatch, type SmokeSpot } from './props.ts';
+import { RealProps } from './realProps.ts';
 
 /** What was decided, kept on the scene object 'street life' for the tests. */
 export interface StreetPlan {
@@ -45,7 +46,7 @@ export function buildStreetLife(scene: THREE.Scene, buildings: readonly Footprin
   // Houses, and the ground in front of every door, are kept clear of stalls and poles.
   const houses = [...buildings.map((f) => f.ring), ...buildings.flatMap((f) => (f.interior ? [f.interior.apron] : []))];
   // Everything static goes into two baked meshes (one draw call each), collision into invisible boxes.
-  const b: StreetBatches = { opaque: new StaticBatch(), twoSided: new StaticBatch(), blocks: [], seats: [] };
+  const b: StreetBatches = { opaque: new StaticBatch(), twoSided: new StaticBatch(), blocks: [], seats: [], props: new RealProps() };
   const wires: number[] = []; // power lines and washing lines: one draw call
   const solids = () => [...collidersFromScene(scene), ...b.blocks.map(rectOf)];
   const stalls = planMarket(houses, roads, collidersFromScene(scene));
@@ -59,6 +60,7 @@ export function buildStreetLife(scene: THREE.Scene, buildings: readonly Footprin
   wires.push(...lines);
 
   scene.add(b.opaque.mesh('street', lambert({ vertexColors: true })));
+  b.props.addTo(scene, 'street props'); // real models (realProps.ts), once they load
   if (!b.twoSided.empty) scene.add(b.twoSided.mesh('street awnings and roofs', lambert({ vertexColors: true, side: THREE.DoubleSide })));
   scene.add(withSeats(blockers('street blockers', b.blocks), b.seats));
   const g = new THREE.BufferGeometry();
@@ -154,7 +156,9 @@ function buildGutters(stalls: readonly Stall[], shopFronts: readonly number[], b
   const flat = new THREE.Matrix4();
   for (const line of lines) {
     for (const run of openRuns(line, crossing)) {
-      b.opaque.add(roadStrip(run, D.width, LAYER.paving), flat, GUTTER);
+      // The channel sits on the concrete layer, over any walkway paving it crosses (at the paving's own height the
+      // two flickered, by the gate); its lips abut it on the same layer.
+      b.opaque.add(roadStrip(run, D.width, LAYER.concrete), flat, GUTTER);
       const k = D.width / 2 + D.lip / 2;
       b.opaque.add(roadStrip(offsetLine(run, k), D.lip, LAYER.concrete), flat, CONCRETE);
       b.opaque.add(roadStrip(offsetLine(run, -k), D.lip, LAYER.concrete), flat, CONCRETE);

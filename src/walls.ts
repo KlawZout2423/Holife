@@ -15,6 +15,15 @@ const ITERATIONS = 6;
 
 const key = (ix: number, iz: number) => (ix + 32768) * 65536 + (iz + 32768);
 
+/** Outlines that move (a keke): kept apart from the grid and checked one by one, there being only a handful. */
+interface Moving {
+  rings: Ring[];
+  /** ax, az, bx, bz, nx, nz for every segment, as `segs`. */
+  segs: Float64Array;
+  /** minX, minZ, maxX, maxZ round all of them. */
+  box: [number, number, number, number];
+}
+
 export class Walls {
   /** ax, az, bx, bz, then the outward normal nx, nz, for every segment. */
   private readonly segs: Float64Array;
@@ -26,6 +35,7 @@ export class Walls {
   private readonly seen: Uint32Array;
   private readonly cell: number;
   private stamp = 0;
+  private readonly moving = new Map<unknown, Moving>();
 
   /** `cell` is the size of the grid squares the walls are filed under, for quick lookups. */
   constructor(rings: readonly Ring[], cell = 16) {
@@ -37,17 +47,14 @@ export class Walls {
     this.seen = new Uint32Array(Math.max(count, this.rings.length));
     let s = 0;
     this.rings.forEach((r, ri) => {
-      // Outward normals depend on the winding: (dz, -dx) points out of a ring with a positive shoelace sum.
-      const sign = shoelace(r) >= 0 ? 1 : -1;
       let minX = Infinity;
       let minZ = Infinity;
       let maxX = -Infinity;
       let maxZ = -Infinity;
+      fillSegments(r, this.segs, s);
       for (let i = 0; i < r.length; i += 2) {
-        const j = (i + 2) % r.length;
-        const [ax, az, bx, bz] = [r[i], r[i + 1], r[j], r[j + 1]];
-        const len = Math.hypot(bx - ax, bz - az) || 1;
-        this.segs.set([ax, az, bx, bz, (sign * (bz - az)) / len, (sign * -(bx - ax)) / len], s * 6);
+        const o = s * 6;
+        const [ax, az, bx, bz] = [this.segs[o], this.segs[o + 1], this.segs[o + 2], this.segs[o + 3]];
         this.insert(this.segCells, s, Math.min(ax, bx), Math.min(az, bz), Math.max(ax, bx), Math.max(az, bz));
         s++;
         minX = Math.min(minX, ax);
@@ -60,64 +67,114 @@ export class Walls {
     });
   }
 
-  /** How many wall segments there are, across all rings. */
+  /** How many wall segments there are, across all rings (the fixed ones). */
   get segmentCount(): number {
     return this.segs.length / 6;
   }
 
   /**
-   * Pushes a circle of radius r at pos out of every wall segment it overlaps, a few rounds so inside corners
-   * settle. Mutates pos.x / pos.z only. Returns true if it moved the circle.
+   * Sets the outlines of something that moves (a keke, by its spot), replacing the ones it had; null takes them away.
+   * They block like any other wall until they're moved again.
    */
-  pushOut(pos: GroundPosition, r: number): boolean {
+  setMoving(owner: unknown, rings: readonly Ring[] | null): void {
+    const list = (rings ?? []).filter((r) => r.length >= 6);
+    if (!list.length) {
+      this.moving.delete(owner);
+      return;
+    }
+    const count = list.reduce((n, r) => n + r.length / 2, 0);
+    const segs = new Float64Array(count * 6);
+    const box: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity];
+    let s = 0;
+    for (const r of list) {
+      fillSegments(r, segs, s);
+      s += r.length / 2;
+      for (let i = 0; i < r.length; i += 2) {
+        box[0] = Math.min(box[0], r[i]);
+        box[1] = Math.min(box[1], r[i + 1]);
+        box[2] = Math.max(box[2], r[i]);
+        box[3] = Math.max(box[3], r[i + 1]);
+      }
+    }
+    this.moving.set(owner, { rings: list, segs, box });
+  }
+
+  /**
+   * Pushes a circle of radius r at pos out of every wall segment it overlaps, a few rounds so inside corners
+   * settle. Mutates pos.x / pos.z only. Returns true if it moved the circle. `ignore` names moving outlines to pass
+   * through (a keke's own, as it moves).
+   */
+  pushOut(pos: GroundPosition, r: number, ignore?: unknown): boolean {
     const near = this.query(this.segCells, pos.x - 2 * r, pos.z - 2 * r, pos.x + 2 * r, pos.z + 2 * r);
+    const moving = this.movingNear(pos.x - 2 * r, pos.z - 2 * r, pos.x + 2 * r, pos.z + 2 * r, ignore);
     let moved = false;
     for (let round = 0; round < ITERATIONS; round++) {
       let pushed = false;
-      for (const s of near) {
-        const o = s * 6;
-        const [cx, cz] = closest(this.segs, o, pos.x, pos.z);
-        let dx = pos.x - cx;
-        let dz = pos.z - cz;
-        const d2 = dx * dx + dz * dz;
-        if (d2 >= r * r) continue;
-        const d = Math.sqrt(d2);
-        if (d < 1e-9) {
-          dx = this.segs[o + 4]; // exactly on the wall: out along its normal
-          dz = this.segs[o + 5];
-        } else {
-          dx /= d;
-          dz /= d;
-        }
-        const push = r + SKIN - d;
-        pos.x += dx * push;
-        pos.z += dz * push;
-        pushed = true;
-      }
+      for (const s of near) if (pushFrom(this.segs, s * 6, pos, r)) pushed = true;
+      for (const m of moving) for (let o = 0; o < m.segs.length; o += 6) if (pushFrom(m.segs, o, pos, r)) pushed = true;
       if (!pushed) break;
       moved = true;
     }
     return moved;
   }
 
-  /** True if a circle of radius r at (x, z) cuts into a wall by more than the tolerance, or its centre is inside a ring. */
-  overlaps(x: number, z: number, r: number): boolean {
+  /**
+   * True if a circle of radius r at (x, z) cuts into a wall by more than the tolerance, or its centre is inside a ring.
+   * `ignore` as for pushOut.
+   */
+  overlaps(x: number, z: number, r: number, ignore?: unknown): boolean {
     const reach = r - TOLERANCE;
     for (const s of this.query(this.segCells, x - r, z - r, x + r, z + r)) {
       const [cx, cz] = closest(this.segs, s * 6, x, z);
       if ((x - cx) ** 2 + (z - cz) ** 2 < reach * reach) return true;
     }
-    return this.insideRing(x, z) >= 0;
+    for (const m of this.movingNear(x - r, z - r, x + r, z + r, ignore)) {
+      for (let o = 0; o < m.segs.length; o += 6) {
+        const [cx, cz] = closest(m.segs, o, x, z);
+        if ((x - cx) ** 2 + (z - cz) ** 2 < reach * reach) return true;
+      }
+      if (m.rings.some((ring) => pointInRing(x, z, ring))) return true;
+    }
+    return this.insideFixed(x, z) >= 0;
   }
 
-  /** The index of a ring whose inside contains (x, z), or -1. */
+  /**
+   * The index of a ring whose inside contains (x, z), or -1. Fixed rings count from 0 in the order given; moving
+   * ones after them, in no lasting order.
+   */
   insideRing(x: number, z: number): number {
+    const fixed = this.insideFixed(x, z);
+    if (fixed >= 0) return fixed;
+    let k = this.rings.length;
+    for (const m of this.moving.values()) {
+      for (const ring of m.rings) {
+        if (pointInRing(x, z, ring)) return k;
+        k++;
+      }
+    }
+    return -1;
+  }
+
+  /** The index of a fixed ring whose inside contains (x, z), or -1. */
+  private insideFixed(x: number, z: number): number {
     for (const ri of this.query(this.ringCells, x, z, x, z)) {
       const b = ri * 4;
       if (x < this.boxes[b] || z < this.boxes[b + 1] || x > this.boxes[b + 2] || z > this.boxes[b + 3]) continue;
       if (pointInRing(x, z, this.rings[ri])) return ri;
     }
     return -1;
+  }
+
+  /** The moving outlines whose box meets this one, but not `ignore`'s. */
+  private movingNear(minX: number, minZ: number, maxX: number, maxZ: number, ignore: unknown): Moving[] {
+    const out: Moving[] = [];
+    for (const [owner, m] of this.moving) {
+      if (owner === ignore && ignore !== undefined) continue;
+      const b = m.box;
+      if (maxX < b[0] || maxZ < b[1] || minX > b[2] || minZ > b[3]) continue;
+      out.push(m);
+    }
+    return out;
   }
 
   private insert(cells: Map<number, number[]>, item: number, minX: number, minZ: number, maxX: number, maxZ: number): void {
@@ -153,6 +210,41 @@ export class Walls {
     }
     return out;
   }
+}
+
+/**
+ * Writes a ring's segments into `segs` from segment `at` on: ends, then the outward normal. Which way is out depends
+ * on the winding: (dz, -dx) points out of a ring with a positive shoelace sum.
+ */
+function fillSegments(r: Ring, segs: Float64Array, at: number): void {
+  const sign = shoelace(r) >= 0 ? 1 : -1;
+  for (let i = 0, s = at; i < r.length; i += 2, s++) {
+    const j = (i + 2) % r.length;
+    const [ax, az, bx, bz] = [r[i], r[i + 1], r[j], r[j + 1]];
+    const len = Math.hypot(bx - ax, bz - az) || 1;
+    segs.set([ax, az, bx, bz, (sign * (bz - az)) / len, (sign * -(bx - ax)) / len], s * 6);
+  }
+}
+
+/** Pushes a circle at pos out of segment `o` of `segs` if it overlaps it; true if it did. */
+function pushFrom(segs: Float64Array, o: number, pos: GroundPosition, r: number): boolean {
+  const [cx, cz] = closest(segs, o, pos.x, pos.z);
+  let dx = pos.x - cx;
+  let dz = pos.z - cz;
+  const d2 = dx * dx + dz * dz;
+  if (d2 >= r * r) return false;
+  const d = Math.sqrt(d2);
+  if (d < 1e-9) {
+    dx = segs[o + 4]; // exactly on the wall: out along its normal
+    dz = segs[o + 5];
+  } else {
+    dx /= d;
+    dz /= d;
+  }
+  const push = r + SKIN - d;
+  pos.x += dx * push;
+  pos.z += dz * push;
+  return true;
 }
 
 /** The point on segment `o` of `segs` closest to (x, z). */

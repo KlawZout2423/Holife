@@ -1,7 +1,8 @@
 import * as THREE from 'three';
-import type { ClientMessage, ServerMessage, PlayerSnapshot, GaitType } from './protocol.ts';
+import { MAX_CHAT, type ClientMessage, type ServerMessage, type GaitType } from './protocol.ts';
 import { RemotePlayer } from './remotePlayer.ts';
 import type { PlayerProfile } from './identity.ts';
+import type { SocialClientMessage, SocialServerMessage } from './socialProtocol.ts';
 
 export interface NetworkClientOptions {
   scene: THREE.Scene;
@@ -22,6 +23,8 @@ export class NetworkClient {
   private readonly onChat: ((id: string, name: string, text: string) => void) | undefined;
 
   readonly remotePlayers = new Map<string, RemotePlayer>();
+  /** Emotes and voice signals from other players (socialHub.ts sets this). */
+  onSocial: ((msg: SocialServerMessage) => void) | null = null;
   myId: string | null = null;
   connected = false;
   pingMs = 0;
@@ -29,6 +32,9 @@ export class NetworkClient {
   private lastSendTime = 0;
   private lastPingTime = 0;
   private reconnectTimer: number | null = null;
+  /** Seconds before the next reconnect try: 2, doubling to 30 while the server stays away. */
+  private retryDelay = 2;
+  private warnedOffline = false;
   private disposed = false;
 
   constructor(options: NetworkClientOptions) {
@@ -64,6 +70,8 @@ export class NetworkClient {
 
     this.ws.onopen = () => {
       this.connected = true;
+      this.retryDelay = 2;
+      this.warnedOffline = false;
       console.log(`[NetworkClient] connected to ${this.url}`);
       if (this.profile && this.ws && this.ws.readyState === WebSocket.OPEN) {
         this.ws.send(JSON.stringify({ type: 'join', name: this.profile.name, modelIndex: this.profile.avatarIndex }));
@@ -80,24 +88,29 @@ export class NetworkClient {
     };
 
     this.ws.onclose = () => {
+      const wasConnected = this.connected;
       this.connected = false;
       this.myId = null;
       this.clearRemotePlayers();
-      console.log('[NetworkClient] disconnected, will retry...');
+      // Say so once, not every retry: with no server (vite preview, a static host) this repeats for good.
+      if (wasConnected) console.log('[NetworkClient] disconnected, will retry...');
+      else if (!this.warnedOffline) console.log(`[NetworkClient] no multiplayer server at ${this.url}; playing alone, retrying in the background`);
+      this.warnedOffline = true;
       this.scheduleReconnect();
     };
 
-    this.ws.onerror = (err) => {
-      console.warn('[NetworkClient] WebSocket error:', err);
-    };
+    // (A failed connection also fires onclose, which reports it.)
+    this.ws.onerror = () => {};
   }
 
   private scheduleReconnect(): void {
     if (this.disposed || this.reconnectTimer !== null) return;
+    const delay = this.retryDelay;
+    this.retryDelay = Math.min(30, this.retryDelay * 2);
     this.reconnectTimer = window.setTimeout(() => {
       this.reconnectTimer = null;
       this.connect();
-    }, 2000);
+    }, delay * 1000);
   }
 
   private handleMessage(msg: ServerMessage): void {
@@ -134,6 +147,8 @@ export class NetworkClient {
       this.pingMs = Math.round(performance.now() - msg.clientTime);
     } else if (msg.type === 'chat') {
       this.onChat?.(msg.id, msg.name, msg.text);
+    } else if (msg.type === 'emote' || msg.type === 'rtc') {
+      this.onSocial?.(msg);
     }
   }
 
@@ -144,10 +159,24 @@ export class NetworkClient {
     }
   }
 
-  sendChat(text: string): void {
-    if (!this.connected || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
-    const msg: ClientMessage = { type: 'chat', text: text.trim().slice(0, 200) };
+  /** Tried and found no server (it keeps retrying in the background). */
+  get offline(): boolean {
+    return !this.connected && this.warnedOffline;
+  }
+
+  /** Sends a chat line; false if there is no connection to send it on. */
+  /** Sends an emote or a voice message; false if there is no connection to send it on. */
+  sendSocial(msg: SocialClientMessage): boolean {
+    if (!this.connected || !this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
     this.ws.send(JSON.stringify(msg));
+    return true;
+  }
+
+  sendChat(text: string): boolean {
+    if (!this.connected || !this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
+    const msg: ClientMessage = { type: 'chat', text: text.trim().slice(0, MAX_CHAT) };
+    this.ws.send(JSON.stringify(msg));
+    return true;
   }
 
   /**

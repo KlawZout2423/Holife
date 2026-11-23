@@ -1,5 +1,6 @@
 // Small things that make the street look lived in, shared by market.ts, compounds.ts and street.ts: market
-// umbrellas, plastic chairs, polytanks, cooking smoke, washing on the line, and painted signboards.
+// umbrellas, simple plastic chairs (indoors where the real model can't go), cooking smoke, washing on the line, and
+// painted signboards. The real props (Poly Haven and Blender-made) are realProps.ts.
 // [guess] every size and colour, from how these things usually look in Ghana. Generic names only; no real brands.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -23,6 +24,8 @@ export class StaticBatch {
   private readonly pos: number[] = [];
   private readonly nor: number[] = [];
   private readonly col: number[] = [];
+  private readonly uv: number[] = [];
+  private hasUv = false;
   private readonly flat = new Map<THREE.BufferGeometry, THREE.BufferGeometry>();
   private readonly m = new THREE.Matrix4();
   private readonly nm = new THREE.Matrix3();
@@ -32,6 +35,8 @@ export class StaticBatch {
   private readonly c = new THREE.Color();
   private readonly white = new THREE.Color(0xffffff);
   private static readonly UP = new THREE.Vector3(0, 1, 0);
+  private static readonly X = new THREE.Vector3(1, 0, 0);
+  private static readonly tiltQ = new THREE.Quaternion();
 
   /** A copy of `g` moved by `matrix`, in `color`. Vertices marked by an `aWhite` attribute of 1 stay white. */
   add(g: THREE.BufferGeometry, matrix: THREE.Matrix4, color: number): void {
@@ -44,6 +49,8 @@ export class StaticBatch {
     const p = src.getAttribute('position');
     const n = src.getAttribute('normal');
     const w = src.getAttribute('aWhite');
+    const uv = src.getAttribute('uv');
+    if (uv) this.hasUv = true;
     this.nm.getNormalMatrix(matrix);
     this.c.setHex(color);
     for (let i = 0; i < p.count; i++) {
@@ -53,6 +60,7 @@ export class StaticBatch {
       this.nor.push(this.v.x, this.v.y, this.v.z);
       const c = w && w.getX(i) > 0.5 ? this.white : this.c;
       this.col.push(c.r, c.g, c.b);
+      this.uv.push(uv ? uv.getX(i) : 0, uv ? uv.getY(i) : 0);
     }
   }
 
@@ -62,11 +70,15 @@ export class StaticBatch {
     this.add(UNIT_BOX, this.m.clone(), b.color ?? color);
   }
 
-  /** A copy of `g` placed as a Placement says: moved, turned about y, scaled. */
-  placed(g: THREE.BufferGeometry, p: { x: number; z: number; y?: number; rotY?: number; scale?: number | [number, number, number]; color?: number }, color = 0xffffff): void {
+  /**
+   * A copy of `g` placed as a Placement says: moved, turned about y, scaled; `tilt` first turns it about x
+   * (a tyre laid flat).
+   */
+  placed(g: THREE.BufferGeometry, p: { x: number; z: number; y?: number; rotY?: number; tilt?: number; scale?: number | [number, number, number]; color?: number }, color = 0xffffff): void {
     const sc = p.scale ?? 1;
     const [sx, sy, sz] = typeof sc === 'number' ? [sc, sc, sc] : sc;
     this.q.setFromAxisAngle(StaticBatch.UP, p.rotY ?? 0);
+    if (p.tilt) this.q.multiply(StaticBatch.tiltQ.setFromAxisAngle(StaticBatch.X, p.tilt));
     this.m.compose(this.v.set(p.x, p.y ?? 0, p.z), this.q, this.s.set(sx, sy, sz));
     this.add(g, this.m.clone(), p.color ?? color);
   }
@@ -93,6 +105,7 @@ export class StaticBatch {
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
     g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nor, 3));
     g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
+    if (this.hasUv) g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2)); // textured parts (realProps.ts)
     g.computeBoundingSphere();
     return single(name, g, material);
   }
@@ -173,14 +186,6 @@ export function plasticChairGeometry(): THREE.BufferGeometry {
     ...[[-0.2, -0.19], [0.2, -0.19], [-0.2, 0.19], [0.2, 0.19]].map(([x, z]) => new THREE.BoxGeometry(0.04, 0.42, 0.04).translate(x, 0.21, z)),
   ];
   return strip(mergeGeometries(parts.map((p) => p.toNonIndexed())));
-}
-
-/** A black polytank (water tank), base at y = 0: a ribbed drum with a domed top and a lid. */
-export function polytankGeometry(): THREE.BufferGeometry {
-  const drum = new THREE.CylinderGeometry(0.5, 0.55, 1.1, 12, 1).translate(0, 0.55, 0);
-  const dome = new THREE.SphereGeometry(0.5, 12, 3, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.35, 1).translate(0, 1.1, 0);
-  const lid = new THREE.CylinderGeometry(0.16, 0.16, 0.08, 8).translate(0, 1.28, 0);
-  return strip(mergeGeometries([drum, dome, lid].map((p) => p.toNonIndexed())));
 }
 
 /** A round pot, basin or table top: unit radius and height, base at y = 0 (scaled per use). */

@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { locomotionWeights, cycleRate, startAtZero, STRIDE } from '../src/character.ts';
+import { locomotionWeights, cycleRate, startAtZero, STRIDE, footstrike, CharacterBody, type CharacterAsset } from '../src/character.ts';
 import { GAIT_SPEED } from '../src/locomotion.ts';
 
 test('clips are moved to start at 0 once, even when tracks share their key times (as GLTFLoader makes them)', () => {
@@ -58,4 +58,39 @@ test('cadence rises steadily with speed and stays human: about 100-125 steps a m
   const steps = (v: number) => cycleRate(v, locomotionWeights(v)) * 2 * 60;
   assert.ok(steps(GAIT_SPEED.walk) > 100 && steps(GAIT_SPEED.walk) < 130, `walk ${steps(GAIT_SPEED.walk).toFixed(0)} steps/min`);
   assert.ok(steps(GAIT_SPEED.sprint) < 220, `sprint ${steps(GAIT_SPEED.sprint).toFixed(0)} steps/min`);
+});
+
+test('two footsteps a cycle, as each foot lands (phase 0 and 0.5), at any frame rate', () => {
+  for (const dPhase of [0.013, 0.05, 0.11, 0.3]) {
+    let phase = 0.02;
+    let steps = 0;
+    const cycles = 20;
+    for (let t = 0; t < cycles / dPhase; t++) {
+      const next = (phase + dPhase) % 1;
+      if (footstrike(phase, next)) steps++;
+      phase = next;
+    }
+    assert.ok(Math.abs(steps - 2 * cycles) <= 1, `${steps} steps in ${cycles} cycles at ${dPhase} per frame`);
+  }
+});
+
+test('putting a model on hides the placeholder but not a name tag, and a second model replaces the first', () => {
+  const root = new THREE.Group();
+  const capsule = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial());
+  const tag = new THREE.Sprite();
+  root.add(capsule, tag);
+  const body = new CharacterBody(root);
+  const asset = (): CharacterAsset => ({
+    template: new THREE.Group(),
+    clips: new Map(),
+    footfall: { Walk: 0, Run: 0, Sprint: 0 },
+    sitHips: new THREE.Vector3(),
+    stride: STRIDE,
+  });
+  body.attach(asset());
+  body.attach(asset());
+  assert.equal(capsule.visible, false);
+  assert.equal(tag.visible, true);
+  const tilt = root.children.find((c) => c !== capsule && c !== tag)!;
+  assert.equal(tilt.children.length, 1, 'only the newest model is worn');
 });

@@ -9,7 +9,7 @@ import { areaBox, areaFlat, blockers, boxes, canvasTexture, flats, lambert, LAYE
 import { BOULEVARD, EAST, ROUNDABOUT, TAXIS, WEST } from './layout.ts';
 import { buildCampusBuildings } from './buildings.ts';
 import { buildCars, type CarSpot } from './cars.ts';
-import { groundMaterial, leafyShrubs, type TreeSpot } from './nature.ts';
+import { groundMaterial, leafyShrubs, pavementMaterial, type TreeSpot } from './nature.ts';
 
 const TARMAC = 0x3d3e40;
 const PAVING = 0x9a958c; // [photo] grey concrete paving
@@ -33,14 +33,16 @@ function buildGround(scene: THREE.Scene): void {
   const r = ROUNDABOUT;
   const [north, south] = b.crossings[0]; // the first crossing, where the service roads join
 
+  // Concrete paving, the same material as the OSM paths it meets at the same height (grounds.ts), so where they
+  // overlap they can't flicker.
   scene.add(flats('paving', [
     areaFlat(EAST.path),
     areaFlat(WEST.forecourt),
     areaFlat(WEST.path),
     { x: -38.825, z: -101, w: 62.35, d: 2.2 }, // path from the second crossing, west
     { x: 38.825, z: -101, w: 62.35, d: 2.2 }, // ... and east
-    areaFlat(EAST.benches, 0x9b7b58), // packed earth under the trees
-  ], PAVING, LAYER.paving));
+  ], 0xffffff, LAYER.paving, pavementMaterial('concrete', PAVING)));
+  scene.add(flats('packed earth under the trees', [areaFlat(EAST.benches)], 0xffffff, LAYER.paving, groundMaterial('earth', 0xffffff, 1.1)));
 
   scene.add(flats('tarmac', [
     { x: 0, z: r.z / 2, w: 2 * b.halfWidth, d: -r.z }, // the boulevard, up to the middle of the roundabout

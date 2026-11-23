@@ -4,19 +4,24 @@ import * as THREE from 'three';
 import type { Rect } from './collision.ts';
 import type { Point } from './autopilot.ts';
 import { collidersFromScene, ringsFromScene } from './colliders.ts';
-import { Walls } from './walls.ts';
+import { Walls, type Ring } from './walls.ts';
 import { Occluders, occludersFromScene } from './occluders.ts';
+import { GroundHeights } from './ground.ts';
 import { buildGate } from './scene/gate.ts';
 import { APPROACH_TREES, buildApproach } from './scene/approach.ts';
 import { buildCampus, CAMPUS_TREES } from './scene/campus.ts';
-import { buildFootprints } from './scene/footprints.ts';
+import { buildFootprints, type Footprint } from './scene/footprints.ts';
 import { Indoors, insetRing } from './scene/interiors.ts';
-import { buildStreetLife } from './scene/street.ts';
+import { buildStreetLife, type StreetPlan } from './scene/street.ts';
 import type { GrassMask } from './scene/grass.ts';
 import { allRoads, buildGrounds, grassMask, GROUND, roadDistance, treeSpace, treeSpots } from './scene/grounds.ts';
-import { lambert, placed, single, type Placement, type Seat } from './scene/kit.ts';
-import { buildTrees, groundMaterial } from './scene/nature.ts';
+import { single, type Seat } from './scene/kit.ts';
+import { buildTrees, groundMaterial, type TreeSpot } from './scene/nature.ts';
+import { kekesIn, type KekeFleet } from './scene/keke.ts';
+import { NightLights, planLamps, type LampSources } from './scene/nightLights.ts';
 import { BOUNDS } from './scene/layout.ts';
+import { hazeColor, type Daylight } from './scene/sky.ts';
+import { buildLand } from './scene/terrain.ts';
 
 export type { Seat };
 
@@ -42,10 +47,16 @@ export interface WorldInfo {
    * floor and ceiling heights there. null outdoors, and in buildings that stay solid.
    */
   indoors(x: number, z: number): { floor: number; ceiling: number } | null;
+  /**
+   * Height of the walkable surface at (x, z): the flat layer, slab or floor drawn there (tarmac 0.06, paving 0.04,
+   * lawn 0.02...), 0 on bare ground. People stand at this height, not at y = 0 (ground.ts).
+   */
+  ground(x: number, z: number): number;
+  /** The kekes (keke.ts): where each is, who's driving which, and the driving of them. Null in a world without any. */
+  kekes: KekeFleet | null;
+  /** The town's lamps (nightLights.ts): street lamps, shops, stalls, porches; lit after dark. */
+  lights: NightLights;
 }
-
-const SKY = 0x7bb1e8;
-const FOG_COLOR = 0xbcd7f0;
 
 /** On the -x walkway of Poly Road, by the shops, 15 m short of Nogora Junction. [guess] */
 const SPAWN: Point = { x: 1.0, z: 142 };
@@ -74,9 +85,13 @@ const CORE: Point[] = [
  * through the east pedestrian gate, up Gbalave Street and back, then along Poly Road to Nogora Junction, an
  * arm of Wudake Avenue, and back to the start.
  */
+// On Poly Road the route keeps to the centreline, clear of the kekes in the lanes (vehicles.ts), as a person
+// walking up the road would.
 const ROUTE: Point[] = [
   SPAWN,
-  { x: 2.5, z: 100 },
+  { x: 5.0, z: 125 },
+  { x: 3.3, z: 100 },
+  { x: 0.6, z: 62 },
   { x: -3.8, z: 52 },
   { x: -3.8, z: 4 },
   { x: -3.8, z: -80 },
@@ -104,14 +119,16 @@ const ROUTE: Point[] = [
   { x: 45, z: 19.3 },
   { x: 20, z: 40.2 },
   { x: 2.5, z: 60 },
+  { x: 2.2, z: 85 },
+  { x: 3.3, z: 100 },
   { x: 6.5, z: 150 },
   { x: 7.3, z: 156.9 },
   { x: 21.5, z: 161.8 },
   { x: 7.3, z: 156.9 },
 ];
 
-export function buildWorld(scene: THREE.Scene): WorldInfo {
-  buildBackdrop(scene);
+export function buildWorld(scene: THREE.Scene, daylight: Daylight | null = null): WorldInfo {
+  buildBackdrop(scene, daylight);
   buildApproach(scene);
   buildGate(scene);
   buildCampus(scene);
@@ -121,7 +138,7 @@ export function buildWorld(scene: THREE.Scene): WorldInfo {
   // Vendors, gutters, poles and compound walls round the houses (Prototype 006). /?nostreet leaves them out, to
   // measure what they cost in FPS.
   const noStreet = typeof location !== 'undefined' && new URLSearchParams(location.search).has('nostreet');
-  const street = noStreet ? { keepClear: [], trees: [] } : buildStreetLife(scene, buildings, roads);
+  const street: { keepClear: Ring[]; trees: TreeSpot[]; plan?: StreetPlan } = noStreet ? { keepClear: [], trees: [] } : buildStreetLife(scene, buildings, roads);
   buildGrounds(scene);
   const clear = treeSpace(buildings, roads, collidersFromScene(scene), street.keepClear);
   const byHand = [...CAMPUS_TREES, ...APPROACH_TREES, ...street.trees].filter((t) => clear(t.x, t.z));
@@ -136,9 +153,19 @@ export function buildWorld(scene: THREE.Scene): WorldInfo {
   const rings = ringsFromScene(scene);
   const spaces = indoorSpaces(scene);
   const indoors = new Indoors(spaces);
+  const ground = new GroundHeights(scene, BOUNDS);
+  const walls = new Walls(rings);
+  const seats = seatsFromScene(scene);
+  // The kekes take their places in the built world: their outlines go into the walls (and move with them), their
+  // seats are the ones in `seats`, and each is stood on the road under its wheels.
+  const kekes = kekesIn(scene);
+  kekes?.join(seats, walls, (x, z) => ground.at(x, z));
+  // The lamps that light up after dark, from what was built (nightLights.ts).
+  const lights = new NightLights(planLamps(lampSources(scene, buildings, street), seeded(5150)), (x, z) => ground.at(x, z));
+  scene.add(lights.group);
   return {
     colliders,
-    walls: new Walls(rings),
+    walls,
     occluders: new Occluders(occludersFromScene(scene)),
     // No grass on floors indoors: the mask is in 1 m squares, so each outline is grown by 0.75 m to bare every
     // square it touches (the foot of a wall is bare earth anyway).
@@ -146,8 +173,46 @@ export function buildWorld(scene: THREE.Scene): WorldInfo {
     bounds: { ...BOUNDS },
     spawn: { ...SPAWN },
     route: ROUTE.map((p) => ({ ...p })),
-    seats: seatsFromScene(scene),
+    seats,
     indoors: (x, z) => indoors.at(x, z),
+    ground: (x, z) => ground.at(x, z),
+    kekes,
+    lights,
+  };
+}
+
+/** What lights up after dark, read off what was built: poles, shopfronts, stalls and the doors of buildings. */
+function lampSources(scene: THREE.Scene, buildings: readonly Footprint[], street: { plan?: StreetPlan }): LampSources {
+  /** Where each instance of a box batch (kit.ts boxes) stands, and how big it is. */
+  const instances = (name: string) => {
+    const mesh = scene.getObjectByName(name) as THREE.InstancedMesh | undefined;
+    if (!mesh?.isInstancedMesh) return [];
+    const m = new THREE.Matrix4();
+    const p = new THREE.Vector3();
+    const q = new THREE.Quaternion();
+    const s = new THREE.Vector3();
+    return Array.from({ length: mesh.count }, (_, i) => {
+      mesh.getMatrixAt(i, m);
+      m.decompose(p, q, s);
+      return { x: p.x, z: p.z, w: s.x, d: s.z };
+    });
+  };
+  return {
+    poles: street.plan?.poles ?? [],
+    campusPoles: instances('street light poles'),
+    // shops.ts: each awning reaches 0.7 m out from its shop's front wall, and is 0.2 m shorter than the front
+    shops: instances('shop awnings').map((a) => ({ front: a.x - 0.7, z: a.z, w: a.d + 0.2 })),
+    stalls: street.plan?.stalls ?? [],
+    doors: buildings.flatMap((f) => (f.interior ? [{ ...f.interior.door, campus: !!f.campus }] : [])),
+  };
+}
+
+/** A repeatable random sequence (the same lamps lit on every load). */
+function seeded(seed: number): () => number {
+  let x = seed >>> 0;
+  return () => {
+    x = (Math.imul(x, 1664525) + 1013904223) >>> 0;
+    return x / 4294967296;
   };
 }
 
@@ -171,22 +236,19 @@ function seatsFromScene(scene: THREE.Scene): Seat[] {
   return out;
 }
 
-/** Sky, haze, red laterite ground, and the hills that ring Ho. */
-function buildBackdrop(scene: THREE.Scene): void {
-  scene.background = new THREE.Color(SKY);
-  scene.fog = new THREE.Fog(FOG_COLOR, 85, 280);
+/**
+ * Haze, red laterite ground, and the real land round Ho (terrain.ts). The fog is the sky photo's horizon colour
+ * (sky.ts), the same colour the land fades into, so the town, the fog and the distant hills meet without a line.
+ */
+function buildBackdrop(scene: THREE.Scene, daylight: Daylight | null): void {
+  scene.fog = new THREE.Fog(hazeColor(), 85, 280);
   const [cx, cz] = [(GROUND.minX + GROUND.maxX) / 2, (GROUND.minZ + GROUND.maxZ) / 2];
   scene.add(single('ground', new THREE.PlaneGeometry(1800, 1800).rotateX(-Math.PI / 2).translate(cx, 0, cz), groundMaterial('earth')));
-
-  // Far-off hills round the whole map, left out of the fog so they read as hazy silhouettes above it. [guess]
-  const spots: [number, number, number, number][] = [];
-  for (let k = 0; k < 12; k++) {
-    const a = (k / 12) * Math.PI * 2 + 0.3;
-    const d = 820 + ((k * 37) % 5) * 40;
-    spots.push([cx + Math.cos(a) * d, cz + Math.sin(a) * d, 130 + ((k * 53) % 4) * 25, 70 + ((k * 29) % 5) * 15]);
-  }
-  const tints = [0x4a735d, 0x56826a, 0x3f6651];
-  const hills: Placement[] = spots.map(([x, z, r, h], i) => ({ x, z, scale: [r, h, r * 0.9], rotY: i, color: tints[i % tints.length] }));
-  const cone = new THREE.ConeGeometry(1, 1, 7, 1).translate(0, 0.5, 0);
-  scene.add(placed('hills', cone, hills, tints[0], { material: lambert({ fog: false, flatShading: true }) }));
+  if (!daylight) return;
+  buildLand(scene, {
+    sunDirection: daylight.sun.position.clone().normalize(),
+    sunLight: daylight.sun.color.clone().multiplyScalar(daylight.sun.intensity),
+    skyLight: daylight.sky.color.clone().multiplyScalar(daylight.sky.intensity),
+    haze: hazeColor(),
+  });
 }

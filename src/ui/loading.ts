@@ -74,14 +74,12 @@ export function createLoadingScreen(): LoadingScreen {
   overlay.append(logo, sub, barWrap, status);
   document.body.appendChild(overlay);
 
-  // Hide the debug HUD "loading…" text since we have a proper screen now
-  const hud = document.getElementById('hud');
-  if (hud) hud.style.display = 'none';
-
   return {
     setStatus(text) { status.textContent = text; },
     setProgress(ratio) { bar.style.width = `${Math.round(clamp01(ratio) * 100)}%`; },
     dismiss() {
+      if (!overlay.isConnected || overlay.dataset.leaving) return; // already gone (e.g. a later avatar change)
+      overlay.dataset.leaving = '1';
       bar.style.width = '100%';
       status.textContent = 'Ready';
       setTimeout(() => {

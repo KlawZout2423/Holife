@@ -2,6 +2,7 @@
  * Player identity & avatar selection for Ho Life.
  * Persists locally via localStorage without blocking startup or delaying development.
  */
+import { cleanName, MAX_NAME } from './protocol.ts';
 
 export interface AvatarOption {
   id: string;
@@ -12,7 +13,7 @@ export interface AvatarOption {
 }
 
 export const AVATAR_OPTIONS: readonly AvatarOption[] = [
-  { id: 'casual', name: 'Student (Casual)', url: 'models/male_adult_12.glb', description: 'Red polo & jeans' },
+  { id: 'casual', name: 'Student (Casual)', url: 'models/male_adult_12.glb', description: 'Denim jacket & jeans' },
   { id: 'hoodie', name: 'Student (Hoodie)', url: 'models/male_adult_18.glb', description: 'Grey hoodie & jeans' },
   {
     id: 'business',
@@ -24,7 +25,7 @@ export const AVATAR_OPTIONS: readonly AvatarOption[] = [
   { id: 'sports', name: 'Athlete', url: 'models/sports_male_03.glb', description: 'Football kit' },
   { id: 'builder', name: 'Engineer', url: 'models/construction_male_03.glb', description: 'Overalls & hard hat' },
   { id: 'worker', name: 'Vendor', url: 'models/wood_male_01.glb', description: 'Denim shirt & cap' },
-  { id: 'rector', name: 'Rector', url: 'models/rector_01.glb', description: 'Blue blazer & check shirt' },
+  { id: 'rector', name: 'Rector', url: 'models/rector_01.glb', description: 'Blue T-shirt & jeans' },
 ];
 
 export interface PlayerProfile {
@@ -35,40 +36,39 @@ export interface PlayerProfile {
 const STORAGE_NAME = 'holife_player_name';
 const STORAGE_AVATAR = 'holife_player_avatar';
 
+/** A whole avatar index in range, or null. */
+function avatarIndexFrom(value: string | null): number | null {
+  if (value === null || value.trim() === '') return null;
+  const n = Number(value);
+  return Number.isInteger(n) && n >= 0 && n < AVATAR_OPTIONS.length ? n : null;
+}
+
+function readStorage(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null; // storage blocked (private window, site data off)
+  }
+}
+
 /**
  * Returns current player profile immediately without any blocking modals.
- * Prefers URL params (?name=...&avatar=0..5), then localStorage, then sensible dev defaults.
+ * Prefers URL params (?name=...&avatar=0..6), then localStorage, then a new guest name kept for next time.
  */
 export function getProfile(): PlayerProfile {
-  let name = 'Eugene';
+  let name = `Guest ${1000 + Math.floor(Math.random() * 9000)}`;
   let avatarIndex = 0;
 
   if (typeof window !== 'undefined') {
     const params = new URLSearchParams(window.location.search);
-    const urlName = params.get('name');
-    const urlAvatar = params.get('avatar');
-
-    if (urlName) {
-      name = urlName.slice(0, 20);
-    } else {
-      const stored = localStorage.getItem(STORAGE_NAME);
-      if (stored) name = stored;
-    }
-
-    if (urlAvatar !== null && !isNaN(Number(urlAvatar))) {
-      avatarIndex = Math.max(0, Math.min(AVATAR_OPTIONS.length - 1, Number(urlAvatar)));
-    } else {
-      const stored = localStorage.getItem(STORAGE_AVATAR);
-      if (stored !== null && !isNaN(Number(stored))) {
-        avatarIndex = Math.max(0, Math.min(AVATAR_OPTIONS.length - 1, Number(stored)));
-      }
-    }
-
-    // Persist default so it is consistent
-    try {
-      localStorage.setItem(STORAGE_NAME, name);
-      localStorage.setItem(STORAGE_AVATAR, String(avatarIndex));
-    } catch {}
+    // ?name= and ?avatar= are for this visit only (handy for a second test window), so they aren't saved.
+    const urlName = cleanName(params.get('name'));
+    const urlAvatar = avatarIndexFrom(params.get('avatar'));
+    const storedName = cleanName(readStorage(STORAGE_NAME));
+    const storedAvatar = avatarIndexFrom(readStorage(STORAGE_AVATAR));
+    if (!storedName) saveProfile({ name, avatarIndex: storedAvatar ?? 0 });
+    name = urlName ?? storedName ?? name;
+    avatarIndex = urlAvatar ?? storedAvatar ?? 0;
   }
 
   return { name, avatarIndex };
@@ -93,12 +93,14 @@ export interface ProfileUI {
  * Creates the non-intrusive in-game profile customizer UI.
  * Accessible anytime via the badge or by pressing 'N'. Never blocks startup.
  */
-export function setupProfileUI(onUpdate: (profile: PlayerProfile) => void): ProfileUI {
+export function setupProfileUI(onUpdate: (profile: PlayerProfile, changedAvatar: boolean) => void): ProfileUI {
   if (typeof document === 'undefined') {
     return { open: () => {}, close: () => {}, isOpen: () => false, setOnlineStatus: () => {} };
   }
 
   let profile = getProfile();
+  /** The choices in the open customiser; only Save copies them into `profile`. */
+  let draft: PlayerProfile = { ...profile };
   let modalOpen = false;
   let onlineLabel = '';
   let onlineColor = '#4ade80';
@@ -113,8 +115,18 @@ export function setupProfileUI(onUpdate: (profile: PlayerProfile) => void): Prof
     cursor: pointer; display: flex; align-items: center; gap: 8px;
     user-select: none; border: 1px solid rgba(255, 255, 255, 0.15);
     backdrop-filter: blur(4px); transition: background 0.2s;
+    max-width: calc(100vw - 172px); box-sizing: border-box; /* never over the minimap (top-left, up to 148 px) */
   `;
   badge.title = 'Click or press [N] to edit character & name';
+  // Phones: just the name and who's online (no avatar name, no [N] key), and the customiser scrolls if the
+  // screen is short (landscape).
+  const style = document.createElement('style');
+  style.textContent = `
+    #profile-badge .pb-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+    @media (pointer: coarse) { #profile-badge .pb-avatar, #profile-badge kbd { display: none; } }
+    #profile-modal > div { max-height: calc(100vh - 24px); overflow-y: auto; box-sizing: border-box; }
+  `;
+  document.head.appendChild(style);
 
   function updateBadge() {
     const avatar = AVATAR_OPTIONS[profile.avatarIndex] ?? AVATAR_OPTIONS[0];
@@ -122,7 +134,7 @@ export function setupProfileUI(onUpdate: (profile: PlayerProfile) => void): Prof
       ? ` <span style="font-size:11px; color:${onlineColor}; margin-left:6px; font-weight:600;">${escapeHtml(onlineLabel)}</span>`
       : '';
     badge.innerHTML = `
-      <span>👤 <strong>${escapeHtml(profile.name)}</strong> <small style="color:#aaa">(${escapeHtml(avatar.name)})</small>${onlineHtml}</span>
+      <span class="pb-line">👤 <strong>${escapeHtml(profile.name)}</strong> <small class="pb-avatar" style="color:#aaa">(${escapeHtml(avatar.name)})</small>${onlineHtml}</span>
       <kbd style="font-size:10px; margin:0; padding:1px 4px; box-shadow:none; background:#444; color:#eee;">N</kbd>
     `;
   }
@@ -155,7 +167,7 @@ export function setupProfileUI(onUpdate: (profile: PlayerProfile) => void): Prof
       </div>
       <div style="margin-bottom:16px;">
         <label style="display:block; font-size:12px; font-weight:600; color:#aaa; margin-bottom:6px;">PLAYER NAME</label>
-        <input id="profile-name-input" type="text" maxlength="20" value="${escapeHtml(profile.name)}"
+        <input id="profile-name-input" type="text" maxlength="${MAX_NAME}" value="${escapeHtml(draft.name)}"
           style="width:100%; box-sizing:border-box; padding:8px 10px; background:#282b30; border:1px solid #444; border-radius:6px; color:#fff; font-size:14px; outline:none;" />
       </div>
       <div style="margin-bottom:18px;">
@@ -164,7 +176,7 @@ export function setupProfileUI(onUpdate: (profile: PlayerProfile) => void): Prof
     `;
 
     AVATAR_OPTIONS.forEach((opt, idx) => {
-      const selected = idx === profile.avatarIndex;
+      const selected = idx === draft.avatarIndex;
       html += `
         <div class="avatar-card" data-idx="${idx}" style="
           padding: 10px; border-radius: 8px; cursor: pointer; user-select: none;
@@ -201,8 +213,8 @@ export function setupProfileUI(onUpdate: (profile: PlayerProfile) => void): Prof
 
     box.querySelectorAll('.avatar-card').forEach((card) => {
       card.addEventListener('click', () => {
-        const idx = Number(card.getAttribute('data-idx'));
-        profile.avatarIndex = idx;
+        draft.name = (box.querySelector('#profile-name-input') as HTMLInputElement | null)?.value ?? draft.name; // keep what was typed
+        draft.avatarIndex = Number(card.getAttribute('data-idx'));
         renderModal();
       });
     });
@@ -212,18 +224,17 @@ export function setupProfileUI(onUpdate: (profile: PlayerProfile) => void): Prof
 
   function save() {
     const input = box.querySelector('#profile-name-input') as HTMLInputElement;
-    if (input) {
-      const trimmed = input.value.trim();
-      if (trimmed) profile.name = trimmed;
-    }
+    const changedAvatar = draft.avatarIndex !== profile.avatarIndex;
+    profile = { name: cleanName(input?.value) ?? profile.name, avatarIndex: draft.avatarIndex };
     saveProfile(profile);
     updateBadge();
     close();
-    onUpdate(profile);
+    onUpdate({ ...profile }, changedAvatar);
   }
 
   function open() {
     modalOpen = true;
+    draft = { ...profile };
     overlay.style.display = 'flex';
     renderModal();
     const input = box.querySelector('#profile-name-input') as HTMLInputElement;
@@ -239,7 +250,7 @@ export function setupProfileUI(onUpdate: (profile: PlayerProfile) => void): Prof
 
   // Global key listener for 'N' and 'Escape'
   window.addEventListener('keydown', (e) => {
-    if (e.key.toLowerCase() === 'n' && !modalOpen && document.activeElement?.tagName !== 'INPUT') {
+    if (e.code === 'KeyN' && !e.ctrlKey && !e.metaKey && !e.altKey && !modalOpen && !isTyping()) {
       open();
       e.preventDefault();
     } else if (e.key === 'Escape' && modalOpen) {
@@ -253,11 +264,18 @@ export function setupProfileUI(onUpdate: (profile: PlayerProfile) => void): Prof
     close,
     isOpen: () => modalOpen,
     setOnlineStatus(status: string, color = '#4ade80') {
+      if (status === onlineLabel && color === onlineColor) return; // called every frame: only touch the page on a change
       onlineLabel = status;
       onlineColor = color;
       updateBadge();
     },
   };
+}
+
+/** A text field has the keyboard (chat, the name box): game shortcuts stay off. */
+export function isTyping(): boolean {
+  const tag = (typeof document !== 'undefined' ? document.activeElement?.tagName : undefined) ?? '';
+  return tag === 'INPUT' || tag === 'TEXTAREA';
 }
 
 function escapeHtml(str: string): string {

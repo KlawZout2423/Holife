@@ -28,18 +28,14 @@ const STICK_RADIUS = 56;
 const SPRINT_RATIO = 0.75;
 const SPRINT_HOLD_MS = 200;
 
-function clamp(v: number, lo: number, hi: number) {
-  return Math.max(lo, Math.min(hi, v));
-}
-
 export function initTouch(canvas: HTMLCanvasElement): TouchControls {
   const look = { dx: 0, dy: 0 };
   const move: TouchMove = { x: 0, z: 0, sprint: false };
   let leftId: number | null = null;
   let rightId: number | null = null;
   let originX = 0, originY = 0;
-  let sprintTimer = 0;
-  let sprintHeld = false;
+  /** When the thumb went past the sprint ring (performance.now()), or null while inside it. */
+  let sprintSince: number | null = null;
   let active = false;
   const prevRight = { x: 0, y: 0 };
 
@@ -75,12 +71,11 @@ export function initTouch(canvas: HTMLCanvasElement): TouchControls {
     thumb.style.background = 'rgba(255, 255, 255, 0.75)';
   }
 
-  function moveThumb(offX: number, offY: number, isSprint: boolean) {
-    const r = STICK_RADIUS;
-    const cx = clamp(offX, -r, r);
-    const cy = clamp(offY, -r, r);
-    thumb.style.transform = `translate(calc(-50% + ${cx}px), calc(-50% + ${cy}px))`;
-    thumb.style.background = isSprint ? 'rgba(255, 160, 50, 0.9)' : 'rgba(255, 255, 255, 0.75)';
+  function moveThumb(offX: number, offY: number) {
+    // Kept on the ring (a circle, not the square a per-axis clamp gives).
+    const d = Math.hypot(offX, offY);
+    const k = d > STICK_RADIUS ? STICK_RADIUS / d : 1;
+    thumb.style.transform = `translate(calc(-50% + ${offX * k}px), calc(-50% + ${offY * k}px))`;
   }
 
   function hideJoystick() {
@@ -88,8 +83,16 @@ export function initTouch(canvas: HTMLCanvasElement): TouchControls {
     move.x = 0;
     move.z = 0;
     move.sprint = false;
-    sprintTimer = 0;
-    sprintHeld = false;
+    sprintSince = null;
+  }
+
+  /** Sprinting once the thumb has stayed past the ring for SPRINT_HOLD_MS, even if it hasn't moved since. */
+  function updateSprint(now: number) {
+    const held = sprintSince !== null && now - sprintSince >= SPRINT_HOLD_MS;
+    if (held !== move.sprint) {
+      move.sprint = held;
+      thumb.style.background = held ? 'rgba(255, 160, 50, 0.9)' : 'rgba(255, 255, 255, 0.75)';
+    }
   }
 
   function isLeftSide(clientX: number) {
@@ -120,16 +123,15 @@ export function initTouch(canvas: HTMLCanvasElement): TouchControls {
         const dist = Math.sqrt(offX * offX + offY * offY);
         const ratio = Math.min(dist / STICK_RADIUS, 1);
         const norm = dist > 1 ? 1 / dist : 0;
-        const isSprint = ratio >= SPRINT_RATIO;
-        if (isSprint) sprintTimer += 16;
-        else sprintTimer = 0;
-        sprintHeld = sprintTimer >= SPRINT_HOLD_MS;
+        const now = performance.now();
+        if (ratio < SPRINT_RATIO) sprintSince = null;
+        else sprintSince ??= now;
+        updateSprint(now);
 
         move.x = offX * norm * ratio;
         move.z = offY * norm * ratio;
-        move.sprint = sprintHeld;
 
-        moveThumb(offX, offY, sprintHeld);
+        moveThumb(offX, offY);
       } else if (t.identifier === rightId) {
         look.dx += (t.clientX - prevRight.x) * 1.5;
         look.dy += (t.clientY - prevRight.y) * 1.5;
@@ -169,7 +171,10 @@ export function initTouch(canvas: HTMLCanvasElement): TouchControls {
       look.dy = 0;
       return out;
     },
-    get move() { return move; },
+    get move() {
+      updateSprint(performance.now());
+      return move;
+    },
     get active() { return active; },
     destroy() {
       if (isTouchDevice) {

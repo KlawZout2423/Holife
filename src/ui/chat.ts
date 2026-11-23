@@ -5,6 +5,9 @@
  * On mobile an on-screen chat button opens the input.
  */
 
+import { MAX_CHAT } from '../network/protocol.ts';
+import { isTyping } from '../network/identity.ts';
+
 export interface ChatUI {
   /** Add a message received from the network (or echo local). */
   receive(name: string, text: string, isOwn?: boolean): void;
@@ -14,12 +17,18 @@ export interface ChatUI {
   destroy(): void;
 }
 
-type SendFn = (text: string) => void;
+/** Sends a line; returns false if it couldn't (no connection). */
+type SendFn = (text: string) => boolean;
+
+export interface ChatOptions {
+  /** True while something else (the profile customiser) owns the keyboard: Enter then doesn't open chat. */
+  blocked?: () => boolean;
+}
 
 const MAX_MESSAGES = 40;
 const FADE_AFTER_MS = 8000;
 
-export function createChatUI(onSend: SendFn): ChatUI {
+export function createChatUI(onSend: SendFn, options: ChatOptions = {}): ChatUI {
   if (typeof document === 'undefined') {
     return { receive: () => {}, get isOpen() { return false; }, destroy: () => {} };
   }
@@ -54,7 +63,7 @@ export function createChatUI(onSend: SendFn): ChatUI {
 
   const input = document.createElement('input');
   input.type = 'text';
-  input.maxLength = 200;
+  input.maxLength = MAX_CHAT;
   input.placeholder = 'Say something… (Enter to send, Esc to cancel)';
   input.style.cssText = `
     width: 100%; background: none; border: none; outline: none;
@@ -102,6 +111,7 @@ export function createChatUI(onSend: SendFn): ChatUI {
   function close() {
     isOpen = false;
     input.value = '';
+    input.blur();
     inputRow.style.display = 'none';
     wrap.style.pointerEvents = 'none';
     // Restart fade timers
@@ -110,8 +120,20 @@ export function createChatUI(onSend: SendFn): ChatUI {
 
   function send() {
     const text = input.value.trim();
-    if (text) onSend(text);
+    if (text && !onSend(text)) note('Not connected: message not sent.');
     close();
+  }
+
+  /** A line from the game itself, not a player. */
+  function note(text: string) {
+    const el = document.createElement('div');
+    el.style.cssText = `
+      font: italic 12px/1.4 system-ui, sans-serif; color: #fbbf24;
+      background: rgba(0,0,0,0.58); padding: 3px 10px; border-radius: 6px; pointer-events: none;
+    `;
+    el.textContent = text;
+    addMessage(el);
+    scheduleLogFade();
   }
 
   /* ---- message rendering ---- */
@@ -142,13 +164,9 @@ export function createChatUI(onSend: SendFn): ChatUI {
 
   /* ---- keyboard handlers ---- */
   window.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !isOpen) {
-      // Don't open if the profile modal or another input is focused
-      const tag = (document.activeElement as HTMLElement)?.tagName;
-      if (tag !== 'INPUT' && tag !== 'TEXTAREA') {
-        open();
-        e.preventDefault();
-      }
+    if (e.key === 'Enter' && !isOpen && !isTyping() && !options.blocked?.()) {
+      open();
+      e.preventDefault();
     }
   });
 
@@ -158,6 +176,17 @@ export function createChatUI(onSend: SendFn): ChatUI {
     if (e.key === 'Escape') { close(); e.preventDefault(); }
   });
 
+  // Clicking back into the game (or another window) takes the keyboard away: without this the box stayed open,
+  // Enter no longer reached it and the player couldn't move. A half-typed line is kept for next time.
+  input.addEventListener('blur', () => {
+    if (!isOpen) return;
+    const draft = input.value;
+    close();
+    input.value = draft;
+  });
+
+  // Tapping the button must not blur the input first (that would close it and the tap would reopen it).
+  chatBtn.addEventListener('pointerdown', (e) => e.preventDefault());
   chatBtn.addEventListener('click', () => {
     if (isOpen) send(); else open();
   });

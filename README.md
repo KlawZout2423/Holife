@@ -6,12 +6,23 @@ and townspeople walk the roads round you, stop, and sit at the chop bar and on t
 Prototype 006 (street life round Poly Road: vendors, gutters, poles, compound walls) and Prototype 005
 (the whole HTU campus from OpenStreetMap).
 
+**Real assets** (23 November): every real thing now uses the best real asset there is, or is modelled in Blender
+where no library has it. `docs/assets.md` lists each one, where it came from and why it was chosen. In short:
+- a photographed sky (Poly Haven), lit by the real sun over Ho at 09:33 on 23 November
+- the real Ho hills and Mount Adaklu on the horizon (SRTM heights, Sentinel-2 satellite colour)
+- painted-plaster walls with red earth splashed up their feet
+- corrugated zinc and long-span roofs
+- Blender-made Ghanaian louvre windows with burglar-proof bars, and steel security doors
+- red laterite underfoot, sandcrete compound walls, container kiosks
+- Poly Haven props: plastic chairs, yellow water gallons, enamel pots, gas cylinders, drinks crates, stools, and
+  heaps of real produce
+
 A walkable first approximation of Ho Technical University and the town round it, running in the
 browser. The main gate, the boulevard and the Poly Road approach are modelled by hand from photos.
 Everything past the roundabout, about 590 buildings in all, is built from OpenStreetMap outlines:
 the academic blocks, the octagon, the halls, the pitch, the staff bungalows, and the houses of the town
-round the campus. Simple shapes, plus Rocketbox characters and a few CC0 photo textures. It is meant
-to be recognisable, not an exact reconstruction.
+round the campus. Real photo surfaces, real terrain and real props on OSM outlines, plus Rocketbox
+characters (`docs/assets.md`). It is meant to be recognisable, not an exact reconstruction.
 
 What is there, from the gate inwards:
 
@@ -38,9 +49,10 @@ What is there, from the gate inwards:
   washing on a line down one side, moving in the wind.
 - **Outside the gate** (new in 006): vendors along the walkway out of the west pedestrian gate and along the
   east side of Poly Road: container kiosks (mobile money, airtime, printing...), table-top sellers under big
-  umbrellas with oranges, tomatoes, onions and peppers in aluminium basins, cooked food (waakye, kenkey...)
-  with a coal pot smoking beside it, a khebab grill, a chop bar with long benches and pots on the counter, and
-  a drinking spot with plastic chairs, a freezer and a speaker. Open concrete gutters run along both sides
+  umbrellas with heaps of onions, sweet potatoes, citrus and avocados in aluminium basins and woven baskets,
+  cooked food (waakye, kenkey...) in enamel pots with a coal pot smoking beside it and a yellow gallon of water,
+  a khebab grill, a chop bar with long benches, enamel pots on the counter and a gas cylinder, and a drinking
+  spot with plastic chairs, stacked drinks crates, a freezer and a speaker. Open concrete gutters run along both sides
   of Poly Road with a slab across in front of every stall and shop, and concrete electricity poles carry
   three wires, street lamps and drops to the houses. Benches, stools and chairs are places to sit
   (`world.seats`).
@@ -60,8 +72,10 @@ What is there, from the gate inwards:
   with a slightly different clothing tint and height. You can't walk through them, and a seat somebody is on
   isn't offered to you. People appear 45-85 m away and leave past 100 m, so wherever you go the roads round you
   have people on them; nobody goes indoors yet.
-- **Textures**: hard surfaces use Poly Haven CC0 photo textures (asphalt_01, concrete_floor_02, beige_wall_001
-  normal map) at 1K, see `public/textures/CREDITS.md`; the painted canvas textures show until they load.
+- **Surfaces**: Poly Haven CC0 photos at 1K (`public/textures/CREDITS.md`, fetched by `tools/fetch_textures.py`):
+  asphalt, concrete, painted plaster, corrugated zinc and long-span roofing, red laterite, sandcrete block,
+  container steel. Most are laid on in world space, so no UVs are needed; the painted canvas textures show until
+  they load. Windows and doors come from a Blender-rendered atlas (`tools/blender/build_openings.py`).
 - **Inside** (new in 007): every OSM building in the walkable world with room for it (at least 15 m², not the
   octagon, and wholly inside the world's edge) has a door on the side facing the nearest road, standing
   open: 1 m wide in town, a 1.8 m double door on campus. Inside are walls 0.2 m thick, a floor, a white
@@ -94,6 +108,46 @@ Then open http://localhost:5173 in Chrome or Edge.
 - **Wheel**: zoom the camera in and out (1.6–12 m).
 - **F**: sit on a bench, picnic table or stool when "F Sit" shows; F or any move key gets you up again.
 - **Q / E**: turn the camera.
+- **Right mouse button** (held): walk forward where the camera looks.
+- **Enter**: chat (Enter sends, Esc cancels; clicking back into the game closes it and keeps what you typed).
+- **N**: your name and avatar (or click the badge, top right). **M**: hide the minimap; click it to enlarge.
+
+On a phone or tablet: drag on the **left half** of the screen for a joystick (a light push walks, further
+jogs, and holding it at the edge for a moment sprints), drag on the **right half** to look round, tap the
+"F Sit" prompt to sit, and the 💬 button bottom left to chat.
+
+The minimap (top left) is drawn from the same OpenStreetMap roads, outlines and names as the world. Up is
+into the campus (the scene's -z, compass 218°), and the red **N** on the rim is true north.
+
+## Multiplayer
+
+`npm run dev` also serves the multiplayer server on `/ws` (vite.config.ts), so everyone who opens the dev
+server's address plays together; the badge shows who's online. Players start as "Guest 1234" (kept in the
+browser) until they choose a name with **N**.
+
+- `/?name=Kofi&avatar=6` — a name and avatar (0-6, the customiser's order) for this visit only, e.g. for a
+  second test window.
+- `/?offline` — no connection. `/?server=ws://host:3000` — a standalone server started with `npm run server`
+  (for a built game hosted elsewhere).
+
+The server (server/server.ts) checks everything a client sends (finite positions inside the map, known gaits,
+names cleaned to 20 characters, messages up to `MAX_MESSAGE_BYTES`), limits chat to a burst of 5 lines then one
+every 1.5 s, only announces a player once they've sent a position, and drops a connection that stops answering
+pings (a phone that left the hotspot) after 10-20 s.
+
+### Talking to other players
+
+- Chat lines also float over the speaker's head.
+- **1–6** or the 😀 button: emotes (👋 👍 😂 👏 ❤️ 🙏).
+- **G** (or tap the prompt): wave at whoever you face, or wave back at whoever just waved at you.
+- **V** or the 🎙 button: join proximity voice. Hold V (or the button) to talk; on a phone, tap 🎙 to open or
+  close the mic. Voices carry about 30 m, louder when closer and from where the speaker stands. It is
+  peer-to-peer WebRTC: the server only relays the set-up messages. Microphones need https or localhost
+  (over plain http on a LAN you can listen but not talk).
+- **Tab** or 👥: the people panel (distance, who's talking, wave, and mute someone for you only).
+
+Files: src/socialHub.ts, src/ui/social.ts, src/network/voice.ts, src/network/socialProtocol.ts; tests in
+tests/social.test.ts, tests/voice.test.ts and tests/socialServer.test.ts.
 
 ## Views
 
@@ -107,6 +161,10 @@ Then open http://localhost:5173 in Chrome or Edge.
 - `/?view=campus` — high over the roundabout, looking in over the academic blocks.
 - `/?view=octagon` — over the roundabout, looking at the octagon.
 - `/?view=pitch` — high over the Afese Block side, looking across Ho Poly Park.
+- `/?view=hills`, `/?view=adaklu` — high over Poly Road, looking at the real Ho hills (north-west) and Mount
+  Adaklu (south-south-east). `/?view=park` — at eye height in Ho Poly Park, looking north-west at the hills.
+  `/?view=street` — at eye height on Poly Road. `/?view=sun` — straight at the sun: the sky photo's sun should be
+  dead centre (checks `sky.ts`).
 - `/?at=x,z` — start walking at scene position (x, z), e.g. `/?at=125,-186` on the campus road past the
   academic blocks, `/?at=60,-150` on the big lawn east of the roundabout, `/?at=-8,33` on the walkway
   outside the gate by the chop bar, `/?at=8.5,150` on Poly Road among the kiosks, `/?at=222.2,101.6` in a
@@ -344,6 +402,16 @@ behind you, so it looks down over your shoulder.
   view and near (`CROWD_MODELS`)
 - `public/models/*.glb` — the player (male_adult_12) and the five townspeople, Microsoft Rocketbox (MIT, see
   `LICENSE-Microsoft-Rocketbox.txt`), built outside this repo by HoLife-rocketbox-spike/tools/build_glb.py
+- `src/scene/sky.ts` — the sky photo, the real sun over Ho at one moment, the light and the haze colour
+- `src/scene/terrain.ts`, `terrainData.ts` — the real land round Ho out to 24 km (SRTM heights, Sentinel-2 colour)
+- `src/scene/openings.ts` — which window and door each building gets, from the Blender atlas
+- `src/scene/realProps.ts` — Poly Haven props baked into chunked meshes once they load
+- `public/sky/`, `public/terrain/`, `public/textures/`, `public/models/props.glb` — the real assets, each folder
+  with its CREDITS.md; `docs/assets.md` lists every asset and why it was chosen
+- `tools/terrain_extract.py`, `tools/fetch_textures.py`, `tools/fetch_models.py`, `tools/hdr_sun.py` — fetch and
+  prepare the real assets (resumable, md5-checked; downloads cached in `tools/.cache/`)
+- `tools/blender/build_openings.py`, `tools/blender/build_props.py` — Blender 5.1 builds of the window and door
+  atlas and the props atlas
 - `tools/osm-extract.ts` — turns an OpenStreetMap download into `src/scene/osmData.ts`
 - `docs/reference/htu-footprints-2026-11-17.json` — the footprint list the campus was checked against
 - `tests/` — the tests above

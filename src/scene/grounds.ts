@@ -283,6 +283,9 @@ export function treeSpace(buildings: readonly Footprint[], roads: readonly RoadL
   };
   for (const b of buildings) add(b.ring);
   for (const p of OSM_PITCHES) add(p.ring);
+  // The auditorium is hollow now (auditorium.ts): only its walls are solid, so its outline keeps trees out of the hall.
+  const au = WEST.auditorium;
+  add([au.minX, au.minZ, au.maxX, au.minZ, au.maxX, au.maxZ, au.minX, au.maxZ]);
   for (const r of keepClear) add(r, near);
   return (x, z) => {
     const k = `${Math.floor(x / cell)},${Math.floor(z / cell)}`;

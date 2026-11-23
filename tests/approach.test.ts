@@ -4,11 +4,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { buildWorld } from '../src/world.ts';
-import { moveWithCollision, type Rect } from '../src/collision.ts';
+import { moveWithCollision, overlapsAny, type Rect } from '../src/collision.ts';
+import { PLAYER_RADIUS } from '../src/player.ts';
 import { collidersFromScene } from '../src/colliders.ts';
-import { roadCentreX } from '../src/scene/approach.ts';
+import { roadCentreX, sidewalkBand } from '../src/scene/approach.ts';
 import { toScene } from '../src/scene/geo.ts';
-import { APPROACH, type Point2 } from '../src/scene/layout.ts';
+import { APPROACH, STREET, type Point2 } from '../src/scene/layout.ts';
 
 const R = 0.35; // player half-size
 const scene = new THREE.Scene();
@@ -99,4 +100,20 @@ test('the walkway in front of the shops is clear', () => {
 test('the spawn point is on Poly Road outside the gate, clear of everything', () => {
   assert.ok(world.spawn.z > 54 && world.spawn.z < APPROACH.junction.z, `spawn z=${world.spawn.z}`);
   assert.ok(!insideAny(world.spawn), 'spawn is inside something');
+});
+
+test('the Poly Road sidewalk starts behind the open gutter instead of lying on it (they z-fought)', () => {
+  const [inner, outer] = sidewalkBand();
+  const d = STREET.drain;
+  const gutterOuterEdge = APPROACH.roadWidth / 2 + d.offset + d.width / 2 + d.lip;
+  assert.ok(inner >= gutterOuterEdge - 1e-9, `sidewalk from ${inner} m, gutter to ${gutterOuterEdge} m`);
+  assert.ok(outer - inner > 1.5, `sidewalk ${(outer - inner).toFixed(2)} m wide`);
+});
+
+test('Poly Road has no standing cars in its lanes: the kekes are its traffic, and can be driven down it', () => {
+  // Where vehicles.ts used to stand two taxis and a trotro: in the lane 1.85 m right of the centreline, at z 118, 70, 92.
+  for (const [z, side] of [[118, -1], [70, -1], [92, 1]] as const) {
+    const x = roadCentreX(z) + side * 1.85;
+    assert.ok(!overlapsAny(x, z, PLAYER_RADIUS, world.colliders) && !world.walls.overlaps(x, z, PLAYER_RADIUS), `something stands in the lane at ${x.toFixed(1)}, ${z}`);
+  }
 });

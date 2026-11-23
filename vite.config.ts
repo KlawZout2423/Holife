@@ -5,9 +5,12 @@ function multiplayerPlugin(): Plugin {
   return {
     name: 'holife-multiplayer',
     configureServer(server) {
-      if (server.httpServer) {
+      const http = server.httpServer;
+      if (http) {
         console.log('[HoLife] Attached WebSocket multiplayer server to Vite HTTP server on /ws');
-        createMultiplayerServer({ server: server.httpServer, tickRate: 20 });
+        const mp = createMultiplayerServer({ server: http as import('node:http').Server, tickRate: 20 });
+        // Vite makes a new HTTP server when it restarts (e.g. after a config edit): stop this one's timers with it.
+        http.once('close', () => mp.close());
       }
     },
   };

@@ -1,6 +1,6 @@
 // Compound walls round the houses in town, as most homes in Ho have: a block wall a couple of metres out from
-// the house, with a gate towards the nearest road, a black polytank on a stand in a back corner, and washing on a
-// line down one side. [osm] the houses; [guess] everything here (see STREET.compound in layout.ts).
+// the house, with a gate towards the nearest road, a black polytank on a stand in a back corner (yellow water
+// gallons under it), and washing on a line down one side. [osm] the houses; [guess] everything here (see STREET.compound in layout.ts).
 //
 // planCompounds() decides (testable on its own); buildCompounds() draws them: a few draw calls for the whole town.
 import * as THREE from 'three';
@@ -13,7 +13,8 @@ import { seeded, type BoxSpec, type Placement } from './kit.ts';
 import { APPROACH, BOUNDS, STREET } from './layout.ts';
 import { OSM_CAMPUS } from './osmData.ts';
 import { roadNear, type StreetBatches } from './market.ts';
-import { alongYaw, polytankGeometry, UNIT_BOX, washingLines, type Washing } from './props.ts';
+import { alongYaw, StaticBatch, UNIT_BOX, washingLines, type Washing } from './props.ts';
+import { blockMaterial, plasterMaterial } from './nature.ts';
 
 export interface Compound {
   houseId: number;
@@ -34,7 +35,8 @@ export interface Compound {
 
 const WALL_COLOURS = [0xb3aea5, 0xa9a49a, 0xb3aea5, 0xe8dcc0, 0xefefe8, 0xd9b77a, 0xc5d6b0, 0xe2bfb5, 0xbfd2dc]; // raw block more than any paint
 const GATE_COLOURS = [0x1f3a5f, 0x2d2d2d, 0x6b1f1f, 0x2f5d3a, 0x1f3a5f];
-const LATERITE_STAIN = 0x9c5a36; // red earth splashed up the foot of every wall in the rains
+/** The bare-block greys in WALL_COLOURS: those walls get the sandcrete photo, the rest painted plaster. */
+const BARE_BLOCK = new Set([0xb3aea5, 0xa9a49a]);
 
 type Pt = [number, number];
 
@@ -225,12 +227,14 @@ export function buildCompounds(scene: THREE.Scene, compounds: readonly Compound[
   const S = STREET.compound;
   const [h, t] = [S.height, S.thickness];
   const rand = seeded(909);
-  const walls: Placement[] = [];
-  const stains: Placement[] = [];
-  const piers: Placement[] = [];
+  // Walls and piers: bare block ones and painted ones, each a batch with its photo (nature.ts), red earth
+  // splashed up their feet by the shader.
+  const bare = new StaticBatch();
+  const painted = new StaticBatch();
+  const wallBatch = (c: Compound) => (BARE_BLOCK.has(c.colour) ? bare : painted);
+  const wallColour = (c: Compound) => (BARE_BLOCK.has(c.colour) ? 0xffffff : c.colour);
   const leaves: Placement[] = [];
   const stands: Placement[] = [];
-  const tanks: Placement[] = [];
   const poles: Placement[] = [];
   const washing: Washing[] = [];
   const hidden: BoxSpec[] = [];
@@ -244,8 +248,7 @@ export function buildCompounds(scene: THREE.Scene, compounds: readonly Compound[
     if (len < 0.05) return;
     const yaw = alongYaw(bx - ax, bz - az);
     const [mx, mz] = [(ax + bx) / 2, (az + bz) / 2];
-    walls.push({ x: mx, z: mz, rotY: yaw, scale: [len + t, h, t], color: c.colour });
-    stains.push({ x: mx, z: mz, rotY: yaw, scale: [len + t + 0.02, 0.3, t + 0.02], color: LATERITE_STAIN });
+    wallBatch(c).placed(UNIT_BOX, { x: mx, z: mz, rotY: yaw, scale: [len + t, h, t], color: wallColour(c) });
     if (c.walkable) {
       const ring = strip(ax, az, bx, bz, t, t / 2);
       solidRings.push(ring);
@@ -253,7 +256,7 @@ export function buildCompounds(scene: THREE.Scene, compounds: readonly Compound[
     }
   };
   const pier = (c: Compound, x: number, z: number, yaw: number) => {
-    piers.push({ x, z, rotY: yaw, scale: [0.34, h + 0.15, 0.34], color: c.colour });
+    wallBatch(c).placed(UNIT_BOX, { x, z, rotY: yaw, scale: [0.34, h + 0.15, 0.34], color: wallColour(c) });
     if (c.walkable) solidRings.push(strip(x - Math.cos(yaw) * 0.17, z + Math.sin(yaw) * 0.17, x + Math.cos(yaw) * 0.17, z - Math.sin(yaw) * 0.17, 0.34));
   };
 
@@ -298,8 +301,10 @@ export function buildCompounds(scene: THREE.Scene, compounds: readonly Compound[
         stands.push({ x: x + a * cs + b * sn, z: z - a * sn + b * cs, rotY: yaw, scale: [0.07, 1.9, 0.07], color: 0x55595e });
       }
       stands.push({ x, z, y: 1.9, rotY: yaw, scale: [1.1, 0.1, 1.1], color: 0x55595e });
-      tanks.push({ x, z, y: 2.0, rotY: yaw, color: 0x1c1c1c });
+      b.props.add('polytank', { x, z, y: 2.0, rotY: yaw }); // Blender-made, ribbed (realProps.ts)
       if (c.walkable) hidden.push({ x, z, w: 1.0, d: 1.0, h: 3.3 });
+      // Yellow gallons filled at the tank's tap, standing under the stand (realProps.ts).
+      for (const k of [-1, 1]) b.props.add('gallon', { x: x + k * 0.2 * cs, z: z - k * 0.2 * sn, rotY: yaw + k * 0.4 + rand() * 0.3 });
     }
     if (c.line) {
       const { ax, az, bx, bz } = c.line;
@@ -320,9 +325,9 @@ export function buildCompounds(scene: THREE.Scene, compounds: readonly Compound[
     }
   }
 
-  for (const p of [...walls, ...stains, ...piers, ...leaves, ...stands, ...poles]) b.opaque.placed(UNIT_BOX, p);
-  const tank = polytankGeometry();
-  for (const p of tanks) b.opaque.placed(tank, p);
+  for (const p of [...leaves, ...stands, ...poles]) b.opaque.placed(UNIT_BOX, p);
+  if (!bare.empty) scene.add(bare.mesh('compound walls: bare blocks', blockMaterial(0xffffff, 1.05, true)));
+  if (!painted.empty) scene.add(painted.mesh('compound walls: painted', plasterMaterial(0xffffff, 1, true)));
   b.blocks.push(...hidden);
   // The walls are drawn with everything else in the street; their outlines ride on an empty object.
   const outlines = new THREE.Object3D();

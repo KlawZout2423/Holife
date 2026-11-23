@@ -6,14 +6,20 @@
 // heights where nobody says, colours of town houses, windows, doors and name boards.
 //
 // A near-rectangular outline gets a hipped sheet roof over its best-fitting rectangle; anything else a flat
-// concrete roof. All buildings together are four draw calls (walls, roofs, windows and doors, name boards), plus
-// one per 48 m square for the insides, drawn only near the camera.
+// concrete roof. Real surfaces (nature.ts): walls are painted cement plaster with red earth splashed up their feet;
+// roofs are corrugated zinc (older town houses) or painted long-span sheets (newer houses, the HTU blocks), the
+// corrugations running down each slope; flat roofs are concrete. All buildings together are six draw calls (walls,
+// two kinds of sheet roof, flat roofs, windows and doors, name boards), plus one per 48 m square for the insides,
+// drawn only near the camera.
 import * as THREE from 'three';
 import type { Rect } from '../collision.ts';
 import { pointInRing, shoelace, type Ring } from '../walls.ts';
 import { approachRoads } from './approach.ts';
 import { drawInterior, INSIDE, planInterior, type InteriorPlan } from './interiors.ts';
 import { canvasTexture, fitText, lambert, single, withSeats } from './kit.ts';
+import { pavementMaterial, plasterMaterial, sheetMaterial, SHEETS, type SheetKind } from './nature.ts';
+import { doorFor, openingsMaterial, openingUv, windowFor } from './openings.ts';
+import { RealProps } from './realProps.ts';
 import { BOUNDS, FOOTPRINTS, OCTAGON } from './layout.ts';
 import { ChunkedBatch } from './props.ts';
 import { OSM_BUILDINGS, type OsmBuilding } from './osmData.ts';
@@ -48,12 +54,25 @@ export interface OrientedRect {
 
 const CAMPUS_WALLS = [0xe6dccb, 0xefe4c8, 0xf3efe6, 0xe9e0cf]; // [photo] cream and off-white
 const TOWN_WALLS = [0xefe6d2, 0xf2efe8, 0xe8d9a8, 0xe8c9a6, 0xbfd2dc, 0xcadcb6, 0xe2c4bc, 0xbab5ab, 0xe6dccb]; // [guess]
-const CAMPUS_ROOFS = [0x8d9094, 0x8d9094, 0x8d9094, 0x7f8a8f, 0x9a4a32]; // [photo] grey sheets, a few red
-const TOWN_ROOFS = [0x7a5236, 0x8d9094, 0x9a4a32, 0x6f7b85, 0x8a6a4c, 0x4f6f8f, 0x5d7f62]; // [guess] rusty, grey, painted
+interface RoofLook {
+  color: number;
+  sheet: SheetKind;
+}
+/** [photo] grey long-span sheets, a few red. */
+const CAMPUS_ROOFS: RoofLook[] = [0x8d9094, 0x8d9094, 0x8d9094, 0x7f8a8f, 0x9a4a32].map((color) => ({ color, sheet: 'span' }));
+/** [guess] Town: rusted and grey galvanised zinc on the older houses, painted long-span on the newer ones. */
+const TOWN_ROOFS: RoofLook[] = [
+  { color: 0x7a5236, sheet: 'zinc' }, // rusted
+  { color: 0x6e4a33, sheet: 'zinc' }, // rusted dark
+  { color: 0x8d9094, sheet: 'zinc' }, // galvanised, still grey
+  { color: 0x8a6a4c, sheet: 'zinc' }, // rust coming through
+  { color: 0x9a4a32, sheet: 'span' }, // red
+  { color: 0x6f7b85, sheet: 'span' }, // grey-blue
+  { color: 0x4f6f8f, sheet: 'span' }, // blue
+  { color: 0x5d7f62, sheet: 'span' }, // green
+];
 const GREEN_ROOF = 0x8fcaa6; // [photo] the octagon
-const FLAT_ROOF = 0xa8a49c;
-const WINDOW = 0x3d4b5a;
-const DOOR = 0x5a3d2a;
+const FLAT_ROOF = 0xe4e0d8; // times the concrete photo's own grey
 const SOFFIT = 0xd8d0c0;
 const LETTERS = '#1d5fb4'; // [photo] the same blue as the auditorium's name
 
@@ -213,16 +232,17 @@ class Batch {
   readonly pos: number[] = [];
   readonly nor: number[] = [];
   readonly col: number[] = [];
+  readonly uv: number[] = [];
   private readonly c = new THREE.Color();
 
-  /** A flat quad p0 p1 p2 p3 (in order round its edge) facing along (nx, ny, nz). */
-  quad(p: readonly number[], n: readonly [number, number, number], color: number): void {
-    this.tri(p, 0, 1, 2, n, color);
-    this.tri(p, 0, 2, 3, n, color);
+  /** A flat quad p0 p1 p2 p3 (in order round its edge) facing along (nx, ny, nz); `uv` gives each corner's (u, v). */
+  quad(p: readonly number[], n: readonly [number, number, number], color: number, uv?: readonly number[]): void {
+    this.tri(p, 0, 1, 2, n, color, uv);
+    this.tri(p, 0, 2, 3, n, color, uv);
   }
 
   /** A triangle of points i, j, k from the flat list p, wound to face along n. */
-  tri(p: readonly number[], i: number, j: number, k: number, n: readonly [number, number, number], color: number): void {
+  tri(p: readonly number[], i: number, j: number, k: number, n: readonly [number, number, number], color: number, uv?: readonly number[]): void {
     const a = [p[i * 3], p[i * 3 + 1], p[i * 3 + 2]];
     const b = [p[j * 3], p[j * 3 + 1], p[j * 3 + 2]];
     const c = [p[k * 3], p[k * 3 + 1], p[k * 3 + 2]];
@@ -231,8 +251,12 @@ class Batch {
       (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]),
       (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]),
     ];
-    const [q, r] = cross[0] * n[0] + cross[1] * n[1] + cross[2] * n[2] >= 0 ? [b, c] : [c, b];
+    const keep = cross[0] * n[0] + cross[1] * n[1] + cross[2] * n[2] >= 0;
+    const [q, r] = keep ? [b, c] : [c, b];
+    const [qi, ri] = keep ? [j, k] : [k, j];
     this.pos.push(...a, ...q, ...r);
+    if (uv) this.uv.push(uv[i * 2], uv[i * 2 + 1], uv[qi * 2], uv[qi * 2 + 1], uv[ri * 2], uv[ri * 2 + 1]);
+    else this.uv.push(0, 0, 0, 0, 0, 0);
     this.c.setHex(color);
     for (let v = 0; v < 3; v++) {
       this.nor.push(n[0], n[1], n[2]);
@@ -240,14 +264,18 @@ class Batch {
     }
   }
 
-  geometry(): THREE.BufferGeometry {
+  geometry(withUv = false): THREE.BufferGeometry {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
     g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nor, 3));
     g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
+    if (withUv) g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
     return g;
   }
 }
+
+/** The batches the roofs go into: one per kind of sheet, and concrete for the flat ones. */
+type Roofs = Record<SheetKind, Batch> & { flat: Batch };
 
 /** Unit normal of a triangle's plane, pointing up (for roofs). */
 function upNormal(p: readonly number[]): [number, number, number] {
@@ -273,14 +301,17 @@ function addWalls(f: Footprint, walls: Batch, openings: Batch): void {
   const r = f.ring;
   const wall = pick(f.campus ? CAMPUS_WALLS : TOWN_WALLS, f.id, 1);
   const plan = f.interior;
-  let door = -1;
+  // Windows and door from the Blender atlas (openings.ts); a long-span roof means a newer house.
+  const windowUv = openingUv(windowFor(f.id, f.campus, roofLook(f).sheet === 'span'));
+  const door = doorFor(f.id, f.campus);
+  let doorSide = -1;
   let longest = 0;
   for (let i = 0; i < r.length; i += 2) {
     const j = (i + 2) % r.length;
     const len = Math.hypot(r[j] - r[i], r[j + 1] - r[i + 1]);
-    if (len > longest) [longest, door] = [len, i];
+    if (len > longest) [longest, doorSide] = [len, i];
   }
-  if (plan) door = plan.side;
+  if (plan) doorSide = plan.side;
   for (let i = 0; i < r.length; i += 2) {
     const j = (i + 2) % r.length;
     const [ax, az, bx, bz] = [r[i], r[i + 1], r[j], r[j + 1]];
@@ -307,60 +338,84 @@ function addWalls(f: Footprint, walls: Batch, openings: Batch): void {
       const y0 = floor * FOOTPRINTS.storey + 0.95;
       for (let k = 0; k < count; k++) {
         const t = ((k + 0.5) / count) * len;
-        if (i === door && floor === 0 && Math.abs(t - len / 2) < 1.8) continue; // the door goes here
+        if (i === doorSide && floor === 0 && Math.abs(t - len / 2) < 1.8) continue; // the door goes here
         const [cx, cz] = [ax + tx * t + nx * off, az + tz * t + nz * off];
-        openings.quad([cx - tx * 0.6, y0, cz - tz * 0.6, cx + tx * 0.6, y0, cz + tz * 0.6, cx + tx * 0.6, y0 + 1.3, cz + tz * 0.6, cx - tx * 0.6, y0 + 1.3, cz - tz * 0.6], n, WINDOW);
+        openings.quad([cx - tx * 0.6, y0, cz - tz * 0.6, cx + tx * 0.6, y0, cz + tz * 0.6, cx + tx * 0.6, y0 + 1.3, cz + tz * 0.6, cx - tx * 0.6, y0 + 1.3, cz - tz * 0.6], n, 0xffffff, windowUv);
       }
     }
-    if (i === door && !plan) {
+    if (i === doorSide && !plan) {
       const [cx, cz] = [ax + tx * (len / 2) + nx * off, az + tz * (len / 2) + nz * off];
-      const w = f.campus ? 1.0 : 0.5; // campus blocks get double doors
-      openings.quad([cx - tx * w, 0, cz - tz * w, cx + tx * w, 0, cz + tz * w, cx + tx * w, 2.2, cz + tz * w, cx - tx * w, 2.2, cz - tz * w], n, DOOR);
+      const w = f.campus ? 0.95 : 0.475; // campus blocks get double doors
+      const h = f.campus ? 2.2 : 2.15;
+      openings.quad([cx - tx * w, 0, cz - tz * w, cx + tx * w, 0, cz + tz * w, cx + tx * w, h, cz + tz * w, cx - tx * w, h, cz - tz * w], n, door.tint, openingUv(door.kind));
     }
   }
 }
 
-/** A hipped roof over the building's rectangle, with eaves and a soffit under them; or a flat roof on the outline. */
-function addRoof(f: Footprint, roofs: Batch): void {
-  const roofColor = f.id === OCTAGON.id ? GREEN_ROOF : pick(f.campus ? CAMPUS_ROOFS : TOWN_ROOFS, f.id, 2);
+/** What a building's roof is made of and its colour, kept from run to run by its OSM id. */
+function roofLook(f: Footprint): RoofLook {
+  if (f.id === OCTAGON.id) return { color: GREEN_ROOF, sheet: 'span' };
+  return pick(f.campus ? CAMPUS_ROOFS : TOWN_ROOFS, f.id, 2);
+}
+
+/**
+ * A hipped roof over the building's rectangle, with eaves and a soffit under them; or a flat concrete roof on the
+ * outline. Sheet UVs are in tiles of the sheet photo: u along the eaves, v up the slope, so the corrugations run
+ * from the eaves to the ridge as real sheets are laid.
+ */
+function addRoof(f: Footprint, roofs: Roofs): void {
+  const look = roofLook(f);
+  const sheets = roofs[look.sheet];
+  const tile = SHEETS[look.sheet].tile;
   const h = f.height;
   const rr = f.roofRect;
   if (!rr) {
-    // Flat roof: the outline itself, triangulated, at the top of the walls.
+    // Flat roof: the outline itself, triangulated, at the top of the walls. The octagon's are its green sheets.
     const contour: THREE.Vector2[] = [];
     for (let i = 0; i < f.ring.length; i += 2) contour.push(new THREE.Vector2(f.ring[i], f.ring[i + 1]));
     for (const [a, b, c] of THREE.ShapeUtils.triangulateShape(contour, [])) {
       const p = [contour[a].x, h, contour[a].y, contour[b].x, h, contour[b].y, contour[c].x, h, contour[c].y];
-      roofs.tri(p, 0, 1, 2, [0, 1, 0], f.id === OCTAGON.id ? GREEN_ROOF : FLAT_ROOF);
+      if (f.id === OCTAGON.id) sheets.tri(p, 0, 1, 2, [0, 1, 0], GREEN_ROOF, [p[0], p[2], p[3], p[5], p[6], p[8]].map((v) => v / tile));
+      else roofs.flat.tri(p, 0, 1, 2, [0, 1, 0], FLAT_ROOF);
     }
     return;
   }
   const L = rr.halfL + OVERHANG;
   const W = rr.halfW + OVERHANG;
   const rise = roofRise(rr);
+  const k = Math.hypot(W, rise) / W; // slope length per metre of run
   const [ux, uz, vx, vz] = [rr.ux, rr.uz, -rr.uz, rr.ux];
   const at = (u: number, v: number, y: number) => [rr.cx + ux * u + vx * v, y, rr.cz + uz * u + vz * v];
   const ridge = L - W;
   const c = [at(-L, -W, h), at(L, -W, h), at(L, W, h), at(-L, W, h)];
   const r0 = at(-ridge, 0, h + rise);
   const r1 = at(ridge, 0, h + rise);
-  const faces = [
-    [c[0], c[1], r1, r0], // one long side
-    [c[2], c[3], r0, r1], // the other
+  const t = (uv: number[]) => uv.map((v) => v / tile);
+  const up = W * k; // eaves to ridge, along the slope
+  // The two long sides: u along the ridge, v up from the eaves.
+  const sides: [number[][], number[]][] = [
+    [[c[0], c[1], r1, r0], t([-L, 0, L, 0, ridge, up, -ridge, up])],
+    [[c[2], c[3], r0, r1], t([L, 0, -L, 0, -ridge, up, ridge, up])],
   ];
-  for (const q of faces) {
+  for (const [q, uv] of sides) {
     const p = q.flat();
-    roofs.quad(p, upNormal(p), roofColor);
+    sheets.quad(p, upNormal(p), look.color, uv);
   }
-  for (const t of [[c[1], c[2], r1], [c[3], c[0], r0]]) {
-    const p = t.flat();
-    roofs.tri(p, 0, 1, 2, upNormal(p), roofColor);
+  // The hip ends: u across the building, v up from the eaves towards the ridge's end.
+  const ends: [number[][], number[]][] = [
+    [[c[1], c[2], r1], t([-W, 0, W, 0, 0, up])],
+    [[c[3], c[0], r0], t([W, 0, -W, 0, 0, up])],
+  ];
+  for (const [q, uv] of ends) {
+    const p = q.flat();
+    sheets.tri(p, 0, 1, 2, upNormal(p), look.color, uv);
   }
-  roofs.quad(c.flat(), [0, -1, 0], SOFFIT); // underside of the eaves, seen from the street
+  // Underside of the eaves, seen from the street: the same sheets from below.
+  sheets.quad(c.flat(), [0, -1, 0], SOFFIT, t([-L, -W, L, -W, L, W, -L, W]));
 }
 
 /** The octagon's central hall: eight-sided, taller than its four arms, with a green pyramid roof. */
-function addOctagonHall(f: Footprint, walls: Batch, roofs: Batch): void {
+function addOctagonHall(f: Footprint, walls: Batch, roofs: Roofs): void {
   let [cx, cz] = [0, 0];
   for (let i = 0; i < f.ring.length; i += 2) [cx, cz] = [cx + f.ring[i], cz + f.ring[i + 1]];
   [cx, cz] = [cx / (f.ring.length / 2), cz / (f.ring.length / 2)];
@@ -378,7 +433,12 @@ function addOctagonHall(f: Footprint, walls: Batch, roofs: Batch): void {
     const len = Math.hypot(mx, mz);
     walls.quad([ax, 0, az, bx, 0, bz, bx, o.hallHeight, bz, ax, o.hallHeight, az], [mx / len, 0, mz / len], CAMPUS_WALLS[1]);
     const p = [ax, o.hallHeight, az, bx, o.hallHeight, bz, cx, o.hallHeight + o.roofRise, cz];
-    roofs.tri(p, 0, 1, 2, upNormal(p), GREEN_ROOF);
+    // u along the eave, v up the slope to the apex (in tiles of the sheet photo).
+    const tile = SHEETS.span.tile;
+    const run = Math.hypot((ax + bx) / 2 - cx, (az + bz) / 2 - cz);
+    const half = Math.hypot(bx - ax, bz - az) / 2;
+    const up = Math.hypot(run, o.roofRise);
+    roofs.span.tri(p, 0, 1, 2, upNormal(p), GREEN_ROOF, [-half, 0, half, 0, 0, up].map((v) => v / tile));
   }
 }
 
@@ -473,19 +533,20 @@ export function buildFootprints(scene: THREE.Scene, blockers: readonly Rect[], n
     f.interior = planInterior(f, others, nearRoad);
   });
   const walls = new Batch();
-  const roofs = new Batch();
+  const roofs: Roofs = { zinc: new Batch(), span: new Batch(), flat: new Batch() };
   const openings = new Batch();
   const insides = new ChunkedBatch(48);
+  const indoorProps = new RealProps();
   for (const f of kept) {
     addWalls(f, walls, openings);
     addRoof(f, roofs);
     if (f.id === OCTAGON.id) addOctagonHall(f, walls, roofs);
     if (f.interior) {
       const b = ringBox(f.ring);
-      drawInterior(f.interior, f, insides.at((b.minX + b.maxX) / 2, (b.minZ + b.maxZ) / 2));
+      drawInterior(f.interior, f, insides.at((b.minX + b.maxX) / 2, (b.minZ + b.maxZ) / 2), indoorProps);
     }
   }
-  const wallMesh = single('osm buildings', walls.geometry(), lambert({ vertexColors: true }));
+  const wallMesh = single('osm buildings', walls.geometry(), plasterMaterial(0xffffff, 1, true));
   wallMesh.userData.solidRings = kept.flatMap((f) => (f.interior ? f.interior.rings : [f.ring]));
   wallMesh.userData.occluders = kept.flatMap((f) => (f.interior ? f.interior.occluders : [{ ring: f.ring, top: f.top }]));
   wallMesh.userData.indoors = kept.filter((f) => f.interior).map((f) => ({ ring: f.ring, floor: INSIDE.floor, ceiling: INSIDE.ceiling }));
@@ -493,8 +554,11 @@ export function buildFootprints(scene: THREE.Scene, blockers: readonly Rect[], n
   withSeats(wallMesh, kept.flatMap((f) => f.interior?.seats ?? []));
   scene.add(wallMesh);
   insides.addTo(scene, 'osm insides', lambert({ vertexColors: true }), 60);
-  scene.add(single('osm roofs', roofs.geometry(), lambert({ vertexColors: true, flatShading: true })));
-  scene.add(single('osm windows and doors', openings.geometry(), lambert({ vertexColors: true })));
+  indoorProps.addTo(scene, 'osm insides: chairs', 60);
+  scene.add(single('osm roofs: zinc sheets', roofs.zinc.geometry(true), sheetMaterial('zinc')));
+  scene.add(single('osm roofs: long-span sheets', roofs.span.geometry(true), sheetMaterial('span')));
+  scene.add(single('osm roofs: concrete', roofs.flat.geometry(), pavementMaterial('concrete', 0xffffff, 1, true)));
+  scene.add(single('osm windows and doors', openings.geometry(true), openingsMaterial()));
   addNameBoards(scene, kept.filter((f) => f.campus && f.name), nearRoad);
   return kept;
 }
