@@ -8,6 +8,7 @@
 // minibus); Ghana taxis are saloons with their four corners painted orange-yellow.
 import * as THREE from 'three';
 import { mergeGeometries, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { registerStage1Material } from './stage1Materials.ts';
 
 /** [z, value] pairs listed from the front of the car (+z) to the back. */
 type Profile = readonly (readonly [number, number])[];
@@ -45,6 +46,13 @@ export interface CarSpec {
   handles: readonly number[];
   /** z of the wing mirrors. */
   mirrors: number;
+  /** A pickup's load bed: from z to z, under a flat black cover. */
+  bed?: readonly [number, number];
+  /** Roof rails (an SUV). */
+  rails?: boolean;
+  /** A current model: slim LED lamps with a light strip, a big black grille, two-tone multi-spoke alloys,
+   * body-coloured mirrors, a fin aerial. Without it, the older look (the trotro). */
+  modern?: boolean;
 }
 
 /** [guess] A Toyota Corolla-sized saloon, 4.54 m long. */
@@ -83,8 +91,42 @@ export const MINIBUS: CarSpec = {
   seams: [1.52, 0.67, -0.45], handles: [0.75, -0.3], mirrors: 1.42,
 };
 
-export type CarKind = 'saloon' | 'hatch' | 'taxi' | 'trotro';
-const SPECS: Record<CarKind, CarSpec> = { saloon: SALOON, hatch: HATCH, taxi: SALOON, trotro: MINIBUS };
+/** [guess] A Toyota RAV4-sized SUV (2019 on), 4.6 m long and 1.69 m tall: a high flat bonnet, an upright tailgate. */
+export const SUV: CarSpec = {
+  length: 4.6, halfWidth: 0.92, clearance: 0.2, wheelRadius: 0.36, tyreWidth: 0.225, track: 1.6, axles: [1.38, -1.31],
+  top: [[2.3, 0.72], [2.26, 0.86], [2.12, 0.98], [1.7, 1.04], [1.0, 1.1], [0.7, 1.3], [0.35, 1.52], [0.05, 1.64], [-0.4, 1.68], [-1.6, 1.67], [-1.95, 1.62], [-2.12, 1.45], [-2.24, 1.2], [-2.3, 1.0]],
+  belt: [[2.3, 0.7], [2.12, 0.95], [1.0, 1.06], [-1.5, 1.12], [-2.1, 1.14], [-2.3, 0.98]],
+  topHalfWidth: [[2.3, 0.62], [2.0, 0.8], [1.0, 0.82], [0.35, 0.74], [-1.6, 0.72], [-2.1, 0.76], [-2.3, 0.7]],
+  noseRound: 0.35, tailRound: 0.2,
+  windscreen: [0.98, 0.08], rearWindow: [-1.98, -2.2],
+  sideGlass: [0.95, -1.92], pillars: [[-0.38, -0.28], [-1.32, -1.46]],
+  seams: [1.0, -0.33, -1.4], handles: [-0.15, -1.2], mirrors: 0.85,
+  rails: true, modern: true,
+};
+
+/** [guess] A Toyota Hilux-sized double-cab pickup (2016 on), 5.33 m long, 1.82 m tall, its bed under a flat cover. */
+export const PICKUP: CarSpec = {
+  length: 5.33, halfWidth: 0.93, clearance: 0.28, wheelRadius: 0.38, tyreWidth: 0.24, track: 1.54, axles: [1.75, -1.33],
+  top: [[2.665, 0.86], [2.62, 1.0], [2.45, 1.14], [1.9, 1.2], [1.25, 1.25], [0.95, 1.45], [0.6, 1.7], [0.3, 1.8], [-0.2, 1.82], [-0.82, 1.8], [-0.95, 1.7], [-1.0, 1.4], [-1.06, 1.25], [-1.2, 1.24], [-2.6, 1.24], [-2.665, 1.12]],
+  belt: [[2.665, 0.84], [2.45, 1.12], [1.25, 1.2], [-1.0, 1.23], [-2.6, 1.22], [-2.665, 1.1]],
+  topHalfWidth: [[2.665, 0.66], [2.4, 0.82], [1.25, 0.84], [0.6, 0.74], [-0.85, 0.72], [-1.06, 0.86], [-2.665, 0.86]],
+  noseRound: 0.3, tailRound: 0.06,
+  windscreen: [1.22, 0.32],
+  sideGlass: [1.2, -0.9], pillars: [[0.06, 0.16]],
+  seams: [1.24, 0.12, -0.95, -1.04], handles: [0.3, -0.62], mirrors: 1.1,
+  bed: [-1.04, -2.62], modern: true,
+};
+
+// The saloon and the hatchback are current models too.
+SALOON.modern = true;
+HATCH.modern = true;
+
+export type CarKind = 'saloon' | 'hatch' | 'taxi' | 'trotro' | 'suv' | 'pickup';
+const SPECS: Record<CarKind, CarSpec> = { saloon: SALOON, hatch: HATCH, taxi: SALOON, trotro: MINIBUS, suv: SUV, pickup: PICKUP };
+export const CAR_KINDS: readonly CarKind[] = ['saloon', 'hatch', 'taxi', 'trotro', 'suv', 'pickup'];
+
+/** Each kind's length and width (body, not mirrors), for the boxes that keep the player and camera clear of it. */
+export const CAR_SIZE = Object.fromEntries(CAR_KINDS.map((k) => [k, { length: SPECS[k].length, width: 2 * SPECS[k].halfWidth }])) as Record<CarKind, { length: number; width: number }>;
 
 export type Part = 'paint' | 'glass' | 'trim' | 'metal' | 'lamp';
 export const PARTS: readonly Part[] = ['paint', 'glass', 'trim', 'metal', 'lamp'];
@@ -183,11 +225,13 @@ const TAXI_PLATE: [number, number, number] = [0.95, 0.78, 0.12];
 /** [common knowledge] the orange-yellow on a Ghana taxi's corners, as a vertex colour (linear). */
 const TAXI_CORNERS: [number, number, number] = [0.98, 0.42, 0.04];
 
-/** z of the stations the body is lofted through: every 6 cm, and exactly on every edge a part is cut along. */
+/** z of the stations the body is lofted through: every 6 cm (a little more on a long pickup, to keep it under the
+ * triangle budget), and exactly on every edge a part is cut along. */
 function stations(s: CarSpec): number[] {
   const half = s.length / 2;
   const z: number[] = [];
-  for (let v = half; v > -half; v -= 0.06) z.push(v);
+  const step = Math.max(0.06, s.length / 80);
+  for (let v = half; v > -half; v -= step) z.push(v);
   z.push(-half);
   const cuts = [...s.windscreen, ...(s.rearWindow ?? []), ...s.sideGlass, ...s.pillars.flat(), half - 0.3, -half + 0.22];
   for (const c of cuts) z.push(c);
@@ -233,6 +277,7 @@ function body(s: CarSpec, taxi: boolean): Soup {
         if (inside(z, s.windscreen[0], s.windscreen[1])) tag = Tag.Glass;
         else if (s.rearWindow && inside(z, s.rearWindow[0], s.rearWindow[1])) tag = Tag.Glass;
       }
+      if (s.bed && (row === 8 || row === 9) && inside(z, s.bed[0], s.bed[1])) [tag, color] = [Tag.Trim, BLACK];
       if (tag === Tag.Paint) {
         if (row >= 2 && row <= 5 && s.seams.some((seam) => Math.abs(z - seam) < 0.012)) color = SEAM;
         else if (row >= 2 && row <= 5 && corners(z)) color = TAXI_CORNERS;
@@ -264,27 +309,35 @@ function cap(soup: Soup, outer: THREE.Vector3[], sec: Section, dir: 1 | -1, taxi
   }
 }
 
-/** One tyre (rounded, with a sidewall) on a five-spoke alloy wheel, axle along x, centre at the origin. */
-function wheel(s: CarSpec): { tyre: THREE.BufferGeometry; rim: THREE.BufferGeometry } {
+/**
+ * One tyre (rounded, with a sidewall) on an alloy wheel, axle along x, centre at the origin: five spokes on the
+ * older look; on a current model a bigger rim with ten slim machined spokes in pairs over a dark dish.
+ */
+function wheel(s: CarSpec): { tyre: THREE.BufferGeometry; rim: THREE.BufferGeometry; dish: THREE.BufferGeometry | null } {
   const r = s.wheelRadius;
   const w = s.tyreWidth / 2;
-  const rimR = r * 0.64;
+  const rimR = r * (s.modern ? 0.72 : 0.64);
   const tyreProfile = [
     [rimR, -w * 0.92], [r * 0.86, -w], [r * 0.97, -w * 0.88], [r, -w * 0.55], [r, w * 0.55], [r * 0.97, w * 0.88], [r * 0.86, w], [rimR, w * 0.92],
   ].map(([x, y]) => new THREE.Vector2(x, y));
   const tyre = new THREE.LatheGeometry(tyreProfile, 18).rotateZ(Math.PI / 2);
   const dish = [[0.001, w * 0.55], [rimR * 0.25, w * 0.6], [rimR * 0.3, w * 0.35], [rimR * 0.92, w * 0.3], [rimR, w * 0.78], [rimR * 1.02, w * 0.9]].map(([x, y]) => new THREE.Vector2(x, y));
-  const parts: THREE.BufferGeometry[] = [new THREE.LatheGeometry(dish, 18).rotateZ(-Math.PI / 2)];
-  for (let k = 0; k < 5; k++) {
-    const spoke = new THREE.BoxGeometry(0.035, rimR * 0.72, 0.05).translate(w * 0.62, rimR * 0.5, 0);
-    parts.push(spoke.rotateX((k / 5) * Math.PI * 2));
-  }
   const strip = (g: THREE.BufferGeometry) => {
     const n = g.index ? g.toNonIndexed() : g;
     for (const name of Object.keys(n.attributes)) if (name !== 'position' && name !== 'normal') n.deleteAttribute(name);
     return n;
   };
-  return { tyre: strip(tyre), rim: mergeGeometries(parts.map(strip)) };
+  const dishGeo = new THREE.LatheGeometry(dish, s.modern ? 12 : 18).rotateZ(-Math.PI / 2); // behind the spokes, it needs less
+  const parts: THREE.BufferGeometry[] = s.modern ? [] : [dishGeo];
+  const spokes = s.modern ? 10 : 5;
+  for (let k = 0; k < spokes; k++) {
+    // in pairs on a current model: each pair splays a little from the hub
+    const a = s.modern ? (Math.floor(k / 2) / 5) * Math.PI * 2 + (k % 2 ? 0.13 : -0.13) : (k / 5) * Math.PI * 2;
+    const spoke = new THREE.BoxGeometry(0.03, rimR * 0.78, s.modern ? 0.032 : 0.05).translate(w * 0.66, rimR * 0.52, 0);
+    parts.push(spoke.rotateX(a));
+  }
+  if (s.modern) parts.push(new THREE.CylinderGeometry(rimR * 0.2, rimR * 0.2, 0.03, 8).rotateZ(Math.PI / 2).translate(w * 0.68, 0, 0)); // the hub
+  return { tyre: strip(tyre), rim: mergeGeometries(parts.map(strip)), dish: s.modern ? strip(dishGeo) : null };
 }
 
 /** The finished pieces of one model, ready for InstancedMeshes: position, normal and colour each. */
@@ -338,14 +391,19 @@ export function carParts(kind: CarKind): CarParts {
   });
 
   // Wheels, the left ones turned round so their spokes face out.
-  const { tyre, rim } = wheel(s);
+  const { tyre, rim, dish } = wheel(s);
   const m = new THREE.Matrix4();
   for (const axle of s.axles) {
     for (const side of [1, -1]) {
       m.makeRotationY(side > 0 ? 0 : Math.PI).setPosition(side * s.track / 2, s.wheelRadius, axle);
       buckets.trim.add(tyre, [0.035, 0.035, 0.035], m);
-      buckets.metal.add(rim, [0.62, 0.63, 0.65], m);
+      buckets.metal.add(rim, s.modern ? [0.78, 0.79, 0.8] : [0.62, 0.63, 0.65], m);
+      if (dish) buckets.metal.add(dish, [0.13, 0.135, 0.145], m); // gunmetal behind the machined spokes
     }
+  }
+  if (s.modern) {
+    modernDetails(s, buckets, taxi);
+    return { paint: buckets.paint.geometry(), glass: buckets.glass.geometry(), trim: buckets.trim.geometry(), metal: buckets.metal.geometry(), lamp: buckets.lamp.geometry() };
   }
   // The front and back: lamp clusters set into the corners (they show where the body curves away), a grille,
   // number plates, and on a van an upright rear window.
@@ -383,6 +441,86 @@ export function carParts(kind: CarKind): CarParts {
     }
   }
   return { paint: buckets.paint.geometry(), glass: buckets.glass.geometry(), trim: buckets.trim.geometry(), metal: buckets.metal.geometry(), lamp: buckets.lamp.geometry() };
+}
+
+/** LED light strips (lit white) and the darker chrome inside a current headlamp. */
+const DRL: [number, number, number] = [1, 1, 1];
+const PROJECTOR: [number, number, number] = [0.14, 0.15, 0.17];
+const CHROME: [number, number, number] = [0.86, 0.87, 0.88];
+const LED_RED: [number, number, number] = [0.75, 0.03, 0.05];
+
+/**
+ * A current model's front, back and fittings: slim headlamps swept round the corners with an LED strip along each,
+ * a wide black grille with a chrome bar and a badge, a lower intake with fog lamps; slim tail lamps (joined by a
+ * light bar on an SUV); body-coloured mirror caps on black bases; door handles; a fin aerial; roof rails on an SUV;
+ * side steps and a chrome rear bumper on a pickup.
+ */
+function modernDetails(s: CarSpec, buckets: Record<Part, Bucket>, taxi: boolean): void {
+  const half = s.length / 2;
+  const box = (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d).toNonIndexed();
+  const m = new THREE.Matrix4();
+  const at = (x: number, y: number, z: number, yaw = 0) => m.makeRotationY(yaw).setPosition(x, y, z);
+  for (const dir of [1, -1] as const) {
+    const corner = section(s, dir * (half - 0.14));
+    const end = section(s, dir * half);
+    const y = corner.belt - 0.07;
+    for (const side of [1, -1]) {
+      const x = side * corner.halfWidth * 0.68;
+      const yaw = side * dir * 0.45;
+      if (dir > 0) {
+        buckets.lamp.add(box(0.5, 0.085, 0.2), PROJECTOR, at(x, y, half - 0.15, yaw));
+        buckets.lamp.add(box(0.48, 0.02, 0.21), DRL, at(x, y + 0.05, half - 0.15, yaw));
+        buckets.lamp.add(box(0.12, 0.05, 0.04), DRL, at(side * end.halfWidth * 0.62, end.bottom + 0.1, half + 0.012)); // fog lamp
+      } else {
+        buckets.lamp.add(box(0.46, 0.07, 0.17), LED_RED, at(x, y, -half + 0.14, yaw));
+        buckets.lamp.add(box(0.44, 0.015, 0.18), [0.95, 0.12, 0.1], at(x, y + 0.043, -half + 0.14, yaw));
+      }
+    }
+    if (dir > 0) {
+      const gy = (end.bottom + end.belt) / 2 + 0.03;
+      buckets.trim.add(box(end.halfWidth * 1.15, Math.min(0.24, end.belt - end.bottom - 0.12), 0.05), BLACK, at(0, gy, half));
+      buckets.metal.add(box(end.halfWidth * 1.1, 0.018, 0.02), CHROME, at(0, gy + 0.04, half + 0.03));
+      buckets.metal.add(box(0.13, 0.08, 0.02), CHROME, at(0, gy + 0.005, half + 0.04)); // the badge
+      buckets.trim.add(box(end.halfWidth * 1.3, 0.09, 0.05), BLACK, at(0, end.bottom + 0.1, half)); // lower intake
+    } else {
+      if (s.rails) buckets.lamp.add(box(end.halfWidth * 1.3, 0.02, 0.03), LED_RED, at(0, end.belt - 0.06, -half - 0.005)); // light bar
+      if (s.bed) buckets.metal.add(box(end.halfWidth * 1.75, 0.14, 0.12), CHROME, at(0, end.bottom + 0.06, -half - 0.02)); // rear bumper
+      else buckets.trim.add(box(end.halfWidth * 1.4, 0.08, 0.05), BLACK, at(0, end.bottom + 0.06, -half)); // diffuser
+    }
+    // the plate: at the front on the bumper below the grille, standing clear of it; at the back on the boot lid
+    const plateY = dir > 0 ? end.bottom + 0.2 : end.belt - (s.bed ? 0.3 : 0.2);
+    buckets.lamp.add(box(0.52, 0.12, 0.02), taxi ? TAXI_PLATE : PLATE, at(0, Math.max(plateY, end.bottom + 0.08), dir * (half + (dir > 0 ? 0.05 : 0.015))));
+  }
+  // Mirrors: body-coloured caps on black bases; door handles.
+  const mirror = section(s, s.mirrors);
+  for (const side of [1, -1]) {
+    const x = side * (mirror.halfWidth * 0.95 + 0.11);
+    buckets.paint.add(box(0.09, 0.12, 0.19), WHITE, at(x, mirror.belt + 0.11, s.mirrors, side * 0.12));
+    buckets.trim.add(box(0.12, 0.035, 0.07), BLACK, at(x - side * 0.07, mirror.belt + 0.04, s.mirrors + 0.03));
+    for (const hz of s.handles) {
+      const sec = section(s, hz);
+      buckets.metal.add(new THREE.BoxGeometry(0.02, 0.03, 0.15).toNonIndexed(), CHROME, at(side * (sec.points[4][0] + 0.005), sec.belt - 0.07, hz));
+    }
+  }
+  // The fin aerial on the roof towards the back.
+  const finZ = s.bed ? -0.7 : s.rearWindow ? s.rearWindow[0] + 0.25 : -1.0;
+  buckets.trim.add(box(0.055, 0.055, 0.15), BLACK, at(0, section(s, finZ).top + 0.02, finZ));
+  if (s.rails) {
+    const [z0, z1] = [0.05, -1.75];
+    const roof = Math.max(section(s, z0).top, section(s, z1).top);
+    for (const side of [1, -1]) {
+      const x = side * (section(s, (z0 + z1) / 2).points[8][0] - 0.05);
+      buckets.trim.add(box(0.035, 0.035, z0 - z1), BLACK, at(x, roof + 0.025, (z0 + z1) / 2));
+      for (const z of [z0 - 0.06, z1 + 0.06]) buckets.trim.add(box(0.04, 0.04, 0.1), BLACK, at(x, section(s, z).top + 0.01, z));
+    }
+  }
+  if (s.bed) {
+    // side steps between the wheels, and the tailgate's seam
+    const [za, zb] = [s.axles[0] - s.wheelRadius - 0.12, s.axles[1] + s.wheelRadius + 0.12];
+    for (const side of [1, -1]) buckets.trim.add(box(0.14, 0.035, za - zb), BLACK, at(side * (s.halfWidth - 0.1), s.clearance + 0.08, (za + zb) / 2));
+    const tail = section(s, -half);
+    buckets.trim.add(box(tail.halfWidth * 1.8, 0.012, 0.02), BLACK, at(0, tail.belt - 0.02, -half - 0.004));
+  }
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -432,16 +570,19 @@ export function skyReflection(): THREE.Texture | null {
 
 let materials: Record<Part, THREE.MeshStandardMaterial> | undefined;
 
+/**
+ * The cars reflect the real sky photo (sky.ts, through stage1Materials.ts), turned and dimmed with the time of day.
+ * The paint is metallic under a clear coat: a sharp reflection on top of a softer, coloured one, as on a new car.
+ */
 function carMaterials(): Record<Part, THREE.MeshStandardMaterial> {
   if (materials) return materials;
-  const envMap = skyReflection();
-  const std = (p: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial({ envMap, ...p });
+  const std = (p: THREE.MeshStandardMaterialParameters) => registerStage1Material(new THREE.MeshStandardMaterial(p));
   materials = {
-    paint: std({ vertexColors: true, roughness: 0.3, metalness: 0.25, envMapIntensity: 0.9 }),
-    glass: std({ color: 0x0b1015, roughness: 0.05, metalness: 0, envMapIntensity: 1.6 }),
-    trim: std({ vertexColors: true, roughness: 0.75, metalness: 0, envMapIntensity: 0.4 }),
-    metal: std({ vertexColors: true, roughness: 0.32, metalness: 1, envMapIntensity: 1 }),
-    lamp: std({ vertexColors: true, roughness: 0.12, metalness: 0, envMapIntensity: 1.2 }),
+    paint: registerStage1Material(new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.4, metalness: 0.35, clearcoat: 1, clearcoatRoughness: 0.05, envMapIntensity: 1.0 })),
+    glass: std({ color: 0x0b1015, roughness: 0.04, metalness: 0.1, envMapIntensity: 1.5 }),
+    trim: std({ vertexColors: true, roughness: 0.6, metalness: 0, envMapIntensity: 0.35 }),
+    metal: std({ vertexColors: true, roughness: 0.22, metalness: 1, envMapIntensity: 1.1 }),
+    lamp: std({ vertexColors: true, roughness: 0.08, metalness: 0, envMapIntensity: 1.2 }),
   };
   return materials;
 }
@@ -467,7 +608,7 @@ export function buildCars(name: string, spots: readonly CarSpot[]): THREE.Group 
   const mats = carMaterials();
   const m = new THREE.Matrix4();
   const c = new THREE.Color();
-  for (const kind of ['saloon', 'hatch', 'taxi', 'trotro'] as const) {
+  for (const kind of CAR_KINDS) {
     const mine = spots.filter((s) => s.kind === kind);
     if (!mine.length) continue;
     const parts = models.get(kind) ?? models.set(kind, carParts(kind)).get(kind)!;

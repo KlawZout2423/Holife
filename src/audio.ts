@@ -5,6 +5,19 @@
 
 export type Surface = 'concrete' | 'grass' | 'asphalt';
 
+/** Which horn: a keke's buzzy disc horn, a car's two-tone electric horns, the coach's air horn. */
+export type HornKind = 'keke' | 'car' | 'bus';
+
+/**
+ * [guess] The horns, by ear: a Bajaj's single 12 V disc horn is a nasal, buzzy beep near 470 Hz; a car's pair of
+ * electric horns sounds two notes about a major third apart (415 and 520 Hz); a coach's air horn is low and brassy.
+ */
+const HORNS: Record<HornKind, { notes: readonly number[]; wave: OscillatorType; cut: number; attack: number; level: number }> = {
+  keke: { notes: [470], wave: 'square', cut: 2400, attack: 0.006, level: 0.2 },
+  car: { notes: [415, 520], wave: 'sawtooth', cut: 2600, attack: 0.01, level: 0.22 },
+  bus: { notes: [233, 294, 349], wave: 'sawtooth', cut: 1500, attack: 0.05, level: 0.26 },
+};
+
 export interface SoundEngine {
   /** Trigger a footstep sound based on movement speed and surface. */
   footstep(surface?: Surface, speed?: number): void;
@@ -14,6 +27,13 @@ export interface SoundEngine {
   engine(rpm: number, load: number): void;
   /** Something hit (a keke into a wall), 0..1 hard. */
   thud(strength: number): void;
+  /**
+   * A held horn, every frame while it may sound: `id` names whose it is (the player's, a remote player's), `level`
+   * 0..1 (0 lets go; after a moment of silence its voice is freed).
+   */
+  horn(id: string, kind: HornKind, level: number): void;
+  /** A short toot that ends by itself (an AI driver), `volume` 0..1 (how near it is). */
+  honk(kind: HornKind, volume: number, seconds: number): void;
   /** Set master volume [0..1]. */
   setVolume(vol: number): void;
   destroy(): void;
@@ -21,7 +41,7 @@ export interface SoundEngine {
 
 export function createSoundEngine(): SoundEngine {
   if (typeof window === 'undefined' || typeof AudioContext === 'undefined') {
-    return { footstep: () => {}, engine: () => {}, thud: () => {}, setVolume: () => {}, destroy: () => {} };
+    return { footstep: () => {}, engine: () => {}, thud: () => {}, horn: () => {}, honk: () => {}, setVolume: () => {}, destroy: () => {} };
   }
 
   let ctx: AudioContext | null = null;
@@ -99,6 +119,33 @@ export function createSoundEngine(): SoundEngine {
     return { src, filter, gain };
   }
 
+  /** One horn's voice: its oscillators through a low-pass filter into a gain (0 while silent). */
+  function makeHorn(c: AudioContext, out: AudioNode, kind: HornKind) {
+    const h = HORNS[kind];
+    const gain = c.createGain();
+    gain.gain.value = 0;
+    const filter = c.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = h.cut;
+    filter.Q.value = 1.2;
+    const oscs = h.notes.map((f, i) => {
+      const o = c.createOscillator();
+      o.type = h.wave;
+      o.frequency.value = f;
+      o.detune.value = i % 2 ? 7 : -5; // two horns are never quite in tune
+      o.connect(filter);
+      o.start();
+      return o;
+    });
+    filter.connect(gain);
+    gain.connect(out);
+    const stop = (at = 0) => {
+      for (const o of oscs) o.stop(at);
+    };
+    return { gain, stop, quiet: 0 };
+  }
+  const horns = new Map<string, ReturnType<typeof makeHorn>>();
+
   let lastStepTime = 0;
   /** 50 ms of white noise, made once and replayed for every step (a new buffer per step was garbage at 3 steps/s). */
   let noise: AudioBuffer | null = null;
@@ -127,6 +174,34 @@ export function createSoundEngine(): SoundEngine {
       engineNodes.src.playbackRate.setTargetAtTime(Math.max(0.05, rpm / ENGINE_REF), t, 0.04);
       engineNodes.filter.frequency.setTargetAtTime(500 + rpm * 0.25 + 2200 * load, t, 0.05);
       engineNodes.gain.gain.setTargetAtTime(on * (0.32 + 0.45 * load), t, 0.06);
+    },
+    horn(id: string, kind: HornKind, level: number) {
+      if (!ctx || !masterGain || !unlocked) return;
+      let v = horns.get(id);
+      if (!v) {
+        if (level <= 0) return;
+        v = makeHorn(ctx, masterGain, kind);
+        horns.set(id, v);
+      }
+      const on = Math.max(0, Math.min(1, level));
+      v.gain.gain.setTargetAtTime(on * HORNS[kind].level, ctx.currentTime, on > 0 ? HORNS[kind].attack : 0.03);
+      v.quiet = on > 0 ? 0 : v.quiet + 1;
+      if (v.quiet > 30) {
+        // half a second of silence: free its voice
+        v.stop();
+        horns.delete(id);
+      }
+    },
+    honk(kind: HornKind, volume: number, seconds: number) {
+      if (!ctx || !masterGain || !unlocked || volume <= 0.01) return;
+      const t = ctx.currentTime;
+      const v = makeHorn(ctx, masterGain, kind);
+      const top = Math.min(1, volume) * HORNS[kind].level;
+      v.gain.gain.setValueAtTime(0, t);
+      v.gain.gain.linearRampToValueAtTime(top, t + HORNS[kind].attack * 2);
+      v.gain.gain.setValueAtTime(top, t + seconds);
+      v.gain.gain.linearRampToValueAtTime(0, t + seconds + 0.06);
+      v.stop(t + seconds + 0.1);
     },
     thud(strength: number) {
       if (!ctx || !masterGain || !unlocked || strength <= 0) return;

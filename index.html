@@ -20,7 +20,7 @@
       position: fixed; bottom: 10px; left: 50%; transform: translateX(-50%);
       font: 12px/1.5 system-ui, -apple-system, sans-serif; color: rgba(255,255,255,0.85);
       background: rgba(0, 0, 0, .55); padding: 5px 12px; border-radius: 4px;
-      pointer-events: none; white-space: nowrap;
+      pointer-events: none; white-space: normal; width: max-content; max-width: min(92vw, 980px); text-align: center;
     }
     #hint, #prompt, #gait {
       position: fixed; left: 50%; transform: translateX(-50%);
@@ -49,6 +49,26 @@
       font: bold 13px/1.6 system-ui, sans-serif; color: #111; background: #f2f2f2; border-radius: 4px;
       box-shadow: 0 2px 0 #999;
     }
+    /* Phone layout: keep the minimap, clock, notices and bottom HUD out of each other's way.
+       Last in the sheet so it wins over the base rules above when a phone viewport matches. */
+    @media (pointer: coarse), (max-width: 600px) {
+      #hud.ho-hud-game { top: calc(max(8px, env(safe-area-inset-top)) + 152px); max-width: calc(100vw - 16px); overflow: hidden; }
+      /* body-prefixed selectors outrank the UI modules' own injected styles, which land later in <head>. */
+      body #ho-minimap-container { top: max(12px, env(safe-area-inset-top)) !important; left: max(12px, env(safe-area-inset-left)) !important; }
+      #clock { top: calc(max(12px, env(safe-area-inset-top)) + 160px); left: max(12px, env(safe-area-inset-left)); }
+      body #ho-top-col, body .ho-toasts { top: calc(max(12px, env(safe-area-inset-top)) + 190px); width: min(92vw, 420px); }
+      body #ho-hud-col { top: calc(max(12px, env(safe-area-inset-top)) + 190px); width: min(46vw, 220px); }
+      #prompt { bottom: 28%; max-width: 88vw; white-space: normal; text-align: center; }
+      #gait { bottom: calc(max(8px, env(safe-area-inset-bottom)) + 4px); }
+      #drive { bottom: calc(max(10px, env(safe-area-inset-bottom)) + 4px); max-width: 92vw; }
+    }
+    @media (max-height: 480px) {
+      body #ho-minimap-container { transform: scale(.75); transform-origin: top left; }
+      #clock { top: calc(max(12px, env(safe-area-inset-top)) + 122px); }
+      body #ho-top-col, body .ho-toasts { top: calc(max(12px, env(safe-area-inset-top)) + 156px); }
+      #hud, #gait { display: none !important; }
+      #prompt { bottom: 34%; }
+    }
   </style>
 </head>
 <body>
@@ -58,7 +78,7 @@
   <div id="gait" style="display: none">Walking (Caps Lock)</div>
   <div id="drive" style="display: none"></div>
   <div id="clock" title="Time in Ho"></div>
-  <div id="help">WASD / Right-click: move · Shift: sprint · Caps Lock: walk · Mouse: look · Wheel: zoom · F: sit / stand / get in · V: talk · G: wave · 1–6: emotes · Tab: people</div>
+  <div id="help">WASD / Right-click: move · Shift: sprint · Caps Lock: walk · Space: jump / climb · H: shake hands · Mouse: look · Wheel: zoom · F: sit / stand / get in · V: talk · G: wave · 1–9, 0: emotes (7 dance, 8 taunt, 9 box, 0 play dead) · Tab: people · P: phone (Y accept, X skip) · B: buy at a stall · R: report a robbery at the gate · L: day / night</div>
   <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

@@ -1,8 +1,11 @@
 import * as THREE from 'three';
-import { CharacterBody, loadCharacter, type CharacterAsset } from '../character.ts';
+import { CharacterBody, loadCharacter, loadGestures, type CharacterAsset } from '../character.ts';
+import { performEmote } from '../bodyEmotes.ts';
+import type { EmoteId } from './socialProtocol.ts';
 import { angleTo } from '../locomotion.ts';
 import { AVATAR_OPTIONS } from './identity.ts';
-import type { PlayerSnapshot } from './protocol.ts';
+import { decodeLook, dress, lookOf, restyle } from '../outfits.ts';
+import type { PlayerSnapshot, RideState } from './protocol.ts';
 
 // Shared asset cache so we don't reload GLBs across remote players
 const assetCache = new Map<string, Promise<CharacterAsset>>();
@@ -63,6 +66,11 @@ export class RemotePlayer {
   readonly id: string;
   name: string;
   modelIndex: number;
+  /** Their skin tone and clothes (outfits.ts encodeLook), or undefined: the avatar as it comes. */
+  look: string | undefined;
+  /** The body they have on, once loaded (its materials are the template's until dressed). */
+  private asset: CharacterAsset | null = null;
+  private dressed = false;
   /** Has joined voice chat. */
   voice = false;
   readonly group: THREE.Group;
@@ -73,6 +81,8 @@ export class RemotePlayer {
   private targetPos = new THREE.Vector3();
   private targetYaw = 0;
   private targetSeated = false;
+  /** The vehicle they're driving (network/rides.ts moves everybody's copy of it), or null on foot. */
+  ride: RideState | null = null;
   /** The next update jumps straight to the target instead of gliding (first sight, or a teleport). */
   private snap = true;
   /** Counts avatar loads, so a slow load that finishes after a newer one doesn't put the old avatar back on. */
@@ -83,6 +93,7 @@ export class RemotePlayer {
     this.id = snapshot.id;
     this.name = snapshot.name;
     this.modelIndex = snapshot.modelIndex ?? 0;
+    this.look = snapshot.look;
     this.anisotropy = anisotropy;
 
     this.group = new THREE.Group();
@@ -104,6 +115,12 @@ export class RemotePlayer {
     this.group.add(placeholder);
 
     this.body = new CharacterBody(this.group);
+    // The baked Mixamo clips, so their dances and taunts show here as on their own screen (bodyEmotes.ts).
+    loadGestures()
+      .then((clips) => {
+        if (!this.disposed) this.body.setGestures(clips);
+      })
+      .catch(() => {}); // they still walk and sit without it
     this.loadModel(this.modelIndex);
 
     this.applySnapshot(snapshot);
@@ -117,8 +134,25 @@ export class RemotePlayer {
         if (this.disposed || id !== this.loadId) return;
         this.removePlaceholder();
         this.body.attach(asset);
+        this.asset = asset;
+        this.dressed = false; // a new body, with the shared materials
+        this.wear();
       })
       .catch((err) => console.warn(`[RemotePlayer] failed to load avatar ${opt.url} for ${this.id}:`, err));
+  }
+
+  /** Dresses the body in their look (their skin tone and clothes), as the player sees themselves. */
+  private wear(): void {
+    const look = decodeLook(this.look);
+    if (!this.asset || !look) return;
+    if (this.dressed) restyle(this.group, lookOf(look));
+    else dress(this.group, this.asset.template, lookOf(look), true);
+    this.dressed = true;
+  }
+
+  /** Acts out an emote they sent (a dance, a taunt) on their body; only the bubble while they sit or ride. True if it did. */
+  perform(emote: EmoteId): boolean {
+    return performEmote(this.body, emote) !== null;
   }
 
   applySnapshot(snap: PlayerSnapshot): void {
@@ -136,10 +170,15 @@ export class RemotePlayer {
       this.modelIndex = snap.modelIndex;
       this.loadModel(this.modelIndex);
     }
+    if (snap.look !== this.look) {
+      this.look = snap.look;
+      this.wear();
+    }
 
     this.targetPos.set(snap.x, snap.y, snap.z);
     this.targetYaw = snap.yaw;
     this.targetSeated = !!snap.seated;
+    this.ride = snap.ride ?? null;
     this.voice = snap.voice === true;
     // Further than anyone can run between two snapshots: they teleported (spawned, ?at=...), so don't glide there.
     if (this.group.position.distanceTo(this.targetPos) > TELEPORT) this.snap = true;

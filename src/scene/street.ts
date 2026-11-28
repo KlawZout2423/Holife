@@ -10,8 +10,9 @@ import { roadCentreX } from './approach.ts';
 import { buildCompounds, planCompounds, type Compound } from './compounds.ts';
 import type { Footprint } from './footprints.ts';
 import { osmRoadLines, roadDistance, type RoadLine } from './grounds.ts';
-import { blockers, lambert, LAYER, roadStrip, withSeats, type BoxSpec } from './kit.ts';
-import { ACCESS_HALF_WIDTH, APPROACH, STREET, type Point2 } from './layout.ts';
+import { blockers, canvasTexture, LAYER, roadStrip, withSeats, type BoxSpec } from './kit.ts';
+import { ACCESS_HALF_WIDTH, APPROACH, BOUNDS, STREET, type Point2 } from './layout.ts';
+import { stage1SurfaceMaterial } from './stage1Materials.ts';
 import { buildMarket, planMarket, ringNear, type Stall, type StreetBatches } from './market.ts';
 import type { TreeSpot } from './nature.ts';
 import { smoke, StaticBatch, type SmokeSpot } from './props.ts';
@@ -35,8 +36,66 @@ export interface StreetLife {
 
 const CONCRETE = 0x9e998e;
 const GUTTER = 0x2b2824;
+/** The one measured stretch: Poly Road past the shop strip to Nogora Junction (layout.ts:145,155). */
+const SECTION = { fromZ: 95, toZ: 165 };
+const KERB = 0xb3aea3;
+const GRATE = 0x393630;
+const GRATE_BAR = 0x8b8880;
+/** A unit box with its pivot at the base, for rotated kerb segments. Reused, so no new geometry per segment. */
+const KERB_UNIT = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
 
 const rectOf = (s: BoxSpec): Rect => ({ minX: s.x - s.w / 2, maxX: s.x + s.w / 2, minZ: s.z - s.d / 2, maxZ: s.z + s.d / 2 });
+
+/** Points evenly spaced along a polyline, measured by arc length (the runs from openRuns are ~0.5 m steps). */
+function along(run: readonly Point2[], spacing: number): Point2[] {
+  const segs: { a: Point2; b: Point2; len: number; start: number }[] = [];
+  let total = 0;
+  for (let k = 1; k < run.length; k++) {
+    const [ax, az] = run[k - 1];
+    const [bx, bz] = run[k];
+    const len = Math.hypot(bx - ax, bz - az);
+    segs.push({ a: run[k - 1], b: run[k], len, start: total });
+    total += len;
+  }
+  const out: Point2[] = [];
+  for (let d = 0; d <= total; d += spacing) {
+    const s = segs.find((seg) => d >= seg.start && d <= seg.start + seg.len) ?? segs[segs.length - 1];
+    if (!s || s.len < 1e-6) continue;
+    const t = (d - s.start) / s.len;
+    out.push([s.a[0] + (s.b[0] - s.a[0]) * t, s.a[1] + (s.b[1] - s.a[1]) * t]);
+  }
+  return out;
+}
+
+/**
+ * Street detail on the measured stretch only: raised kerb blocks along both gutter lips, and grated inlets where the
+ * rain drains into the culvert. All of it goes into the street's existing opaque batch, so it costs no draw calls.
+ * Decorative only: no collider or ground-height entry is added, so walking is exactly as it was before.
+ */
+function sectionDetail(run: readonly Point2[], b: StreetBatches): void {
+  const D = STREET.drain;
+  const kerbOffset = D.width / 2 + D.lip / 2;
+  const spacing = 1.2;
+  for (const side of [1, -1]) {
+    const pts = along(offsetLine(run, side * kerbOffset), spacing);
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [x, z] = pts[i];
+      if (z < SECTION.fromZ || z > SECTION.toZ) continue;
+      const [nx, nz] = pts[i + 1];
+      b.opaque.placed(KERB_UNIT, {
+        x, z, y: 0.025, rotY: Math.atan2(nx - x, nz - z),
+        scale: [D.lip + 0.02, 0.085, spacing * 0.94], color: KERB,
+      });
+    }
+  }
+  for (const [x, z] of along(run, 12)) {
+    if (z < SECTION.fromZ || z > SECTION.toZ || z > 152) continue; // the last inlet sits before the junction
+    b.opaque.box({ x, z, w: D.width + 0.06, d: 0.5, h: 0.012, y: LAYER.concrete + 0.001, color: GRATE });
+    for (const dz of [-0.14, 0, 0.14]) {
+      b.opaque.box({ x, z: z + dz, w: D.width + 0.04, d: 0.025, h: 0.018, y: LAYER.concrete + 0.013, color: GRATE_BAR });
+    }
+  }
+}
 
 /**
  * Builds the street life round the OSM buildings already in the scene (`buildings`): vendors first (they keep
@@ -59,9 +118,11 @@ export function buildStreetLife(scene: THREE.Scene, buildings: readonly Footprin
   const { keepClear, lines } = buildCompounds(scene, compounds, b);
   wires.push(...lines);
 
-  scene.add(b.opaque.mesh('street', lambert({ vertexColors: true })));
+  scene.add(b.opaque.mesh('street', stage1SurfaceMaterial()));
   b.props.addTo(scene, 'street props'); // real models (realProps.ts), once they load
-  if (!b.twoSided.empty) scene.add(b.twoSided.mesh('street awnings and roofs', lambert({ vertexColors: true, side: THREE.DoubleSide })));
+  if (!b.twoSided.empty) scene.add(b.twoSided.mesh('street awnings and roofs', stage1SurfaceMaterial(THREE.DoubleSide, 0.9, 0.22)));
+  const contacts = sectionContacts(stalls, shopFronts);
+  if (contacts) scene.add(contacts);
   scene.add(withSeats(blockers('street blockers', b.blocks), b.seats));
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(wires, 3));
@@ -87,11 +148,29 @@ function crossingRoads(): RoadLine[] {
   return [side(a.gbalave), side(a.wudakeNW), side(a.wudakeS), ...osmRoadLines()];
 }
 
-/** Poly Road out to z = 200, past the walkable world, as far as anyone can see down it. */
+/** Poly Road out to z = 200, past the walkable world on the built-up section, as far as the gutters run. */
 function polyRoad(): Point2[] {
-  const [p, q, r] = APPROACH.road;
-  const t = (200 - q[1]) / (r[1] - q[1]);
-  return [p, q, [q[0] + (r[0] - q[0]) * t, 200]];
+  // Follow APPROACH.road exactly up to z=200, then extrapolate the last segment to z=200.
+  const road = APPROACH.road;
+  const pts: Point2[] = [];
+  for (const pt of road) {
+    if (pt[1] >= 200) break;
+    pts.push(pt);
+  }
+  // Add the exact z=200 endpoint on the last segment
+  if (pts.length < road.length) {
+    const a = pts[pts.length - 1];
+    const b = road[pts.length]; // the first point that passed z=200
+    const t = (200 - a[1]) / (b[1] - a[1]);
+    pts.push([a[0] + (b[0] - a[0]) * t, 200]);
+  } else {
+    // All points are below z=200; extrapolate the last segment
+    const a = road[road.length - 2];
+    const b = road[road.length - 1];
+    const t = (200 - b[1]) / (b[1] - a[1]);
+    pts.push([b[0] + (b[0] - a[0]) * t, 200]);
+  }
+  return pts;
 }
 
 /** The line `d` to the side of `points` (positive: to the side roadStrip calls its normal, -x for a road going +z), mitred. */
@@ -162,6 +241,7 @@ function buildGutters(stalls: readonly Stall[], shopFronts: readonly number[], b
       const k = D.width / 2 + D.lip / 2;
       b.opaque.add(roadStrip(offsetLine(run, k), D.lip, LAYER.concrete), flat, CONCRETE);
       b.opaque.add(roadStrip(offsetLine(run, -k), D.lip, LAYER.concrete), flat, CONCRETE);
+      sectionDetail(run, b);
     }
   }
 
@@ -175,12 +255,51 @@ function buildGutters(stalls: readonly Stall[], shopFronts: readonly number[], b
   for (const z of shopFronts) slab(lines[0], z);
 }
 
+/**
+ * Cheap contact shading on the measured stretch only: one instanced, transparent patch under each shopfront and
+ * kiosk. The HD 520 draws no shadow maps; keke.ts grounds its vehicles the same way. Decorative, so ground.ts
+ * ignores these (it skips transparent materials), and people still stand on the real paving.
+ */
+function sectionContacts(stalls: readonly Stall[], shopFronts: readonly number[]): THREE.Object3D | null {
+  const map = canvasTexture(64, 64, (ctx) => {
+    const g = ctx.createRadialGradient(32, 32, 3, 32, 32, 32);
+    g.addColorStop(0, 'rgba(0,0,0,0.34)');
+    g.addColorStop(0.6, 'rgba(0,0,0,0.19)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 64, 64);
+  });
+  if (!map) return null; // no canvas outside the browser (the Node tests)
+  const spots: { x: number; z: number; w: number; d: number }[] = [];
+  for (const z of shopFronts) {
+    if (z < SECTION.fromZ || z > SECTION.toZ) continue;
+    const front = roadCentreX(z) - APPROACH.roadWidth / 2 - APPROACH.shoulder;
+    spots.push({ x: front - 2, z, w: 8, d: 7 });
+  }
+  for (const st of stalls) {
+    if (st.kind !== 'kiosk' || st.maxZ < SECTION.fromZ || st.minZ > SECTION.toZ) continue;
+    spots.push({ x: (st.minX + st.maxX) / 2, z: (st.minZ + st.maxZ) / 2, w: 3.6, d: 3.6 });
+  }
+  if (!spots.length) return null;
+  const mesh = new THREE.InstancedMesh(
+    new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
+    spots.length,
+  );
+  const m = new THREE.Matrix4();
+  spots.forEach((s, i) => mesh.setMatrixAt(i, m.makeScale(s.w, 1, s.d).setPosition(s.x, 0.096, s.z)));
+  mesh.name = 'section contact shadows';
+  mesh.renderOrder = 2;
+  mesh.frustumCulled = false;
+  return mesh;
+}
+
 /** Electricity poles every STREET.poles.every metres on Poly Road's +x side, nudged off side roads, houses and stalls. */
 function planPoles(houses: readonly (readonly number[])[], solids: readonly Rect[]): { x: number; z: number }[] {
   const P = STREET.poles;
   const crossing = crossingRoads();
   const out: { x: number; z: number }[] = [];
-  for (let z = 62; z <= 200; z += P.every) {
+  for (let z = 62; z <= BOUNDS.maxZ - 10; z += P.every) {
     for (const dz of [0, 2, -2, 4, -4, 6, -6]) {
       const zz = z + dz;
       const x = roadCentreX(zz) + APPROACH.roadWidth / 2 + P.offset;

@@ -6,6 +6,7 @@
 // palms by the gate; [guess] everything else.
 import * as THREE from 'three';
 import { lambert, seeded, single, type Placement } from './kit.ts';
+import { registerStage1Material } from './stage1Materials.ts';
 import { broadleaf, leafTexture, palm, shrub, type BroadleafSpec, type Detail, type LeafKind, type PalmSpec, type TreeShape } from './trees.ts';
 
 /** Seconds since start, shared by every swaying material. main.ts moves it on each frame. */
@@ -112,6 +113,7 @@ let macroTex: THREE.CanvasTexture | null | undefined;
 let asphaltTex: THREE.CanvasTexture | null | undefined;
 let concreteTex: THREE.CanvasTexture | null | undefined;
 let plasterTex: THREE.CanvasTexture | null | undefined;
+let paversTex: THREE.CanvasTexture | null | undefined;
 
 /** Lawn seen from above, 8 m across: greens of every shade, yellowed dry patches, a little bare earth showing. */
 function grassTexture(): THREE.CanvasTexture | null {
@@ -204,10 +206,10 @@ const GROUND_SHADER = {
 };
 
 /**
- * [Poly Haven] cracked_red_ground, 2 m: Ho's red laterite, dry and cracked in November, laid over the painted
+ * [Poly Haven] red_laterite_soil_stones, 2 m: Ho's red laterite with its gravel and stones, laid over the painted
  * earth. Grass has no photo yet (its blades are grass.ts).
  */
-const EARTH_PHOTO = { folder: 'textures/cracked_red_ground/', tile: 2, amount: 0.85, bump: 0.7 };
+const EARTH_PHOTO = { folder: 'textures/red_laterite_soil_stones/', tile: 2, amount: 0.85, bump: 0.7 };
 const earthPhoto = {
   photo: { value: null as THREE.Texture | null },
   bump: { value: null as THREE.Texture | null },
@@ -243,7 +245,7 @@ function earthPhotoUniforms(): typeof earthPhoto {
 export function groundMaterial(kind: 'grass' | 'earth', tint = 0xffffff, brightness = 1): THREE.MeshLambertMaterial {
   const detail = kind === 'grass' ? grassTexture() : earthTexture();
   const macro = macroTexture();
-  if (!detail || !macro) return lambert({ color: kind === 'grass' ? multiply(0x5f8a3a, tint) : multiply(0x9a5b2e, tint) });
+  if (!detail || !macro) return groundOf(lambert({ color: kind === 'grass' ? multiply(0x5f8a3a, tint) : multiply(0x9a5b2e, tint) }), kind);
   const m = lambert({ color: tint });
   m.color.multiplyScalar(brightness);
   m.onBeforeCompile = (shader) => {
@@ -268,6 +270,12 @@ export function groundMaterial(kind: 'grass' | 'earth', tint = 0xffffff, brightn
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${GROUND_SHADER.normal}`);
   };
   m.customProgramCacheKey = () => `ground-${kind}`;
+  return groundOf(m, kind);
+}
+
+/** Marks what ground a material is (ground.ts GroundKind: tyres grip by it). */
+function groundOf<M extends THREE.Material>(m: M, kind: 'asphalt' | 'concrete' | 'earth' | 'grass'): M {
+  m.userData.ground = kind;
   return m;
 }
 
@@ -337,6 +345,36 @@ function concreteTexture(): THREE.CanvasTexture | null {
 }
 
 /**
+ * HTU's grey interlocking concrete pavers, 1.8 m tile: blocks 0.2 x 0.1 m with darker sand joints. Its average is the
+ * colour the photo (patterned_concrete_pavers) is matched to: [photo] the user's drone photo of the auditorium's
+ * forecourt, a light warm grey in the sun; the user: "not red but kind of greyish". Then the user's own photos
+ * (2026-11-25, overcast by day and under the lamps at night) against the white kerbs beside them: a grey with a
+ * little red in it, pavers to kerb (0.94, 0.82, 0.81) by day; so a little rosier than the drone shot.
+ */
+function paversTexture(): THREE.CanvasTexture | null {
+  if (paversTex !== undefined) return paversTex;
+  const size = 256;
+  const stain = fbm(size, 4, 3, 81);
+  const rand = seeded(82);
+  const brick: Rgb = [178, 158, 150];
+  const worn: Rgb = [166, 149, 142];
+  const joint: Rgb = [136, 122, 116];
+  const per = size / 18; // 18 bricks across 1.8 m
+  paversTex = paintTexture(size, (i) => {
+    const x = i % size;
+    const y = Math.floor(i / size);
+    const row = Math.floor(y / (per / 2));
+    const u = (x + (row % 2) * (per / 2)) % per;
+    const v = y % (per / 2);
+    if (u < 1 || v < 1) return joint;
+    const c = mix(brick, worn, smooth(0.45, 0.8, stain[i]) * 0.6);
+    const g = 0.94 + rand() * 0.12;
+    return [c[0] * g, c[1] * g, c[2] * g];
+  });
+  return paversTex;
+}
+
+/**
  * Painted cement-plaster wall, 4 m tile: subtle brush/roller marks, damp-stain variation, the occasional
  * tiny crack — the characteristic look of Ghanaian rendered-block walls seen up close.
  */
@@ -361,7 +399,7 @@ function plasterTexture(): THREE.CanvasTexture | null {
 // ---------------------------------------------------------------------------------------------------------
 // Photo textures for the hard surfaces (Poly Haven, CC0: see public/textures/CREDITS.md)
 
-type SurfaceKind = 'asphalt' | 'concrete' | 'plaster' | 'blocks' | 'container';
+type SurfaceKind = 'asphalt' | 'concrete' | 'plaster' | 'blocks' | 'container' | 'pavers';
 
 interface Photo {
   /** The painted texture: shown until the photo arrives, and the colour the photo is matched to. */
@@ -393,6 +431,8 @@ export const PHOTOS: Record<SurfaceKind, Photo> = {
   blocks: { painted: concreteTexture, paintedTile: 2, folder: 'textures/concrete_block_wall/', tile: 2, contrast: 1.0, bump: 1.2, splash: 1 },
   // Corrugated container steel (made neutral grey), for the kiosks: its ribs run up and down, as on a container.
   container: { painted: concreteTexture, paintedTile: 2, folder: 'textures/container_side/', tile: 1.94, contrast: 1.0, bump: 1.4, splash: 0.5 },
+  // HTU's grey interlocking concrete pavers on the walkways, drives and forecourts (campus.ts, grounds.ts).
+  pavers: { painted: paversTexture, paintedTile: 1.8, folder: 'textures/patterned_concrete_pavers/', tile: 1.8, contrast: 0.9, bump: 1.0 },
 };
 
 /**
@@ -543,9 +583,8 @@ const SURFACE_SHADER = {
     normal = normalize((viewMatrix * vec4(surfN, 0.0)).xyz);`,
 };
 
-function surfaceMaterial(s: Surface, tint: number, brightness: number, vertexColors = false): THREE.MeshLambertMaterial {
-  const m = lambert({ color: tint, vertexColors });
-  m.color.multiplyScalar(brightness);
+/** Injects the world-space photo shader. Shared by the world's Lambert helpers and the one stage-1 PBR batch. */
+function applySurfaceShader(m: THREE.MeshLambertMaterial | THREE.MeshStandardMaterial, s: Surface): void {
   m.userData.surface = s.kind; // which photo: ground.ts tells surfaces apart by it
   m.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, {
@@ -568,6 +607,12 @@ function surfaceMaterial(s: Surface, tint: number, brightness: number, vertexCol
       .replace('#include <color_fragment>', `#include <color_fragment>\n${SURFACE_SHADER.color}`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${SURFACE_SHADER.normal}`);
   };
+}
+
+function surfaceMaterial(s: Surface, tint: number, brightness: number, vertexColors = false): THREE.MeshLambertMaterial {
+  const m = lambert({ color: tint, vertexColors });
+  m.color.multiplyScalar(brightness);
+  applySurfaceShader(m, s);
   m.customProgramCacheKey = () => 'world-surface';
   return m;
 }
@@ -575,8 +620,22 @@ function surfaceMaterial(s: Surface, tint: number, brightness: number, vertexCol
 /** Asphalt or concrete pavement, for flat ground. `tint` and `brightness` multiply it. */
 export function pavementMaterial(kind: 'asphalt' | 'concrete', tint = 0xffffff, brightness = 1, vertexColors = false): THREE.MeshLambertMaterial {
   const s = surface(kind);
-  if (!s) return lambert({ color: kind === 'asphalt' ? multiply(0x3d3e40, tint) : multiply(0x8f8b84, tint), vertexColors });
-  return surfaceMaterial(s, tint, brightness, vertexColors);
+  if (!s) return groundOf(lambert({ color: kind === 'asphalt' ? multiply(0x3d3e40, tint) : multiply(0x8f8b84, tint), vertexColors }), kind);
+  return groundOf(surfaceMaterial(s, tint, brightness, vertexColors), kind);
+}
+
+let paversMat: THREE.MeshLambertMaterial | undefined;
+
+/**
+ * HTU's grey interlocking pavers, for flat ground (one material shared by every paved walk, so where two overlap at
+ * the same height they look the same and can't flicker). Hard underfoot and under tyres, like concrete.
+ */
+export function paversMaterial(): THREE.MeshLambertMaterial {
+  if (paversMat) return paversMat;
+  const s = surface('pavers');
+  paversMat = s ? surfaceMaterial(s, 0xffffff, 1) : lambert({ color: 0xb2aa9e });
+  paversMat.userData.surface = 'pavers';
+  return groundOf(paversMat, 'concrete');
 }
 
 /**
@@ -594,6 +653,22 @@ export function containerMaterial(tint = 0xffffff, brightness = 1, vertexColors 
   const s = surface('container');
   if (!s) return lambert({ color: tint, vertexColors });
   return surfaceMaterial(s, tint, brightness, vertexColors);
+}
+
+/**
+ * Stage 1 only: the same photographed container steel on a Standard material, so the kiosk in the measured road
+ * section answers the HDR environment instead of staying flat. Scoped deliberately — the whole-world helper above
+ * is untouched, so this cannot silently become a global material overhaul.
+ */
+export function stage1ContainerMaterial(tint = 0xffffff, brightness = 1, vertexColors = false): THREE.MeshStandardMaterial {
+  const s = surface('container');
+  const m = new THREE.MeshStandardMaterial({ color: tint, vertexColors, roughness: 0.82, metalness: 0.06, envMapIntensity: 0.4 });
+  m.color.multiplyScalar(brightness);
+  if (s) {
+    applySurfaceShader(m, s);
+    m.customProgramCacheKey = () => 'stage1-container';
+  }
+  return registerStage1Material(m);
 }
 
 /** Bare sandcrete block walls (compounds.ts), on any box face; `vertexColors` multiplies in each vertex's colour. */

@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 import { bearingToScene, GEO_ANCHOR } from './geo.ts';
+import { setStage1Environment } from './stage1Materials.ts';
 
 /** The moment the world shows. Ghana is on GMT, so this is also the clock time in Ho. */
 export const MOMENT = new Date(Date.UTC(2026, 10, 23, 9, 33));
@@ -110,6 +111,9 @@ export function addDaylight(scene: THREE.Scene): Daylight {
         scene.background = tex;
         scene.backgroundIntensity = d.backgroundIntensity;
         scene.backgroundRotation.set(0, skyTurn(), 0);
+        // The renderer builds a PMREM from this equirectangular photo. It is handed only to the stage-1 PBR
+        // surfaces, never to scene.environment, which would also light every Lambert surface in the town.
+        setStage1Environment(tex, skyTurn());
       },
       undefined,
       () => console.warn(`[sky] ${SKY_PHOTO.url} did not load; keeping a plain sky`),

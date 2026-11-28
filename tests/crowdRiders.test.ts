@@ -101,6 +101,62 @@ test('they walk to the keke, climb onto the bench and sit, then ride along where
   riders.release(who.id);
 });
 
+test('riders are on their seats in every frame of a drive, though the crowd steps before the keke moves', () => {
+  // The bug: in the game's order (main.ts: the crowd, then the kekes) the seated were drawn where the bench had been a
+  // frame before, a few centimetres to 30 cm behind it, so they flickered in and out of the back of the keke.
+  const { crowd } = setup();
+  const i = 3; // on Poly Road, with the road clear ahead
+  const s = fleet.spots[i];
+  const home = { ...s };
+  const motion = { ...fleet.motions[i] };
+  const bench = fleet.seats[i].filter((x) => !boardingOf(x)?.driver);
+  const riders = bench.map((seat) => crowd.placeSeated(seat)!);
+  fleet.drive(i);
+  try {
+    for (let k = 0; k < 4 * 30; k++) {
+      crowd.update(1 / 30, s);
+      fleet.update(1 / 30, { pedal: 1, steer: k > 60 ? 0.5 : 0, handbrake: false }, world, []);
+      riders.forEach((a, j) => {
+        const r = seatedRoot(bench[j], HIPS);
+        const off = Math.hypot(a.x - r.x, a.z - r.z, a.y - r.y);
+        assert.ok(off < 0.005, `rider ${j} is ${(off * 100).toFixed(1)} cm off their seat in frame ${k}`);
+        assert.ok(Math.abs(a.yaw - bench[j].yaw) < 1e-6, `rider ${j} faces the front in frame ${k}`);
+      });
+    }
+    assert.ok(Math.hypot(s.x - home.x, s.z - home.z) > 5, 'the keke went somewhere');
+  } finally {
+    fleet.drive(-1);
+    Object.assign(s, home);
+    Object.assign(fleet.motions[i], motion);
+    fleet.moved(i);
+    taken.clear();
+  }
+});
+
+test('somebody still walking up to a keke is not whisked onto their seat when it moves', () => {
+  const { crowd, riders } = setup();
+  const i = 3;
+  const s = fleet.spots[i];
+  const home = { ...s };
+  const seat = fleet.seats[i].filter((x) => !boardingOf(x)?.driver)[0];
+  const who = riders.wait(s.x - 2.5, s.z + 1, s.x, s.z)!;
+  assert.ok(riders.board(who.id, seat));
+  const a = agentOf(crowd, who.id);
+  crowd.update(1 / 30, s);
+  assert.equal(a.state, 'toKeke');
+  const before = { x: a.x, z: a.z };
+  try {
+    s.z += 0.5; // it rolls forward a little while they're on their way to it
+    fleet.moved(i);
+    assert.ok(Math.hypot(a.x - before.x, a.z - before.z) < 1e-9, 'still where they were walking');
+  } finally {
+    Object.assign(s, home);
+    fleet.moved(i);
+    riders.release(who.id);
+    taken.clear();
+  }
+});
+
 test('asked to get out, they step down by a door onto clear ground; released, they walk on', () => {
   const { crowd, riders } = setup();
   const { s, bench } = rank();

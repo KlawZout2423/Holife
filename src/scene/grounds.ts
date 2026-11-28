@@ -8,28 +8,34 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type { Rect } from '../collision.ts';
 import { distanceToRing, pointInRing, type Ring } from '../walls.ts';
 import { approachRoads, outsideLawnRing } from './approach.ts';
+import { ASOGLI_PAVING, asogliWings } from './asogli.ts';
 import { bestRect, type Footprint } from './footprints.ts';
 import { GrassMask, GROWTH } from './grass.ts';
 import { flatRing, LAYER, lambert, roadStrip, seeded, single } from './kit.ts';
-import { ACCESS_HALF_WIDTH, APPROACH, BOULEVARD, BOUNDS, EAST, ROUNDABOUT, WEST, type Point2 } from './layout.ts';
+import { ACCESS_HALF_WIDTH, APPROACH, BOULEVARD, BOUNDS, EAST, ROUNDABOUT, UHAS, WEST, type Point2 } from './layout.ts';
 import { groundMaterial, pavementMaterial, type TreeSpot } from './nature.ts';
 import { OSM_CAMPUS, OSM_PITCHES, OSM_ROADS, type OsmRoad } from './osmData.ts';
+import { filletRing } from './paving.ts';
+import { perimeterPaths } from './perimeter.ts';
 
 const TARMAC = 0x3d3e40; // the same as the campus and approach roads
 const CONCRETE = 0x8f8b84;
 const PAVING = 0x9a958c;
+/** [photo] HTU's grey interlocking pavers: OSM's paving_stones and sett on campus. paving.ts draws them, with kerbs. */
+export const PAVERS = 0xb2aa9e;
 const EARTH = 0xb07448; // the same as the approach roads' shoulders
 const PITCH = 0xd6dca0; // [guess] worn, yellower grass than the lawns (a tint on the grass texture)
 const LINE = 0xeeeee6;
 
-/** The ground the scene is drawn on: OSM's download box (tools/osm-extract.ts). Roads are cut off at its edge. */
-export const GROUND = { minX: -320, maxX: 580, minZ: -760, maxZ: 330 };
+/** The ground the scene is drawn on: OSM's download box extended north to cover the Mirage and UHAS roads. */
+export const GROUND = { minX: -320, maxX: 580, minZ: -760, maxZ: 1500 };
 
 /** OSM ways drawn by hand elsewhere, with more detail from the photos. */
 const BUILT_BY_HAND = new Set([
-  348801091, // west service road and the drive round the auditorium: WEST.serviceRoad and the forecourt
+  348801091, // west service road and the drive round the auditorium into the car park: WEST.serviceRoad and WEST.drive
   1102436855, // east service road: EAST.serviceRoad
   348801092, // the roundabout's ring: campus.ts
+  628586397, // the stub to the auditorium's porch: the forecourt there (campus.ts, WEST.porchApron)
   170289413, // Gbalave Street: APPROACH.gbalave
   638685916, // Wudake Avenue: APPROACH.wudakeNW
   170277419, // its southern arm: APPROACH.wudakeS
@@ -41,16 +47,30 @@ export interface RoadLine {
   width: number;
   color: number;
   layer: number;
+  /** Traffic drives on it, so people walk on its sidewalk or verge, not on it (crowd.ts). */
+  carriageway?: boolean;
 }
 
+/**
+ * OSM highway types that traffic drives. Not footways, paths or steps, nor the campus's paved walks (paving stones and
+ * sett, which OSM tags as service roads but people walk all over).
+ */
+const DRIVEN = new Set(['primary', 'secondary', 'tertiary', 'unclassified', 'residential', 'service', 'track']);
+
 /** [guess] widths by OSM highway type, where OSM gives none. */
+/**
+ * [photo] OSM ways wider than their type says: the walk from the south up to the auditorium's porch is about 9 m kerb
+ * to kerb (the 2021 photo up it, its people for scale; the drone shot).
+ */
+const WIDER: Record<number, number> = { 314563754: 9 };
+
 const WIDTHS: Record<string, number> = { primary: 9, secondary: 8, tertiary: 7, unclassified: 6, residential: 6, service: 4.5, track: 3, footway: 2, path: 1.6, steps: 2 };
 
 function styleOf(r: OsmRoad): { color: number; layer: number } {
   const s = r.surface ?? '';
   if (s === 'asphalt' || s === 'paved') return { color: TARMAC, layer: LAYER.tarmac };
   if (s.startsWith('concrete')) return { color: CONCRETE, layer: LAYER.concrete };
-  if (s === 'paving_stones' || s === 'sett') return { color: PAVING, layer: LAYER.paving };
+  if (s === 'paving_stones' || s === 'sett') return { color: PAVERS, layer: LAYER.paving };
   return { color: EARTH, layer: LAYER.earth }; // ground, dirt, compacted, or not tagged: earth, as most side roads in Ho
 }
 
@@ -61,8 +81,9 @@ export function osmRoadLines(): RoadLine[] {
     if (BUILT_BY_HAND.has(r.id) || r.name === 'Poly Street' || r.surface === 'grass') continue;
     const { color, layer } = styleOf(r);
     const earth = color === EARTH;
-    const width = r.width ?? (WIDTHS[r.highway] ?? 4) - (earth && r.highway === 'residential' ? 1 : 0);
-    for (const run of splitRuns(r.line)) out.push({ line: run, width, color, layer });
+    const width = WIDER[r.id] ?? r.width ?? (WIDTHS[r.highway] ?? 4) - (earth && r.highway === 'residential' ? 1 : 0);
+    const carriageway = DRIVEN.has(r.highway) && layer !== LAYER.paving;
+    for (const run of splitRuns(r.line)) out.push({ line: run, width, color, layer, carriageway });
   }
   return out;
 }
@@ -105,9 +126,14 @@ function angleBetween(ax: number, az: number, bx: number, bz: number): number {
 export function allRoads(): RoadLine[] {
   const b = BOULEVARD;
   const hand: RoadLine[] = [
-    ...approachRoads().map(([line, width]) => ({ line, width, color: TARMAC, layer: LAYER.tarmac })),
-    { line: [[0, 60], [0, ROUNDABOUT.z]], width: 2 * b.wallX + 4, color: TARMAC, layer: LAYER.tarmac }, // boulevard, its walls and paths
-    ...[EAST.serviceRoad, WEST.serviceRoad, EAST.drive].map((a) => areaLine(a)),
+    ...approachRoads().map(([line, width]) => ({ line, width, color: TARMAC, layer: LAYER.tarmac, carriageway: true })),
+    // boulevard, its walls and paths: as wide as out to its footpaths, so its lanes are on them (not a carriageway)
+    { line: [[0, 60], [0, ROUNDABOUT.z]], width: 2 * b.wallX + 4, color: TARMAC, layer: LAYER.tarmac },
+    ...[EAST.serviceRoad, WEST.serviceRoad, EAST.drive].map((a) => ({ ...areaLine(a), carriageway: true })),
+    { line: WEST.drive.line, width: WEST.drive.width, color: PAVERS, layer: LAYER.paving },
+    ...perimeterPaths().map(({ line, width }) => ({ line, width, color: CONCRETE, layer: LAYER.concrete })), // through the small gate
+    // UHAS branch road from Poly Road junction to the main gate
+    { line: UHAS.branchRoad as Point2[], width: UHAS.branchWidth, color: TARMAC, layer: LAYER.tarmac, carriageway: true },
   ];
   return [...hand, ...osmRoadLines()];
 }
@@ -147,6 +173,7 @@ export function buildGrounds(scene: THREE.Scene): void {
 function buildRoads(scene: THREE.Scene): void {
   const groups = new Map<number, THREE.BufferGeometry[]>();
   for (const r of osmRoadLines()) {
+    if (r.color === PAVERS) continue; // paving.ts, with their kerbs (campus.ts buildCampus)
     const list = groups.get(r.color) ?? [];
     list.push(roadStrip(r.line, r.width, r.layer));
     for (const [x, z] of [r.line[0], r.line[r.line.length - 1]]) {
@@ -171,10 +198,31 @@ function buildRoads(scene: THREE.Scene): void {
   }
 }
 
-/** [osm] The university's land inside the front wall, as lawn. Outside the wall it stays bare earth (approach.ts). */
+/**
+ * [osm] The university's land inside the front wall, as lawn, and west of the gate out to the wall along Poly Road
+ * (westLawnRing). East of the gate, outside the wall, approach.ts lays the lawn up to Gbalave Street.
+ */
 function buildCampusLawn(scene: THREE.Scene): void {
   const inside = clipBelowZ(OSM_CAMPUS, -0.2);
-  scene.add(single('campus lawn', flatRing(inside, LAYER.lawn), groundMaterial('grass')));
+  scene.add(single('campus lawn', mergeGeometries([flatRing(inside, LAYER.lawn), flatRing(westLawnRing(), LAYER.lawn)]), groundMaterial('grass')));
+}
+
+/**
+ * [osm][satellite][photo] The campus's land west of the gate past the front's line (z -0.2): the lawn behind the wall
+ * along Poly Road, round to where the wall meets the campus outline again (WEST.fence), and back along that outline.
+ */
+export function westLawnRing(): number[] {
+  const f = WEST.fence;
+  const [lx, lz] = f[f.length - 1];
+  // The campus outline runs on from the wall's far end: down to the front's line.
+  let next = 0;
+  for (let i = 0; i < OSM_CAMPUS.length; i += 2) if (Math.hypot(OSM_CAMPUS[i] - lx, OSM_CAMPUS[i + 1] - lz) < 0.5) next = (i + 2) % OSM_CAMPUS.length;
+  const [nx, nz] = [OSM_CAMPUS[next], OSM_CAMPUS[next + 1]];
+  const t = (-0.2 - lz) / (nz - lz);
+  const ring = [f[1][0], -0.2];
+  for (const [x, z] of f.slice(1)) ring.push(x, z);
+  ring.push(lx + t * (nx - lx), -0.2);
+  return ring;
 }
 
 /** The part of a ring with z <= limit (Sutherland–Hodgman against one line). */
@@ -286,6 +334,8 @@ export function treeSpace(buildings: readonly Footprint[], roads: readonly RoadL
   // The auditorium is hollow now (auditorium.ts): only its walls are solid, so its outline keeps trees out of the hall.
   const au = WEST.auditorium;
   add([au.minX, au.minZ, au.maxX, au.minZ, au.maxX, au.maxZ, au.minX, au.maxZ]);
+  // So is the Asogli Complex (asogli.ts): its wings keep trees out, its courtyard doesn't.
+  for (const w of asogliWings()) add([w.minX, w.minZ, w.maxX, w.minZ, w.maxX, w.maxZ, w.minX, w.maxZ]);
   for (const r of keepClear) add(r, near);
   return (x, z) => {
     const k = `${Math.floor(x / cell)},${Math.floor(z / cell)}`;
@@ -408,16 +458,20 @@ export function grassMask(solids: readonly Rect[], rings: readonly (readonly num
   const mask = new GrassMask({ minX: b.minX - 40, maxX: b.maxX + 40, minZ: b.minZ - 40, maxZ: b.maxZ + 40 });
   mask.fillRing(clipBelowZ(OSM_CAMPUS, -0.2), GROWTH.lawn);
   mask.fillRing(outsideLawnRing(), GROWTH.lawn);
+  mask.fillRing(westLawnRing(), GROWTH.lawn);
   for (const p of OSM_PITCHES) mask.fillRing(p.ring, GROWTH.lawn);
   for (const r of allRoads()) mask.fillLine(r.line, r.width + 0.4, GROWTH.bare);
   for (const [line, width] of approachRoads()) mask.fillLine(line, width + 2 * APPROACH.shoulder, GROWTH.bare);
   const s = APPROACH.splitEnd;
   const paved: Rect[] = [
-    WEST.forecourt, WEST.path, WEST.serviceRoad, EAST.path, EAST.drive, EAST.serviceRoad, EAST.carPark, EAST.benches,
+    WEST.apron, WEST.path, WEST.serviceRoad, WEST.carPark, WEST.canopyRow, WEST.backDrive, EAST.path, EAST.drive, EAST.serviceRoad, EAST.carPark, EAST.asogliPark, EAST.benches,
     { minX: -ACCESS_HALF_WIDTH - 2.6, maxX: ACCESS_HALF_WIDTH + 2.6, minZ: 0, maxZ: s }, // split carriageways and their paths
   ];
-  for (const r of paved) mask.fillRect(r, GROWTH.bare, 0.2);
+  for (const r of [...paved, ...asogliWings(), ...ASOGLI_PAVING]) mask.fillRect(r, GROWTH.bare, 0.2);
   mask.fillDisc(0, ROUNDABOUT.z, ROUNDABOUT.road, GROWTH.bare);
+  mask.fillLine(WEST.drive.line, WEST.drive.width + 0.4, GROWTH.bare);
+  mask.fillRect(WEST.porchApron, GROWTH.bare, 0.2);
+  for (const [x, z, sx, sz, r] of WEST.lawnCorners) mask.fillRing(filletRing(x, z, sx, sz, r), GROWTH.bare);
   for (const r of solids) mask.fillRect(r, GROWTH.bare, 0.2);
   for (const r of rings) mask.fillRing(r, GROWTH.bare);
   return mask;

@@ -4,7 +4,7 @@ import type { Rect } from './collision.ts';
 const box = new THREE.Box3();
 const m = new THREE.Matrix4();
 
-const footprint = (b: THREE.Box3): Rect => ({ minX: b.min.x, maxX: b.max.x, minZ: b.min.z, maxZ: b.max.z });
+const footprint = (b: THREE.Box3): Rect => ({ minX: b.min.x, maxX: b.max.x, minZ: b.min.z, maxZ: b.max.z, top: b.max.y });
 
 /**
  * Ground footprints (in world space) of every mesh under `root` marked `userData.solid = true`.

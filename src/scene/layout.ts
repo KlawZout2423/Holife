@@ -58,8 +58,12 @@ export const GATEHOUSE = {
   roofOverhang: 0.8,
 };
 
-/** White boundary wall with brown railings. [photo] style, [guess] how far it runs. */
-export const WALL = { thickness: 0.3, base: 0.9, rail: 0.9, pierEvery: 2.4, pier: 0.4, reach: { east: 60, west: 90 } };
+/**
+ * White boundary wall with brown railings. [photo] style. West of the gate it runs out along Poly Road instead
+ * (WEST.fence). [photo] Street View, May 2026: east of the gate it runs to the corner where it meets the lower wall
+ * along Gbalave Street (perimeter.ts), 9.5 m in from that street's centreline: x 53.26 on this line.
+ */
+export const WALL = { thickness: 0.3, base: 0.9, rail: 0.9, pierEvery: 2.4, pier: 0.4, reach: { east: 53.26 } };
 
 /** Planted island on the approach, in front of the gate. [photo] exists, [guess] size; [osm] runs to where lanes merge. */
 export const MEDIAN = { width: 1.8, startZ: GATE.canopy + 1.2, endZ: 48 };
@@ -84,7 +88,12 @@ export const BOULEVARD = {
   medianWidth: 1.8, // [photo]
   medianFrom: -3.6, // just past the folded-open gate leaves
   wallX: 7.5, // [photo] the railing walls; [guess] just inside the pedestrian gates
-  wall: { thickness: 0.25, base: 0.45, rail: 0.6, pierEvery: 2.6, pier: 0.35 }, // [photo] look, [guess] sizes
+  /**
+   * [photo] look; sizes from the user's photos at night (2026-11-25: 6, 13, 17), taken from the west footpath across
+   * the boulevard at the Asogli Complex: a white wall about waist high, brown railings on it to about head height
+   * (a man walking past it in photo 13), square white piers a few metres apart. [guess] the exact sizes.
+   */
+  wall: { thickness: 0.25, base: 0.95, rail: 0.8, pierEvery: 3.2, pier: 0.4 },
   /** Breaks in the median and both walls, as [north, south]. [osm] the first, where both service roads join (z ≈ -72); [guess] the other. */
   crossings: [[-75, -69], [-104, -98]] as [number, number][],
   end: -153, // where the median stops, at the roundabout
@@ -98,20 +107,130 @@ export const ROUNDABOUT = { z: -174, road: 12, island: 5 };
 
 /** West of the boulevard. */
 export const WEST = {
-  /** [photo] big paved forecourt between the boulevard and the auditorium. */
-  forecourt: { minX: -24, maxX: -BOULEVARD.wallX - 0.15, minZ: -50, maxZ: -1.2 } as Area,
-  /** [photo] footpath along the wall north of the forecourt; the street lights stand in it. */
-  path: { minX: -9.6, maxX: -BOULEVARD.wallX - 0.15, minZ: -153, maxZ: -50 } as Area,
+  /** [photo] footpath along the boulevard's railing wall, in from the pedestrian gate; the street lights stand in it. */
+  path: { minX: -9.6, maxX: -BOULEVARD.wallX - 0.15, minZ: -153, maxZ: -0.2 } as Area,
   /** [osm] service road from the first crossing, centreline (-22.7, -71.3) to (-74.8, -72.1); [guess] 6 m wide. */
   serviceRoad: { minX: -70, maxX: -7.65, minZ: -75, maxZ: -69 } as Area,
-  /** G. M. Afeti Auditorium (map no. 3). [photo] look, [map] place, [guess] size. */
-  auditorium: { minX: -42, maxX: -24, minZ: -50, maxZ: -8 } as Area,
+  /**
+   * G. M. Afeti Auditorium (map no. 3), the hall. [osm] its east face (x -33) and front, which sit on the roof in the
+   * Esri satellite view (checked 2026-11-24); [photo] look; [guess] its width (OSM's outline is 27 m across the
+   * front: the rest is the block west of it and the round tower, below).
+   */
+  auditorium: { minX: -51, maxX: -33, minZ: -50, maxZ: -8 } as Area,
   auditoriumHeight: 16,
-  /** [photo] the round blue-glass stair towers on the boulevard side: z of each, radius. */
-  towers: { z: [-11, -35], radius: 2.4, height: 19 },
-  /** F. O. Kwami Block, main administration (map no. 2), joined on behind the auditorium. [map] place, [guess] size. */
-  admin: { minX: -66, maxX: -42, minZ: -38, maxZ: -20 } as Area,
-  adminHeight: 12,
+  /**
+   * [photo] the user's photos from the forecourt and from the boulevard (2026-11-25): a block on the boulevard side
+   * of the hall's front half, four storeys of big white panels framed in cream, a small window in each, carrying the
+   * front on to three bays east of the porch. Not in OSM's outline or the older drone shot (added since).
+   * Measured on the straight-on photo against the floors (3.6 m), the porch centred on the walk: the front is about
+   * twice as wide as it is tall, its cream strips at x -23, -27.4, -31.5, -36.7 | -46.5, -49.6, -55.4, the round
+   * tower beyond. [guess] its depth, short of the round tower.
+   */
+  auditoriumEast: { minX: -33, maxX: -22.5, minZ: -50, maxZ: -34 } as Area,
+  /**
+   * [photo] the same photo and the older drone shot: two bays of wide windows west of the porch before the round
+   * tower, the last one past the hall's west wall; [osm] the outline's front runs on to x -60.9, the tower's far side.
+   * Four storeys like the hall, the wing against its west face. [guess] its depth, as far back as the old wing.
+   */
+  auditoriumWest: { minX: -55.6, maxX: -51, minZ: -50, maxZ: -26 } as Area,
+  /**
+   * The hall's corner towards the gate, cut on a slant. [osm] the outline's corner runs (-39.6, -11) → (-38.6, -17.8)
+   * → (-33, -29.3), here 3 m nearer the road like the rest of the hall. [photo] 2021 photos from the gate and from
+   * Poly Road, the Jan 2023 photosphere just inside the gate: round from the road end, a curved bay of glass block
+   * (`bay` to `turn`), then the face with the name over two floors of balconies, looking at the gate (`turn` to `end`).
+   */
+  corner: { bay: [-39.6, -8] as Point2, turn: [-38.6, -14.8] as Point2, end: [-33, -26.3] as Point2 },
+  /** [photo] the round glass-block stair tower where the name face meets the boulevard face, taller than the hall. */
+  tower: { x: -33, z: -28.6, radius: 2.5, height: 19 },
+  /**
+   * The wing past the round glass-block tower on the F. O. Kwami Block side. [photo] the user's photos from the
+   * forecourt (2026-11-25), 2021 photos, the Dec 2022 photosphere: four storeys, set back from the front, open
+   * walkways along it on the three upper floors under a flat roof just below the hall's, round columns. It runs on
+   * past the photo's edge (x -66.5), west of OSM's outline (not traced, or added since). [guess] its west end and
+   * depth: back to the F. O. Kwami Block's link (`kwami.link`), `wingJoin` filling the corner behind the tower.
+   */
+  wing: { minX: -66, maxX: -55.6, minZ: -50, maxZ: -31.5 } as Area,
+  wingJoin: { minX: -60, maxX: -55.6, minZ: -31.5, maxZ: -26 } as Area,
+  wingHeight: 14.4,
+  /** [photo] at the west end of the front, its east side on the front's last strip; it rises a floor over the roof. */
+  cornerTower: { x: -57.9, z: -49.6, radius: 2.3, height: 18.6 },
+  /**
+   * The main entrance: a two-storey porch on the face into the campus, columns below, a balcony over them, its own
+   * small gable with the name in it, all beneath the big front gable. [photo] 2021 photos, the Dec 2022 photosphere
+   * from the turning circle; [osm] a 12 m by 7.5 m bay on that face, and the paved walk from the south ends at x -42,
+   * square to it; [guess] its sizes.
+   */
+  porch: { minX: -47.1, maxX: -36.9, minZ: -56, maxZ: -50 } as Area,
+  porchHeight: 7.2,
+  /**
+   * [photo] how high the big gable and the porch's gable rise over their eaves. The big one, broad and low, measured
+   * on the straight-on photo: about 22 degrees, its foot from the west block to 4 m short of the east end. The
+   * porch's, on the user's close shot at night: steeper, about 30 degrees, its top near 10.6 m.
+   */
+  gableRise: { main: 5.9, porch: 3.1 },
+  /**
+   * [photo] the drone shot ("Congratulations"): no turning circle; the porch steps down onto a broad paved forecourt
+   * that runs out to the service road and the walk from the south, between a lawn either side of the porch, each with
+   * a palm (campus.ts). [guess] its edges: the porch's width and a little more, out to the service road's middle.
+   */
+  porchApron: { minX: -48.5, maxX: -35.5, minZ: -72.3, maxZ: -55.6 } as Area,
+  /**
+   * [photo] the drone shot: the lawns round the forecourt have rounded corners, the paving sweeping round them. Each is
+   * [x, z, sx, sz, r]: the corner where two edges of paving meet, the side the lawn is on, the curve's radius
+   * (paving.ts filletRing). The big lawn east of the walk, the lawn west of it, the lawns either side of the porch, the
+   * one where the service road turns up the hall's boulevard side, and the big lawn's corner by the boulevard.
+   * [guess] the radii, from the drone shot's proportions.
+   */
+  lawnCorners: [
+    [-37.7, -75, 1, -1, 10],
+    [-46.7, -75, -1, -1, 6],
+    [-35.5, -69, 1, 1, 4],
+    [-48.5, -69, -1, 1, 4],
+    [-21, -69, -1, 1, 8],
+    [-9.6, -75, -1, -1, 5],
+  ] as [number, number, number, number, number][],
+  /**
+   * F. O. Kwami Block, main administration (map no. 2), one OSM outline with the auditorium. [osm][satellite] a long,
+   * narrow block of three storeys runs from the auditorium's wing (`link`) up to the head of the block (`head`) at
+   * the road end, which is four storeys, with a black water tank on its flat roof. [photo] 2021, from Poly Road: the
+   * long block's open verandas look east over the car park, a rail along each upper floor; the head's name is on its
+   * east face. [guess] storeys of the long block, the verandas' depth.
+   */
+  kwami: {
+    long: { minX: -76.9, maxX: -69, minZ: -31.5, maxZ: 12.7 } as Area,
+    link: { minX: -69, maxX: -60, minZ: -31.5, maxZ: -27 } as Area,
+    head: { minX: -83.3, maxX: -64.1, minZ: 12.7, maxZ: 36.2 } as Area,
+    longHeight: 11,
+    headHeight: 14.4,
+    veranda: 2.2,
+  },
+  /**
+   * [satellite] the paved car park between the F. O. Kwami Block's verandas and the drive, north of the hall, cars on
+   * both sides of the drive where it runs in; [photo] a green shade over the row along the verandas.
+   */
+  carPark: { minX: -64, maxX: -38, minZ: -6.5, maxZ: 17.5 } as Area,
+  canopy: { minX: -69, maxX: -63.4, minZ: -2.5, maxZ: 12.1, height: 2.6 },
+  /** The paving under the canopy, from the verandas to the car park, short of the head of the F. O. Kwami Block. */
+  canopyRow: { minX: -69, maxX: -63.9, minZ: -6.5, maxZ: 12.5 } as Area,
+  /** [satellite] paving along the hall's road end, from the car park to the drive. [guess] its width. */
+  backDrive: { minX: -51.4, maxX: -21, minZ: -7.6, maxZ: -2.6 } as Area,
+  /**
+   * [osm][satellite] the paved drive that curves round the auditorium's boulevard side from the service road, past
+   * the hall's road end and west into the car park; [guess] 5 m wide.
+   */
+  drive: {
+    line: [[-22.7, -71.3], [-19.4, -65.2], [-17.4, -55.6], [-17.8, -28.2], [-18.2, -9.4], [-21, -3], [-27.4, 3.7], [-34.4, 9.4], [-46.7, 9.7], [-56.9, 10.1]] as Point2[],
+    width: 5,
+  },
+  /** [photo] the paved forecourt from the drive to the door in the name face. [guess] size. */
+  apron: { minX: -40, maxX: -17, minZ: -27.5, maxZ: -8 } as Area,
+  /**
+   * The campus boundary west of the gate. [photo] 2021 from outside the gate, Jan 2023 photosphere: a white wall with
+   * brown railings runs out from the west guard house along Poly Road, the campus lawn behind it. [osm][satellite]
+   * the campus outline: it turns away from the road at about z 60 and comes back along Wudake Avenue's line.
+   * [guess] the wall stands just behind the vendors (STREET.market 'gate': the deepest stall and its 0.6 m margin).
+   */
+  fence: [[-15, 2.2], [-17.2, 2.2], [-17.2, 60], [-49.6, 89.3], [-135.1, 10.5]] as Point2[],
 };
 
 /** East of the boulevard. */
@@ -124,12 +243,23 @@ export const EAST = {
   drive: { minX: 10.4, maxX: 15.4, minZ: -75, maxZ: -1.4 } as Area,
   /** [osm] service road from the first crossing, centreline (1.1, -73.8) to (69.5, -69.6); [guess] 6 m wide. */
   serviceRoad: { minX: 10.4, maxX: 60, minZ: -75, maxZ: -69 } as Area,
+  /**
+   * [photo] cars parked along the Asogli Complex's face into the campus, off the east service road: the drone shot and
+   * the 2021 photo from the walk. [guess] it starts past the walks to the arch and the tower, one row nosed in.
+   */
+  asogliPark: { minX: 33.2, maxX: 56, minZ: -69, maxZ: -63.6 } as Area,
   /** [photo] car park between the wall and the Asogli Complex. */
   carPark: { minX: 15.4, maxX: 36, minZ: -15, maxZ: -2 } as Area,
-  /** Asogli Complex, V-Block (map no. 4): four storeys round a courtyard. [map] place and shape, [photo] look. */
-  asogli: { minX: 19, maxX: 57, minZ: -62, maxZ: -18 } as Area,
-  asogliCourt: { minX: 31, maxX: 45, minZ: -50, maxZ: -30 } as Area,
-  asogliHeight: 15,
+  /**
+   * Asogli Complex, V-Block (map no. 4). [map] place and shape; [satellite] the ring of wings round its courtyard, under
+   * a low hipped roof (2019, the roofs' lean taken off); [photo] four storeys, the ground floor and three (the user's
+   * photos at night, 2026-11-25: three rows of corridor windows and of arches; the drone shot; 2021 from the gate).
+   * Its stair tower and the open corridors face the boulevard (asogli.ts).
+   */
+  asogli: { minX: 19, maxX: 56, minZ: -63, maxZ: -18 } as Area,
+  asogliCourt: { minX: 29.5, maxX: 46, minZ: -48.5, maxZ: -27.5 } as Area,
+  /** Four floors of 3.6 m and the parapet over the top floor's corridors, 1 m. */
+  asogliHeight: 15.4,
   /** [photo] concrete benches and blue tables under the trees. [guess] where. */
   benches: { minX: 26, maxX: 42, minZ: -92, maxZ: -78 } as Area,
 };
@@ -138,11 +268,20 @@ export const EAST = {
 export const ACCESS_HALF_WIDTH = OUTER_PILLAR_X + GATE.pillar / 2; // 7.3
 
 /**
- * Outside the gate: Poly Road, Gbalave Street towards SSNIT, Nogora Junction, and Wudake Avenue.
+ * Outside the gate: Poly Road north to Mirage and UHAS, Gbalave Street towards SSNIT, Nogora Junction, and Wudake Avenue.
  */
 export const APPROACH = {
   splitEnd: 54, // [osm] the two carriageways outside the gate merge here; tarmac x ±ACCESS_HALF_WIDTH up to it
-  road: [[0, 54], [7.3, 156.9], [10.2, 262.4]] as Point2[], // [osm] Poly Road: merge -> Nogora Junction -> on
+  /**
+   * [osm] Poly Road centreline: gate merge → Nogora Junction → existing OSM extent → Mirage → UHAS junction.
+   * [osm] [0,54]→[7.3,156.9]→[10.2,262.4]→[15.5,421.2]: from OSM way 170289419 (Poly Street, surface asphalt,
+   * width 7.5 m); [15.5,421.2] is confirmed by Freedom Lane (638685915) and Sogakofe Road (519541155) meeting here.
+   * [osm] [15.5,421.2]→[18.1,500]: Poly Road continues NE at the same slope (Δx/Δz ≈ 0.033) past the Sogakofe
+   * Road junction to the Mirage bus stop area; GPS 6.5956°N 0.4726°E, ~500 m from the gate.
+   * [guess] [18.1,500]→[41.5,1200]: road continues at the same slope to the UHAS junction turn-off.
+   * GPS of junction: approximately 6.6007°N 0.4763°E.
+   */
+  road: [[0, 54], [7.3, 156.9], [10.2, 262.4], [15.5, 421.2], [18.1, 500], [41.5, 1200]] as Point2[],
   roadWidth: 7.5, // [osm] width tag on Poly Street
   junction: { x: 7.3, z: 156.9 }, // [osm] Nogora Junction (Google: Nogorah), crossroads with Wudake Avenue
   /** [osm] Gbalave Street, towards SSNIT, along the campus's +x side; straightened between the first three points. */
@@ -180,8 +319,50 @@ export const STREET = {
 };
 
 /** Where the player can walk: from Nogora Junction (outwards) to the halls and the FAD Block (far in), and from the
- * road round the octagon's side of the campus to the clinic on the other. Past the ends of the front wall it is open. */
-export const BOUNDS = { minX: -180, maxX: 420, minZ: -600, maxZ: 175 };
+ * road round the octagon's side of the campus to the clinic on the other. Past the ends of the front wall it is open.
+ * maxZ extended to 1450 to include the UHAS road and campus gate. */
+export const BOUNDS = { minX: -180, maxX: 420, minZ: -600, maxZ: 1450 };
+
+/**
+ * Mirage: the bus stop and destination on Poly Road, ~500 m north of the HTU gate.
+ * [osm] Poly Road at z=500 is at x≈18 (same slope as the [262.4→421.2] segment, Δx/Δz ≈ 0.033).
+ * GPS: approximately 6.5956°N 0.4726°E. The stop is on the +x (east/right) side of the road,
+ * behind the earth shoulder, where passengers stand.
+ */
+export const MIRAGE = {
+  /** Scene position of the bus stop marker on Poly Road's right side. */
+  x: 18.1,
+  z: 500,
+  /** Name used in the minimap and bus-line displays. */
+  name: 'Mirage',
+} as const;
+
+/**
+ * UHAS — University of Health and Allied Sciences, Sokode-Lokoe campus.
+ * [wiki] GPS 6.603266°N 0.475854°E → scene (258, 1392).
+ * The campus gate sits ~210 m east of the Poly Road line. A branch road leaves Poly Road
+ * at the UHAS junction (~z=1200, GPS 6.6007°N 0.4763°E) and runs NE to the main gate.
+ */
+export const UHAS = {
+  /** Scene position of the UHAS main gate (landmark, bus stop). [wiki] GPS 6.603266, 0.475854. */
+  x: 258,
+  z: 1392,
+  /** Name used in the minimap and bus-line displays. */
+  name: 'UHAS',
+  /**
+   * The branch road from Poly Road to the UHAS gate: two-point polyline.
+   * Junction at ~(41.5, 1200) on Poly Road; gate at (258, 1392).
+   * [guess] Road runs NE at ~48° from +z, 7 m wide (secondary access road).
+   */
+  branchRoad: [[41.5, 1200], [258, 1392]] as Point2[],
+  branchWidth: 7,
+} as const;
+
+/**
+ * The modern buildings' looks (modern.ts FACADES): glass shopfronts and aluminium panels instead of painted block.
+ * A building gets one through `facade` in FOOTPRINTS.fromList.
+ */
+export type FacadeName = 'gcb' | 'zenith' | 'office' | 'library';
 
 /**
  * The rest of the campus and the town round it: buildings from OpenStreetMap outlines (osmData.ts, made by
@@ -200,16 +381,17 @@ export const FOOTPRINTS = {
     517495029: { name: 'Vodzi Hall', levels: 2 },
     492862954: { name: 'Dormitory block' },
     517495031: { name: 'Dormitory block' },
-    1148075922: { name: 'Student Loan Office' },
-    1148075923: { name: 'GCB Bank' },
-    1148075920: { name: 'Zenith Bank' },
+    1148075922: { name: 'Student Loan Office', facade: 'office' }, // [guess] facade
+    1148075923: { name: 'GCB Bank', facade: 'gcb' }, // [photo] facade: the user's photo of GCB's branch design
+    1148075920: { name: 'Zenith Bank', facade: 'zenith' }, // [guess] facade
+    492862964: { facade: 'library' }, // [osm] E-Library; [guess] facade
     1331660928: { name: 'Campus Mosque', levels: 1 },
     1149589333: { name: 'Assemblies of God Campus Ministry' },
     1332494117: { name: 'Taxi Rank', levels: 1 },
     314562254: { name: 'The Octagon (IT Department)' },
     517496171: { levels: 1 },
     1204253738: { levels: 1 },
-  } as Record<number, { name?: string; levels?: number }>,
+  } as Record<number, { name?: string; levels?: number; facade?: FacadeName }>,
 };
 
 /** The octagon (OSM way 314562254): an octagonal hall [map] where the four arms of the cross meet. [guess] heights. */

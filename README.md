@@ -30,14 +30,58 @@ What is there, from the gate inwards:
   on the roof whose ends read as brown arches from the road, guard houses, pedestrian gates.
 - **The boulevard**: two carriageways, a median of round shrubs, low white walls with brown
   railings along both sides, two crossings, street lights along the west side.
-- **West**: the G. M. Afeti Auditorium (green roof, round blue-glass stair towers, its name on the
-  top floor) behind a paved forecourt, the F. O. Kwami Block joined on behind it, a big lawn, the flag.
+- **West**: the G. M. Afeti Auditorium, from the user's photos (2021, 2025 drone, 2026-11-25 from the forecourt and
+  the boulevard), a Dec 2022 photosphere, OSM and the Esri satellite view: a wide, low front of four storeys (about
+  twice as wide as it is tall), white walls in a cream frame (a band at every floor, a strip between the bays, a deep
+  fascia on top), under a broad, low gable set back behind a roof terrace; on the face into the campus a two-storey
+  porch (src/scene/afeti.ts, from the user's close shots at night: three round columns on square bases with capitals,
+  flat arches with rounded corners on both storeys, glass fronts in aluminium behind them, a balcony wider than the
+  porch with rounded ends and two rows of slots through its solid white front, a floodlight on it, a steep gable with
+  a deep cream raking cornice and the name in blue on two lines) onto a broad paved forecourt with a palm on the lawn
+  either side and clipped hedges along the walls. Its middle door is the way in: a foyer and a corridor under raked
+  seats that climb from the floor by the stage, at the road end, to the top floor. Aluminium windows all round, about
+  half of them lit after dark, curtains drawn in some. On the boulevard side a panelled block and two round
+  glass-block stair towers (a band of glass at every landing, glowing at night) with walkways between them, white
+  metal railings and square columns, and the name in blue over them. On the gate side (the user's close shots at
+  night, 2026-11-25) walkways on every floor of the panelled block's end, the ground floor's a step up and railed
+  with glass doors into lit classrooms, the university's board (vision, mission, core values) on the wall beside
+  them by a glass door, a Norfolk pine and clipped shrubs before them, drapes in the university's blue and white
+  hung from the railings. At the road end a floodlight over the car park and a hedge along the wall. At the west end
+  a round glass-block tower and a four-storey wing with open walkways, its ground floor railed. The F. O. Kwami Block, long and narrow, end on to the road with its name over the
+  door, joined to the wing by a bridge on three floors; a car park between them with a green shade canopy. A paved
+  drive curves past the boulevard side to the door there. The flag on the lawn inside the gate.
 - **East**: a footpath from the pedestrian gate, a hedge, a driveway, a car park, and the Asogli
-  Complex (four storeys round a courtyard, balconies facing the boulevard); benches and blue
+  Complex, V-Block (src/scene/asogli.ts; salmon pink now, four storeys round a courtyard; from the user's photos at
+  night, 2026-11-25, all taken from the west footpath across the boulevard, the 2021 photos and the drone shot). Its
+  boulevard face, from the campus corner: a blank block with small vents, a bay of arched loggias (open arches with
+  white balcony fronts, arched windows with grilles below), the stair tower standing out of the face up through the
+  roof to a stepped crown, "V / ASOGLI COMPLEX" and a lamp over its arched way in (the main entrance, into the stair
+  hall and on to the corridors and the courtyard), six bays of open corridors 2.3 m deep on three floors (slotted
+  white fronts, piers, beams under the slabs, white railings in some ground-floor bays), and a narrow end block with
+  small windows. Open corridors along the campus face too, cars nosed in below them. Aluminium windows, many lit
+  after dark. Lawn and shrubs along the boulevard face, a paved apron to the tower; the fence in the photos is the
+  boulevard's railing wall (white wall to the waist, brown railings to head height), with an electricity cabinet on
+  the footpath side); benches and blue
   tables under the trees further in; the banks, the Student Loan Office, the Reading Room, the
   E-Library and the Discussion Area along the footpaths.
+- **Walks and drives**: grey interlocking concrete pavers with white-painted kerbs wherever they meet the lawn (every OSM
+  walk and drive tagged paving stones or sett, and the hand-built ones), globe lamps on short posts beside them that
+  light up after dark, and blue drum bins.
 - **The roundabout**: a kerbed island with a hedge and a street light, at its OpenStreetMap position.
-  The taxi rank is just past it, with taxis waiting.
+  The taxi rank is just past it: a flat canopy on thin posts with two concrete benches under it (sit and wait, F),
+  taxis queuing on its road side, a small white office beside it.
+- **The Automobile Department quarter** (src/scene/automobile.ts, from the Dec 2022 / Jan 2023 photospheres): the
+  Automobile Department, three storeys, its road end a blank white gable, open walkways with solid fronts on every floor
+  along the yard side; its ground floor's road end is a classroom you can walk into (AUT 141 is taught there). Beside it
+  the walled service yard: a low red wall with white piers, a small white hut with a teal hipped roof at the gate, grey
+  concrete, cars in for service and a white bus. Across the road end of the Amatrol Lab, the HTU-JMTC Vehicle Service
+  Centre (an industry-academia collaboration with Japan Motors): white over a red base, a veranda on red-and-white
+  posts, its banner, red fascia and big red workshop doors; the Amatrol Lab's two-storey block runs back behind it, its
+  walkways onto the yard. Red earth from the sheds to the road, a white kerb along it. Porch lamps on the walkways and
+  veranda after dark. The octagon gets a lantern on its hall's roof, breeze-block screens across its wing ends, and a
+  paved court with shrub beds between its east wings, under a canopy at the hall's door.
+- **The campus wall** now runs on from Poly Road down the campus's west side, past the octagon and the workshops,
+  with an opening where the road goes out to the west.
 - **Past it**: the octagon (IT Department) on the left; the academic blocks (Automobile Department,
   Star C, Amatrol Lab, Avic Lab, Fablab/AE Block, Afese Block, AR Block, S.O.G.S, Carpentry & Joinery,
   Electrical Department) and the campus mosque; Ho Poly Park, the football pitch; Vodzi Hall, the
@@ -63,8 +107,9 @@ What is there, from the gate inwards:
 - **Trees** (`src/scene/trees.ts`): forked trunks with Poly Haven bark, crowns of painted leaf-cluster cards,
   coconut palms with arching fronds, and leafy shrubs. BatchedMesh per kind, which skips trees out of view, uses
   a cheap shape past 110 m and drops trees in the fog past 300 m.
-- **Townspeople** (new in 007): about 22 people walk the roads and paths round you, on a lane near one edge as
-  people do on Ghanaian roads, turning at junctions, stopping now and then, stepping aside for you and for each
+- **Townspeople** (new in 007): about 22 people walk the roads and paths round you: beside the roads traffic
+  drives, on the sidewalk or the verge (just past the gutter in front of the Poly Road shops, and at the very edge
+  of the road only where something stands right up to it), and down the footpaths near one edge, turning at junctions, stopping now and then, stepping aside for you and for each
   other, and turning back when something blocks the way. Up to 10 more sit outside on the benches, stools and
   chairs (the chop bar, the drinking spot, the vendors' stools, the campus benches); walkers also go over and sit
   down for a while, then get up and walk on. Five Rocketbox people: a man in a grey hoodie, a woman in a skirt
@@ -111,6 +156,8 @@ Then open http://localhost:5173 in Chrome or Edge.
 - **Right mouse button** (held): walk forward where the camera looks.
 - **Enter**: chat (Enter sends, Esc cancels; clicking back into the game closes it and keeps what you typed).
 - **N**: your name and avatar (or click the badge, top right). **M**: hide the minimap; click it to enlarge.
+- **T**: talk to the person next to you when "T Talk to ..." (or "T Say hi") shows; **1, 2, 3 ...** answer, and
+  **T** or **Esc** (or walking off) ends it.
 
 On a phone or tablet: drag on the **left half** of the screen for a joystick (a light push walks, further
 jogs, and holding it at the edge for a moment sprints), drag on the **right half** to look round, tap the
@@ -119,13 +166,86 @@ jogs, and holding it at the edge for a moment sprints), drag on the **right half
 The minimap (top left) is drawn from the same OpenStreetMap roads, outlines and names as the world. Up is
 into the campus (the scene's -z, compass 218°), and the red **N** on the rim is true north.
 
+## Your first minutes
+
+A first visit opens on the title over the live street (**Start**); after that it offers **Continue** (back where
+you were, saved every few seconds and as the page closes) or **New game** (a new character; lectures, friends,
+achievements and money start again).
+
+- **Who are you?**: a name and a look: eight student bodies (women and men), six Ghanaian skin tones, a colour for
+  your top and your bottom (or the clothes as they come), or 🎲. Your own body in the street is the preview. **N**
+  changes the name and body later. Other players see your look too.
+- **Woezɔ** ("welcome" in Ewe): what HTU life is, then the basics, one at a time, each ticked off when you do it:
+  look round, walk, sprint, the map, a wave, sit down (with an arrow and the distance to the nearest seat).
+  "I know how to play" skips them, as does Skip on the card.
+- Then the phone starts buzzing, and a new student's first lecture comes straight away.
+
+Onboarding is remembered in the browser, so it's once per player. `?debug` and `?autowalk` skip it (the phone
+is free at once and nothing is saved); `?debug&intro` shows it anyway.
+
+Files: src/onboarding.ts (the rules, no three.js), src/onboardingGame.ts (in the world), src/ui/onboarding.ts,
+src/save.ts, src/outfits.ts (the looks); tests in tests/onboarding.test.ts, tests/outfits.test.ts and
+tests/gameShell.test.ts.
+
+## Student life: kekes, lectures and friends
+
+- **Keke fares**: get in a keke's driver's seat (they wait at the gate, **F**). Townspeople wave you down at
+  named places (a yellow sign over them, a yellow dot on the minimap); stop beside them, they climb in, say
+  where they're going, and pay when you stop there. 40% of each fare (not tips) goes to Mr Agbeko until he has
+  GH₵ 150 and the keke is yours ("work and pay"); after that every fare is yours.
+- **Your phone** buzzes with offers at the top of the screen: **Y** (or tap Accept) takes one as a mission,
+  **X** skips it. **P** opens the phone itself: today's lectures, the semester, friends' hearts, money and
+  achievements.
+  - **Lectures** (08:00, 11:00, 14:00, 16:00, in the campus blocks and the Afeti Auditorium): a blue beam marks
+    the block. Sit in one of its classrooms for 60% of the hour to attend. Ten lectures pass the semester.
+  - **Friends** (Dzifa, Edem, Kekeli, Elikem, and any of the people below who trust you enough) ask to meet at hangouts. Find them (pink dot and name), stay
+    close and hang out, and sit down together to make it go twice as fast. **B** buys you both food for GH₵ 15.
+    Each meet-up earns hearts.
+  - **Ride requests**: a passenger booked on the phone waits at their stop however far away you are, and pays
+    a GH₵ 2 booking bonus.
+- One game hour is two real minutes. Progress is kept in the browser (localStorage). A new game starts you
+  with GH₵ 150 from home (the story bible's), apart from the keke's GH₵ 150.
+
+Files: src/life.ts (the rules, no three.js), src/lifeGame.ts (in the world), src/ui/phone.ts, src/ui/toast.ts,
+src/fares.ts, src/faresGame.ts, src/ui/fares.ts, src/wallet.ts; tests in tests/life.test.ts, tests/fares.test.ts
+and tests/crowdRiders.test.ts.
+
+## People with lives of their own
+
+Seven people from the story bible (docs/story/cast.md) live in Ho whether you're there or not: **Kofi** looking
+for a room, **Abena** working to pay her fees, **Selorm** and his phone accessories, **Bright** and his football
+trial, quiet **Esi**, careless **Nii** and **Mawuli** the class rep.
+
+- Each has a **day**: where they are at each hour, at real places (the Discussion Area, Mummy's Kitchen, the
+  pitch, the TAXI RANK, Nogora Junction ...), home at night. Near you they're there in person, always in the
+  same body and clothes; when their day moves on they walk there along the roads. Those in your class come to
+  your lectures, and you find them sat in the room.
+- Each has a **story** that moves on by itself (a few game hours a stage): ignore Kofi and he finds a cheap room
+  far away; nobody helps Abena and she burns out. What happened goes round as **campus talk** (a line at the
+  top, and the phone).
+- Somebody with **💬** over them hasn't met you yet: walk up and press **T** (or tap the prompt). What you say
+  changes their story and their trust in you (hearts): lend Kofi GH₵ 20 (he pays it back), bring Abena notes,
+  buy waakye from her at Mummy's Kitchen, put GH₵ 50 into Selorm's stock, deliver for him for GH₵ 10, push
+  Bright to do his assignment, introduce Esi to Kofi, trust Nii with the slides (or don't)... Trust also
+  decides what they'll do with you (Esi won't go to the jams with a stranger) and who asks you out on the phone.
+- **P** shows who you've met, what they're up to now, and the campus talk.
+
+Their stories are kept with story time (game hours played) in the browser, so lives carry on across visits; a
+new game starts them all again. `?debug` exposes `holife.cast` (`holife.cast.cast.update(6)` runs six hours of
+story).
+
+Files: src/cast.ts (the people, their days and stories, no three.js), src/castGame.ts (in the world),
+src/ui/talk.ts (the conversation); crowd.ts `sendTo` / `placeSeated` / `dismiss` (walking somewhere by road,
+already sat); tests in tests/cast.test.ts and tests/crowd.test.ts.
+
 ## Multiplayer
 
 `npm run dev` also serves the multiplayer server on `/ws` (vite.config.ts), so everyone who opens the dev
-server's address plays together; the badge shows who's online. Players start as "Guest 1234" (kept in the
-browser) until they choose a name with **N**.
+server's address plays together; the badge shows who's online. Players are "Guest 1234" (kept in the
+browser) until they choose a name in the character creator or with **N**; their look (skin tone and clothes) is
+sent with their name and avatar, so everyone sees them as they chose.
 
-- `/?name=Kofi&avatar=6` — a name and avatar (0-6, the customiser's order) for this visit only, e.g. for a
+- `/?name=Kofi&avatar=6` — a name and avatar (0-11, the customiser's order) for this visit only, e.g. for a
   second test window.
 - `/?offline` — no connection. `/?server=ws://host:3000` — a standalone server started with `npm run server`
   (for a built game hosted elsewhere).
@@ -138,7 +258,12 @@ pings (a phone that left the hotspot) after 10-20 s.
 ### Talking to other players
 
 - Chat lines also float over the speaker's head.
-- **1–6** or the 😀 button: emotes (👋 👍 😂 👏 ❤️ 🙏).
+- **1–9, 0** or the 😀 button: emotes (👋 👍 😂 👏 ❤️ 🙏). **7–0** move the whole body: 🕺 dance, 😤 taunt,
+  🥊 shadowbox, 💀 play dead (you stay down till you walk off). Everyone online sees it, and townspeople nearby
+  answer: they dance with you, taunt or square up back, or step back from you dropping. Townspeople also stop at
+  the umbrella stalls to pick over the fruit and flinch back from a keke going right past. The clips are the
+  downloaded Mixamo animations baked onto the Rocketbox skeleton (`tools/mixamo/`); the four Mixamo-bodied
+  townspeople don't play them (a different skeleton), and sitting down or riding an emote is only its bubble.
 - **G** (or tap the prompt): wave at whoever you face, or wave back at whoever just waved at you.
 - **V** or the 🎙 button: join proximity voice. Hold V (or the button) to talk; on a phone, tap 🎙 to open or
   close the mic. Voices carry about 30 m, louder when closer and from where the speaker stands. It is
@@ -224,6 +349,27 @@ are: the sizes are in `INSIDE` at the top of `src/scene/interiors.ts` (wall thic
 and doorway widths), and what goes in each kind of building in `furnish()` there. Doorways are 1.0 m, a
 little wider than a real 0.9 m opening, so the player doesn't snag on the frame.
 
+The ways in (`src/scene/entrances.ts`, 2026-11-23) are **[guess]** sizes on a **[photo]** pattern. The
+pattern comes from Google Maps photospheres of HTU taken in Dec 2022 and Jan 2023. Those photospheres are
+older and badly geotagged, so the user's own photos should replace them.
+- **Plinth:** every building you can walk into stands on one, with its floor 30 cm up.
+- **Porches:** each door has a landing, one step down, and a concrete canopy. Campus porches have two columns.
+- **Corridors:** 18 rectangular campus blocks (classrooms, offices, halls) have an open corridor along the front
+  instead of a porch.
+  - It is 2.4 m deep, inside the outline and under the roof, on columns about 3.6 m apart.
+  - A step runs along its edge and round both ends.
+  - A door leads off it into every room: double doors near the back of a classroom, single ones elsewhere.
+  - Upper floors have the same corridor behind a 1 m parapet.
+
+The modern buildings (`src/scene/modern.ts`, 2026-11-24) are glass and aluminium panels instead of painted block:
+GCB Bank **[photo]** from the user's photo of GCB's branch design, and Zenith Bank, the Student Loan Office and the
+E-Library **[guess]**. Each has a glass shopfront on a long side, which you can see into and walk through. Above it
+are a deep fascia with the flat roof hidden behind, a cantilevered canopy over the door and a lit sign. A paved
+forecourt runs along the front with bollards. The banks also have an ATM wall, and inside a banking hall: a counter
+with a screen at each window, the bank's colour behind it, and rows of chairs to wait in (F to sit). Customers'
+cars are parked outside GCB. To make another building modern, give it `facade` in `FOOTPRINTS.fromList`
+(`layout.ts`); the styles are `FACADES` in `modern.ts`.
+
 The OSM data is saved in `src/scene/osmData.ts`, made by `tools/osm-extract.ts`. To bring in later
 edits to OpenStreetMap, run `node tools/osm-extract.ts --fetch`, then `npm test`. Map data © OpenStreetMap
 contributors, under the ODbL (https://www.openstreetmap.org/copyright).
@@ -241,9 +387,17 @@ help you find your way; the real buildings may not have them. No HTU crest or lo
   348801091) and OSM's outline of the auditorium's back wing both run up to 36 m outside that wall line.
   So on the auditorium's side the real wall must bend outwards, as the campus map draws it. Where does
   the wall really run, and is there one along Gbalave Street?
-- **The F. O. Kwami Block and the auditorium.** The hand-built auditorium's front is at x -24.
-  OSM's outline puts it at about x -34, and the satellite reading at -18.6. OSM's outline also has a
-  wing behind it reaching past the wall line. The hand-built version stays until a site visit settles it.
+- **The F. O. Kwami Block and the auditorium.** Settled 2026-11-24 from the user's photos, a Dec 2022 photosphere
+  at the turning circle and the Esri satellite view with OSM's outline over it (they agree): the auditorium moved
+  9 m west, its boulevard face on OSM's at x -33, its porch facing into the campus, square to the paved walk from
+  the south. 2026-11-25, measured on the user's straight-on photo against the floors: the front is about 33 m
+  (x -55.6 to -22.5), the hall's 18 m with a block either side, the round tower beyond (OSM's 27 m front ends at
+  the tower: the block on the boulevard side was added since, and the walkway wing west of the tower isn't traced).
+  The user: the porch is the main way in, and the seats climb from the ground floor to the top floor, so the stage
+  is at the road end. Still open: the F. O. Kwami Block really runs on past the front wall's line, so it stops
+  short of it here; the depths of the blocks and the wing; and the layout inside (no photos of it). Photo 4 of 2021 shows the name
+  on a face beside a tower with balconies, from outside the fence: here that is the boulevard face, as in the
+  2025 drone photo.
 - **Storeys and roofs.** OSM gives storeys for only 9 buildings; the list adds a few. The rest are
   guessed from their size, so a two-storey block may be drawn as one storey, or the other way round.
 - **The Asogli Complex** has no outline in OSM; it stays where the map and the satellite put it.
@@ -262,6 +416,10 @@ help you find your way; the real buildings may not have them. No HTU crest or lo
   sitting round you at any hour, everywhere. Real Poly Road is busier at the gate and at lecture changes, and
   quieter in the backstreets; the five Rocketbox outfits (suits, a footballer, a builder) are what was available,
   not what Ho wears. More avatars, and townspeople going into houses and shops, are next.
+- **The modern buildings.** GCB's look comes from a design photo of a GCB branch, not of the HTU branch itself.
+  Which side is its front, how tall is it, and does it have the ATM wall and the sign box? Zenith Bank, the Student
+  Loan Office and the E-Library are guessed outright. Which other campus buildings (and town banks and offices)
+  are glass-fronted? A photo of each settles it with one line in `layout.ts`.
 - **Insides.** Every room is guessed. Photos would settle the most: a main entrance up close (steps, door
   frame, door type), a classroom block's corridor or balcony walkway, the inside of a classroom and a
   staircase, a window close up (frame, louvres, burglar bars), and the inside of a Poly Road shop or chop
@@ -316,6 +474,9 @@ npm run typecheck # TypeScript check of src/
   every compound wall misses roads, houses and other compounds, and every compound in the walkable world can
   be walked into through its gate; poles are solid; every seat sits on something solid, faces a sensible
   way and has room to stand up in front or behind
+- the ways in: every floor is up on the plinth and most landings and steps read at their own height under a
+  foot; at least 10 campus blocks have a corridor that can be walked along end to end and entered from its
+  ends, with solid columns and a door into every room
 - the insides (Prototype 007): at least 200 buildings can be entered; every front door can be walked through
   from the street; every room and every doorway inside can be reached from the door past the furniture
   (the fill crosses each doorway by really walking through it both ways); the walls are solid everywhere but
@@ -372,10 +533,18 @@ behind you, so it looks down over your shoulder.
 - `src/scene/campus.ts` — paving, roads, the boulevard and its walls, roundabout, street lights, the
   front campus's trees, cars, benches, flag
 - `src/scene/buildings.ts` — auditorium and F. O. Kwami Block, Asogli Complex
+- `src/scene/automobile.ts` — the Automobile Department quarter: the department and its classroom, the HTU-JMTC
+  Vehicle Service Centre, the Amatrol Lab block, the yard with its wall and hut, the forecourt, the taxi rank's canopy,
+  the octagon's lantern, screens and court, and the campus wall down the west side
 - `src/scene/footprints.ts` — every other building, from its OSM outline: walls, roofs, windows, doors,
   name boards, the octagon's central hall; which ones get an inside
 - `src/scene/interiors.ts` — the insides (007): where the door goes, rooms and doorways, furniture
   (planInterior), drawing them (drawInterior), and the indoors lookup (Indoors)
+- `src/scene/modern.ts` — the modern buildings: glass shopfronts, aluminium panels, fascia, canopy, ATMs, lit
+  signs, bollards, forecourts and customers' cars (FACADES, frontBays, drawFacade)
+- `src/scene/cars.ts` — car models lofted in code: saloon, hatchback, taxi, trotro, SUV, pickup (buildCars)
+- `src/scene/entrances.ts` — the ways in: the plinth, the landing, step and canopy at each door, and the
+  corridors along campus blocks (planned by interiors.ts, drawn by footprints.ts)
 - `src/scene/grounds.ts` — OSM roads and paths, the campus lawn, the pitch, where trees go, the grass map
 - `src/scene/nature.ts` — grass and earth textures (drawn in code, laid on in world space), the trees, wind
 - `src/scene/grass.ts` — the grass tufts round the player, and the map of where grass grows

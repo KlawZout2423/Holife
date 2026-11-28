@@ -14,10 +14,10 @@ import { roadDistance, type RoadLine } from './grounds.ts';
 import { boxes, LAYER, roundFootprint, seeded, type BoxSpec, type FlatSpec, type Placement, type Seat } from './kit.ts';
 import { APPROACH, BOUNDS, STREET } from './layout.ts';
 import { DRUM, signboards, StaticBatch, UNIT_FLAT, umbrellaGeometry, type Signboard, type SmokeSpot } from './props.ts';
-import { containerMaterial } from './nature.ts';
+import { stage1ContainerMaterial } from './nature.ts';
 import { PROP_MODELS, type RealProps } from './realProps.ts';
 
-export type StallKind = 'kiosk' | 'umbrella' | 'food' | 'grill' | 'chop bar' | 'drinking spot';
+export type StallKind = 'kiosk' | 'umbrella' | 'produce' | 'food' | 'grill' | 'chop bar' | 'drinking spot';
 
 /** One vendor's patch: its ground rectangle, which stretch of road it is on, and which side faces the road. */
 export interface Stall extends Rect {
@@ -31,6 +31,8 @@ export interface Stall extends Rect {
 const SIZE: Record<StallKind, { len: number; depth: number }> = {
   kiosk: { len: 2.6, depth: 2.3 },
   umbrella: { len: 2.6, depth: 2.4 },
+  // Shop counters are built in shops.ts; this entry only keeps the StallKind exhaustive.
+  produce: { len: 2.6, depth: 2.4 },
   food: { len: 2.9, depth: 2.4 },
   grill: { len: 2.0, depth: 2.0 },
   'chop bar': { len: 7.2, depth: 4.6 },
@@ -73,6 +75,10 @@ export function planMarket(houses: readonly (readonly number[])[], roads: readon
         const { len, depth } = SIZE[kind];
         if (z + len > s.toZ) continue;
         const f = front(z, z + len);
+        // The permanent shop frontage starts here; small umbrella/food tables further on would compete with it.
+        // Gate and early-Poly vendors, kiosks, grills and the larger food places are unaffected.
+        const shopFrontage = (s.name === 'poly east' || s.name === 'poly west') && z >= APPROACH.shopStrip.fromZ;
+        if (shopFrontage && (kind === 'umbrella' || kind === 'food')) continue;
         const r: Stall = { kind, stretch: s.name, side: s.side, minZ: z, maxZ: z + len, minX: s.side > 0 ? f : f - depth, maxX: s.side > 0 ? f + depth : f };
         if (!isClear(r, nearHouses, nearRoads, [...solids, ...out])) continue;
         out.push(r);
@@ -192,7 +198,7 @@ export function buildMarket(scene: THREE.Scene, stalls: readonly Stall[], b: Str
   if (p.containers.length) {
     const kiosks = new StaticBatch();
     for (const k of p.containers) kiosks.box(k);
-    scene.add(kiosks.mesh('kiosks', containerMaterial(0xffffff, 1, true)));
+    scene.add(kiosks.mesh('kiosks', stage1ContainerMaterial(0xffffff, 1, true)));
   }
   if (p.glow.length) scene.add(boxes('stall fires', p.glow, 0xffffff, { material: new THREE.MeshBasicMaterial({ color: 0xffffff }) }));
   const signs = signboards('stall signs', p.signs);
@@ -244,9 +250,19 @@ function buildStall(st: Stall, p: Parts, rand: () => number, real: RealProps): v
       const body = box(0.3, 2.3, z0 + 0.1, z1 - 0.1, 2.45, 0, pick(KIOSK_COLOURS));
       p.containers.push(body);
       p.hidden.push(body);
+      // Stage 1: a kiosk is folded steel, not a smooth painted cube. Panel seams, corner posts, a hatch with a
+      // surround, a counter with a lip and a roof edge with brackets. All into the street's existing opaque batch.
+      for (let j = 1; j < 5; j++) {
+        const zj = z0 + 0.1 + (j * (z1 - z0 - 0.2)) / 5;
+        p.detail.push(box(0.28, 0.315, zj - 0.018, zj + 0.018, 2.36, 0.06, 0x7e7a72));
+      }
+      for (const zz of [z0 + 0.09, z1 - 0.09]) p.detail.push(box(0.26, 0.34, zz - 0.03, zz + 0.03, 2.45, 0, 0x6d6961));
       p.detail.push(box(0.12, 2.42, z0, z1, 0.08, 2.45, 0x8f9296)); // roof sheet, overhanging the front
+      p.detail.push(box(0.06, 2.42, z0 + 0.06, z1 - 0.06, 0.05, 2.53, 0x7b7d7d)); // folded edge of the overhang
+      for (const zz of [z0 + 0.32, z1 - 0.32]) p.detail.push(box(0.32, 0.95, zz - 0.03, zz + 0.03, 0.06, 2.4, 0x5d5a54));
+      p.detail.push(box(0.2, 0.26, zc - 0.93, zc + 0.93, 1.17, 0.94, 0x55504a)); // hatch surround
       p.detail.push(box(0.26, 0.31, zc - 0.8, zc + 0.8, 1.05, 0.95, 0x2a2420)); // the open hatch
-      p.detail.push(box(0.0, 0.31, zc - 0.9, zc + 0.9, 0.05, 0.92, 0xd8d2c4)); // counter
+      p.detail.push(box(-0.05, 0.31, zc - 0.95, zc + 0.95, 0.06, 0.95, 0xd8d2c4)); // counter with a projecting lip
       for (let i = 0; i < 3; i++) p.detail.push(box(0.05, 0.22, zc - 0.6 + i * 0.45, zc - 0.35 + i * 0.45, 0.14 + rand() * 0.1, 0.97, pick(PRODUCE)));
       sign(0.27, 2.17, zc, st.maxZ - st.minZ - 0.5, 0.38, pick(KIOSK_NAMES));
       break;

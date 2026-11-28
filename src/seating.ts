@@ -12,24 +12,34 @@ export const SIT_REACH = 1.6;
 export const taken = new Set<Seat>();
 
 /**
+ * Who rides on a seat that moves (a townsperson on a keke's bench): followCarrier moves them along the moment it moves
+ * the seat, so whatever order the game steps things in, nobody is drawn where their seat was a frame ago.
+ */
+export const riders = new Map<Seat, () => void>();
+
+/**
  * The nearest free seat within reach of (x, z), or null. A seat in a vehicle is as near as its nearest door: by a
  * keke's front door you get the driver's seat, by its back door the bench, though the bench is the nearer seat.
  */
 export function nearestSeat(seats: readonly Seat[], x: number, z: number, reach = SIT_REACH): Seat | null {
   let best: Seat | null = null;
   let bestD = reach;
+  let bestSeatD = Infinity;
   for (const s of seats) {
     if (taken.has(s)) continue;
     if (Math.abs(s.x - x) > reach + 2 || Math.abs(s.z - z) > reach + 2) continue;
     const b = boardingOf(s);
-    let d = Math.hypot(s.x - x, s.z - z);
+    const seatD = Math.hypot(s.x - x, s.z - z);
+    let d = seatD;
     if (b) for (const w of b.ways) {
       const door = onCarrier(b.carrier, w.door.x, w.door.z);
       d = Math.min(d, Math.hypot(door.x - x, door.z - z));
     }
-    if (d <= bestD) {
+    // Side-by-side seats share a door: when two seats are equally near a door, pick the one you're standing beside.
+    if (d < bestD || (d === bestD && seatD < bestSeatD)) {
       best = s;
       bestD = d;
+      bestSeatD = seatD;
     }
   }
   return best;
@@ -142,6 +152,8 @@ export function onCarrier3(c: Carrier, lx: number, ly: number, lz: number): { x:
 export interface Way {
   door: { x: number; z: number };
   feet: { x: number; z: number };
+  /** A point inside the vehicle passed between the door and the seat (the coach's entrance), in its frame. */
+  via?: { x: number; z: number };
 }
 
 export interface Boarding {
@@ -157,6 +169,11 @@ export interface Boarding {
   readonly roof?: (lx: number, lz: number) => number | null;
   /** The ways in and out, the nearer door first when there's a choice. */
   readonly ways: readonly Way[];
+  /**
+   * Too low inside to stand up in (the cars, the coach): getting in, you crouch by the door and slide onto the seat;
+   * getting out, you swing out at seat height and stand up outside (player.ts). A keke you step up into and out of.
+   */
+  readonly slide?: boolean;
   /** The driver's seat: sitting in it takes the controls. */
   readonly driver?: boolean;
   /** Where the hands hold on while seated (a handlebar's grips), in the vehicle's frame; moved as it steers. */
@@ -184,6 +201,7 @@ export function followCarrier(seat: Seat): void {
   seat.y = p.y;
   seat.z = p.z;
   seat.yaw = facingFront(b.carrier);
+  riders.get(seat)?.();
 }
 
 /** The way out (or in) whose door is clear, nearest to (x, z); null if every door is blocked. */

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { GAIT_SPEED, angleTo } from './locomotion.ts';
+import { registerStage1Material } from './scene/stage1Materials.ts';
 
 /**
  * The player's body: Microsoft Rocketbox "Male_Adult_12" (MIT, see public/models/LICENSE-Microsoft-Rocketbox.txt),
@@ -9,11 +10,123 @@ import { GAIT_SPEED, angleTo } from './locomotion.ts';
  * chair). Built outside this repo by HoLife-rocketbox-spike/tools/build_glb.py.
  */
 export const CHARACTER_URL = 'models/male_adult_12.glb';
+/** [guess] How much of the sky photo's light (scene/stage1Materials.ts) falls on people: enough to see a face in shade. */
+const SKY_FILL = 1;
 
 export type Clip = 'Idle' | 'Walk' | 'Run' | 'Sprint' | 'Sit';
 type Moving = 'Walk' | 'Run' | 'Sprint';
 const MOVING: readonly Moving[] = ['Walk', 'Run', 'Sprint'];
 const CLIPS: readonly Clip[] = ['Idle', 'Walk', 'Run', 'Sprint', 'Sit'];
+
+/** Animation-only GLB baked from the downloaded Mixamo FBXs by tools/mixamo/bake_anims.py. */
+export const GESTURE_URL = 'models/anim/mixamo-extra.glb';
+/** Every downloaded animation, in the order they were added. Append here when a new clip arrives. */
+export const GESTURE_ORDER = ['Sit2', 'BackStep', 'PickFruit', 'JumpDown', 'SitPose', 'Bboy', 'Boxing', 'Dying',
+  'StandPose', 'Uppercut', 'Taunt'] as const;
+export type Gesture = typeof GESTURE_ORDER[number];
+/** Seconds to crossfade a one-shot gesture in and out. */
+export const GESTURE_FADE = 0.15;
+/** A clip shorter than this (the two 2-frame poses) is held long enough to be seen at 30 FPS. */
+export const MIN_GESTURE_TIME = 0.1;
+/** A gesture (a held pose too) gives way, fading out, once the body walks off: `after` s in, faster than `speed` m/s. */
+export const GESTURE_YIELD = { speed: 0.5, after: 0.3 };
+/** Fastest root motion still taken for walking. A one-frame jump past this is a collision push-out, not a step. */
+const MAX_ANIMATED_ROOT_SPEED = GAIT_SPEED.sprint * 2;
+/** Bones whose offsets tell the skeleton the gestures were baked on (Rocketbox's biped: bones along +x) from others. */
+const RIG_PROBES = ['Bip01_Spine', 'Bip01_L_Calf', 'Bip01_L_UpperArm'];
+
+/**
+ * Moves a model can carry in its own GLB beside the core clips, on its own rig: the 'fly' student
+ * (models/fly_male_01.glb, built by HoLife-rocketbox-spike/tools/fly_c_anims.py) has them all. A body whose model
+ * lacks one just doesn't play it.
+ */
+export const MOVES = ['Wave', 'Talk', 'Handshake', 'Dance', 'JumpUp', 'Fall', 'Land', 'Climb'] as const;
+export type Move = typeof MOVES[number];
+/** Seconds a move eases in over what was playing (and out again), unless it is played with its own. */
+export const MOVE_FADE = 0.2;
+
+/** How to play a move: looped (Talk, Dance) or once; how fast; from where (0..1 of the clip); how soon it's in. */
+export interface MoveOptions {
+  loop?: boolean;
+  speed?: number;
+  from?: number;
+  fade?: number;
+  /** Played out, keep its last frame until the next move (JumpUp until take-off, Fall until the ground). */
+  hold?: boolean;
+}
+
+/** The tee's hem bones on the fly model: front, left, back, right panels below the waist. */
+const HEM_BONES = ['hem_f', 'hem_l', 'hem_b', 'hem_r'];
+/** A hem panel swings like a 15 cm pendulum, √(g / 0.15) ≈ 8 rad/s; cloth damps it fast. */
+const HEM_OMEGA = 8;
+const HEM_ZETA = 0.35;
+/** How far a panel swings out at most (radians), and how far it floats up in free fall. */
+const HEM_MAX = 0.9;
+const HEM_FLOAT = 0.35;
+
+/** One step of a damped spring (a hem panel swinging out by x radians, toward `target`), steady at any frame time. */
+export function springStep(s: { x: number; v: number }, target: number, dt: number, omega = HEM_OMEGA, zeta = HEM_ZETA): void {
+  let left = Math.min(dt, 0.1); // a hitch is not a shove
+  while (left > 1e-6) {
+    const h = Math.min(left, 1 / 120);
+    s.v += (omega * omega * (target - s.x) - 2 * zeta * omega * s.v) * h;
+    s.x += s.v * h;
+    left -= h;
+  }
+}
+
+/** Weight of a one-shot gesture at `time`: fade in, hold, fade out. Short poses shrink the fade to fit. */
+export function gestureBlend(time: number, duration: number, fade = GESTURE_FADE): number {
+  if (duration <= 0) return 0;
+  const f = Math.min(fade, duration / 2);
+  if (f <= 0) return 0;
+  const t = THREE.MathUtils.clamp(time, 0, duration);
+  return THREE.MathUtils.clamp(Math.min(t, duration - t) / f, 0, 1);
+}
+
+/** Has a one-shot clip reached its end? A gesture cannot be replayed until this is true. */
+export function oneShotDone(time: number, duration: number): boolean {
+  return time >= duration;
+}
+
+/**
+ * Keeps what a baked gesture can play on any Rocketbox body: every rotation and the pelvis's travel. The other
+ * translations are the bundle avatar's own bone lengths (a woman playing them would get a man's arms and legs) and
+ * the scales are all 1, so they go: two thirds of the tracks. The probe bones' offsets are kept in `userData.rig`, the
+ * skeleton the clip was baked on, for gestureRigFits.
+ */
+export function trimGestureTracks(clip: THREE.AnimationClip): THREE.AnimationClip {
+  const rig: Record<string, number[]> = {};
+  clip.tracks = clip.tracks.filter((t) => {
+    const dot = t.name.lastIndexOf('.');
+    const node = t.name.slice(0, dot);
+    const prop = t.name.slice(dot + 1);
+    if (prop === 'position' && RIG_PROBES.includes(node)) rig[node] = Array.from(t.values.slice(0, 3));
+    return prop === 'quaternion' || (prop === 'position' && node === 'Bip01_Pelvis');
+  });
+  if (Object.keys(rig).length) clip.userData.rig = rig;
+  return clip;
+}
+
+/**
+ * Is `model`'s skeleton the kind a gesture was baked on (`rig`, trimGestureTracks)? The same bones, each pointing the
+ * same way from its parent: every Rocketbox body, a man's or a woman's, but not a Mixamo body with Bip01 names on
+ * Mixamo bones, nor the custom player's rig. A clip that names no rig fits anything.
+ */
+export function gestureRigFits(rig: Readonly<Record<string, readonly number[]>> | undefined, model: THREE.Object3D): boolean {
+  if (!rig) return true;
+  const want = new THREE.Vector3();
+  const have = new THREE.Vector3();
+  for (const [name, off] of Object.entries(rig)) {
+    const b = bone(model, name);
+    if (!b) return false;
+    want.fromArray(off as number[]);
+    have.copy(b.position);
+    if (want.lengthSq() < 1e-12 || have.lengthSq() < 1e-12) return want.lengthSq() < 1e-12 && have.lengthSq() < 1e-12;
+    if (want.normalize().dot(have.normalize()) < 0.9) return false;
+  }
+  return true;
+}
 
 /** Metres the hips travel in one cycle of each clip, measured when the clips were baked (build_glb.py's drift). */
 export const STRIDE: Record<Moving, number> = { Walk: 1.214, Run: 2.112, Sprint: 3.504 };
@@ -66,6 +179,8 @@ export function footstrike(prev: number, next: number): boolean {
 export interface CharacterAsset {
   readonly template: THREE.Object3D;
   readonly clips: ReadonlyMap<Clip, THREE.AnimationClip>;
+  /** The model's own moves (MOVES), if it has any. */
+  readonly moves?: ReadonlyMap<Move, THREE.AnimationClip>;
   /** Where in each moving clip's cycle (0..1) the left foot is furthest forward, so the clips can be lined up. */
   readonly footfall: Readonly<Record<Moving, number>>;
   /** The hips while seated, in the character's own frame (front -Z, feet on y 0). */
@@ -79,6 +194,28 @@ export interface CharacterAsset {
 }
 
 const assets = new Map<string, Promise<CharacterAsset>>();
+const gestureAssets = new Map<string, Promise<ReadonlyMap<Gesture, THREE.AnimationClip>>>();
+
+/**
+ * Loads the baked Mixamo clips once, however many characters use them. The bundle has no mesh: only its named
+ * AnimationClips are kept, and they drive the bones of whichever character plays them.
+ */
+export function loadGestures(url = GESTURE_URL): Promise<ReadonlyMap<Gesture, THREE.AnimationClip>> {
+  let p = gestureAssets.get(url);
+  if (!p) {
+    p = new GLTFLoader().loadAsync(url).then((gltf) => {
+      const clips = new Map<Gesture, THREE.AnimationClip>();
+      const shifted = new Set<ArrayLike<number>>();
+      for (const clip of gltf.animations) {
+        if (!(GESTURE_ORDER as readonly string[]).includes(clip.name)) continue;
+        clips.set(clip.name as Gesture, trimGestureTracks(startAtZero(clip, shifted)));
+      }
+      return clips;
+    });
+    gestureAssets.set(url, p);
+  }
+  return p;
+}
 
 /**
  * Loads a character model once, however many characters wear it. Rejects if the file can't be loaded. `stride` is
@@ -101,14 +238,22 @@ function prepare(scene: THREE.Object3D, animations: THREE.AnimationClip[], aniso
     mesh.frustumCulled = false;
     for (const m of [mesh.material].flat() as THREE.MeshStandardMaterial[]) {
       for (const t of [m.map, m.normalMap]) if (t) t.anisotropy = anisotropy; // sharper at a glancing angle
+      // Lit by the sky all round, not just the sun and the hemisphere light, so faces read from every side.
+      if ((m as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
+        m.envMapIntensity = SKY_FILL;
+        m.roughness = Math.max(m.roughness, 0.6); // skin and cloth: no mirror shine from the sky
+        registerStage1Material(m);
+      }
     }
   });
   const clips = new Map<Clip, THREE.AnimationClip>();
+  const moves = new Map<Move, THREE.AnimationClip>();
   const shifted = new Set<ArrayLike<number>>();
   for (const clip of animations) {
     if ((CLIPS as readonly string[]).includes(clip.name)) clips.set(clip.name as Clip, startAtZero(clip, shifted));
+    else if ((MOVES as readonly string[]).includes(clip.name)) moves.set(clip.name as Move, startAtZero(clip, shifted));
   }
-  return { template: scene, clips, stride, ...measure(scene, clips) };
+  return { template: scene, clips, moves, stride, ...measure(scene, clips) };
 }
 
 /**
@@ -339,6 +484,162 @@ function solveTwoBoneIK(
   rootFrame.updateMatrixWorld(true);
 }
 
+// --- holding on: a hand closed round a handlebar --------------------------------------------------------------------
+// The clips have no grip: seated, the hands lie open, so on a keke's bars they hovered flat. Each finger is bent on
+// the way it already curls in the pose it's in (any rig: Rocketbox's Bip01 and MPFB's index_01_l bend on different
+// local axes), a little each joint, after the arm has reached the bar.
+
+/**
+ * [guess] How far each finger joint closes round a keke's grip (about 35 mm of rubber) beyond the clip's pose, rad:
+ * knuckle, middle, tip; the thumb's (its base is left as the clip has it); and how much of the wrist-to-knuckles
+ * length the wrist is drawn back off the grip, so the bar lies in the closed fingers, not in the wrist; and the way
+ * the fingers point from the wrist, as much forward and down (onTheGrip).
+ */
+export const GRIP = { finger: [0.85, 1.1, 0.7], thumb: [0, 0.45, 0.5], palm: 1, reach: [0.85, 0.5] };
+
+/** One finger joint closing: the axis (its own frame) it bends on and how far, and its rotation before and after. */
+interface GripJoint {
+  bone: THREE.Object3D;
+  axis: THREE.Vector3;
+  angle: number;
+  base: THREE.Quaternion;
+  written: THREE.Quaternion;
+}
+
+/** A hand's fingers (each a chain from the knuckle out), its thumb, and the joints that close, once worked out. */
+interface Hand {
+  fingers: THREE.Object3D[][];
+  thumb: THREE.Object3D[];
+  /** The middle finger's knuckle: where the bar goes. */
+  knuckle: THREE.Object3D;
+  joints: GripJoint[] | null;
+  holding: boolean;
+}
+
+function handOf(model: THREE.Object3D, side: 'L' | 'R', s: 'l' | 'r'): Hand | null {
+  const chain = (names: string[]) => names.map((n) => bone(model, n)).filter((b): b is THREE.Object3D => !!b);
+  const bip = (i: number) => chain([`Bip01 ${side} Finger${i}`, `Bip01 ${side} Finger${i}1`, `Bip01 ${side} Finger${i}2`]);
+  const mpfb = (n: string) => chain([`${n}_01_${s}`, `${n}_02_${s}`, `${n}_03_${s}`]);
+  let thumb = bip(0);
+  let fingers = [1, 2, 3, 4].map(bip);
+  if (fingers.every((f) => f.length < 2)) {
+    thumb = mpfb('thumb');
+    fingers = ['index', 'middle', 'ring', 'pinky'].map(mpfb);
+  }
+  fingers = fingers.filter((f) => f.length >= 2);
+  if (!fingers.length) return null;
+  return { fingers, thumb, knuckle: fingers[Math.min(1, fingers.length - 1)][0], joints: null, holding: false };
+}
+
+/** The way a chain of joints curls now (in the world), summed over its bends; near zero if it's held straight. */
+function bendOf(chain: readonly THREE.Object3D[]): THREE.Vector3 {
+  const pts = chain.map((b) => b.getWorldPosition(new THREE.Vector3()));
+  const tip = chain[chain.length - 1].children.find((c) => c.position.lengthSq() > 1e-8);
+  if (tip) pts.push(tip.getWorldPosition(new THREE.Vector3()));
+  const out = new THREE.Vector3();
+  for (let k = 0; k + 2 < pts.length; k++) {
+    const d1 = pts[k + 1].clone().sub(pts[k]).normalize();
+    const d2 = pts[k + 2].clone().sub(pts[k + 1]).normalize();
+    out.add(d1.cross(d2));
+  }
+  return out;
+}
+
+/** Which joints close and on what axis: the four fingers together, the way they curl now, and the thumb its way. */
+function gripJoints(hand: Hand): GripJoint[] {
+  const joints: GripJoint[] = [];
+  const add = (chain: readonly THREE.Object3D[], world: THREE.Vector3, angles: readonly number[]) =>
+    chain.forEach((b, k) => {
+      if (!angles[k]) return;
+      const into = b.getWorldQuaternion(new THREE.Quaternion()).invert();
+      joints.push({ bone: b, axis: world.clone().applyQuaternion(into).normalize(), angle: angles[k], base: new THREE.Quaternion(), written: new THREE.Quaternion(2, 2, 2, 2) });
+    });
+  const fingers = new THREE.Vector3();
+  for (const f of hand.fingers) fingers.add(bendOf(f));
+  if (fingers.length() > 0.05) for (const f of hand.fingers) add(f, fingers.normalize(), GRIP.finger);
+  const thumb = hand.thumb.length >= 2 ? bendOf(hand.thumb) : new THREE.Vector3();
+  if (thumb.length() > 0.05) add(hand.thumb, thumb.normalize(), GRIP.thumb);
+  return joints;
+}
+
+const _gripQ = new THREE.Quaternion();
+
+/** Closes a hand `w` of the way round what it holds (from whatever pose the clip gave its fingers this frame). */
+function closeHand(hand: Hand, w: number): void {
+  hand.joints ??= gripJoints(hand);
+  for (const j of hand.joints) {
+    // left as written last frame (no clip set it since): from where it was before, not closing on top of itself
+    if (j.bone.quaternion.equals(j.written)) j.bone.quaternion.copy(j.base);
+    else j.base.copy(j.bone.quaternion);
+    j.bone.quaternion.multiply(_gripQ.setFromAxisAngle(j.axis, j.angle * w));
+    j.written.copy(j.bone.quaternion);
+  }
+  hand.holding = true;
+}
+
+/** Lets go: the fingers back as they were, unless a clip has set them since. */
+function openHand(hand: Hand | null): void {
+  if (!hand?.holding || !hand.joints) return;
+  for (const j of hand.joints) if (j.bone.quaternion.equals(j.written)) j.bone.quaternion.copy(j.base);
+  hand.holding = false;
+}
+
+/**
+ * Turns the hand at `wrist` (`w` of the way) so it sits on a handlebar grip as a rider's does: the knuckles in a line
+ * along the grip, index finger in by the stem and little finger out at the end (`out`, unit), the back of the hand up
+ * and the fingers over the front of the bar (`fwd`: the vehicle's forward, unit), whatever way the clip left it.
+ */
+function onTheGrip(hand: Hand, wrist: THREE.Object3D, out: THREE.Vector3, fwd: THREE.Vector3, w: number): void {
+  const f = hand.fingers;
+  if (f.length < 2 || !wrist.parent) return;
+  f[0][0].getWorldPosition(_ga);
+  f[f.length - 1][0].getWorldPosition(_gb);
+  _gu.subVectors(_gb, _ga).normalize(); // across the knuckles, index to little finger
+  wrist.getWorldPosition(_ga);
+  hand.knuckle.getWorldPosition(_gb);
+  _gv.subVectors(_gb, _ga);
+  _gv.addScaledVector(_gu, -_gv.dot(_gu)).normalize(); // wrist to knuckles, square to that
+  _gU.copy(out);
+  _gV.copy(fwd).multiplyScalar(GRIP.reach[0]).addScaledVector(THREE.Object3D.DEFAULT_UP, -GRIP.reach[1]);
+  _gV.addScaledVector(_gU, -_gV.dot(_gU)).normalize();
+  if (_gu.lengthSq() < 1e-6 || _gv.lengthSq() < 1e-6 || _gV.lengthSq() < 1e-6) return;
+  _gm1.makeBasis(_gu, _gv, _gw.crossVectors(_gu, _gv));
+  _gm2.makeBasis(_gU, _gV, _gW.crossVectors(_gU, _gV));
+  _gDelta.setFromRotationMatrix(_gm2.multiply(_gm1.transpose())); // the hand's frame onto the one wanted
+  if (w < 1) _gDelta.slerpQuaternions(_gNone, _gDelta, w);
+  wrist.getWorldQuaternion(_gHand);
+  wrist.parent.getWorldQuaternion(_gParent);
+  wrist.quaternion.copy(_gParent.invert().multiply(_gDelta.multiply(_gHand)));
+  wrist.updateMatrixWorld(true);
+}
+
+const _ga = new THREE.Vector3();
+const _gb = new THREE.Vector3();
+const _gu = new THREE.Vector3();
+const _gv = new THREE.Vector3();
+const _gw = new THREE.Vector3();
+const _gU = new THREE.Vector3();
+const _gV = new THREE.Vector3();
+const _gW = new THREE.Vector3();
+const _gm1 = new THREE.Matrix4();
+const _gm2 = new THREE.Matrix4();
+const _gDelta = new THREE.Quaternion();
+const _gNone = new THREE.Quaternion();
+const _gHand = new THREE.Quaternion();
+const _gParent = new THREE.Quaternion();
+const _gOut = new THREE.Vector3();
+const _gFwd = new THREE.Vector3();
+
+const _wrist = new THREE.Vector3();
+const _knuckle = new THREE.Vector3();
+const _gripAt = new THREE.Vector3();
+const _upperWas = new THREE.Quaternion();
+const _foreWas = new THREE.Quaternion();
+const _upperIK = new THREE.Quaternion();
+const _foreIK = new THREE.Quaternion();
+const _handWas = new THREE.Quaternion();
+const _handIK = new THREE.Quaternion();
+
 // --- ducking under a low roof -------------------------------------------------------------------------------------
 // Getting into a keke, a grown man folds himself in two: its cab is about 1.3 m high inside. The clips have no such
 // move, so it's bent on top of whatever is playing: the hips come down (the knees bend) and the back bends forward,
@@ -521,6 +822,49 @@ export function duckFor(need: number, depth: number, drop: number): number {
   return hi;
 }
 
+// --- the tee's hem, on springs ------------------------------------------------------------------------------------
+// The fly model's long tee hangs below the waist on four hem bones (front, left, back, right). The clips leave them at
+// rest; here each panel swings out as the waist is pulled away from it (it lags, like cloth), floats up in a fall and
+// settles back, on a damped spring per panel.
+
+interface Hem {
+  readonly bone: THREE.Object3D;
+  /** The bone's own rest turn, which the swing goes on top of. */
+  readonly rest: THREE.Quaternion;
+  /** The swing's axis in the pelvis's frame: turning about it takes the panel up and outward. */
+  readonly axis: THREE.Vector3;
+  /** Which way the panel faces out, in the pelvis's frame. */
+  readonly out: THREE.Vector3;
+  readonly s: { x: number; v: number };
+}
+
+/** The model's hem panels, measured as it stands in its bind pose (just cloned, nothing played yet). */
+function hemsOf(model: THREE.Object3D): Hem[] {
+  model.updateMatrixWorld(true);
+  const hems: Hem[] = [];
+  for (const name of HEM_BONES) {
+    const bone = model.getObjectByName(name);
+    const pelvis = bone?.parent;
+    if (!bone || !pelvis) continue;
+    // out: from the pelvis to the panel's top, level (they hang round it); the swing takes "down" toward that
+    const out = bone.getWorldPosition(new THREE.Vector3()).sub(pelvis.getWorldPosition(new THREE.Vector3()));
+    out.y = 0;
+    if (out.lengthSq() < 1e-8) continue;
+    out.normalize();
+    const axis = new THREE.Vector3(0, -1, 0).cross(out);
+    const toPelvis = pelvis.getWorldQuaternion(new THREE.Quaternion()).invert();
+    hems.push({ bone, rest: bone.quaternion.clone(), axis: axis.applyQuaternion(toPelvis).normalize(), out: out.applyQuaternion(toPelvis), s: { x: 0, v: 0 } });
+  }
+  return hems;
+}
+
+const _hemAt = new THREE.Vector3();
+const _hemV = new THREE.Vector3();
+const _hemA = new THREE.Vector3();
+const _hemOut = new THREE.Vector3();
+const _hemQ = new THREE.Quaternion();
+const _hemTurn = new THREE.Quaternion();
+
 /**
  * Animates one character from how its root moves: the walk, jog and sprint blend by speed on one clock tied to the
  * ground covered, so the feet don't slide; it leans into turns; it settles into a seated pose. It reads only the
@@ -534,6 +878,33 @@ export class CharacterBody {
   private asset: CharacterAsset | null = null;
   private mixer: THREE.AnimationMixer | null = null;
   private readonly actions = new Map<Clip, THREE.AnimationAction>();
+  /** The baked Mixamo clips, installed as actions when a model is attached. */
+  private gestureClips: ReadonlyMap<Gesture, THREE.AnimationClip> | null = null;
+  private readonly gestures = new Map<Gesture, THREE.AnimationAction>();
+  private active: {
+    readonly name: Gesture;
+    readonly action: THREE.AnimationAction;
+    time: number;
+    readonly duration: number;
+    /** Stays in its last pose after the end (playing dead), till the body moves or another gesture takes over. */
+    readonly hold: boolean;
+    /** Going out: from what weight, how far in, over how long. */
+    out: { from: number; t: number; len: number } | null;
+  } | null = null;
+  /** Do the gestures fit this body's skeleton (gestureRigFits)? Checked when the model or the gestures change. */
+  private gestureFit = true;
+  /** The model's own moves (MOVES) as actions, and how much of the pose each has now. */
+  private readonly moveActions = new Map<Move, THREE.AnimationAction>();
+  private readonly moveWeights = new Map<Move, number>();
+  /** The move playing (the others are easing out), or null. */
+  private move: { readonly name: Move; readonly action: THREE.AnimationAction; readonly loop: boolean; readonly hold: boolean } | null = null;
+  /** Seconds the crossfade in hand takes: into a move, from one move to the next, or back out of them. */
+  private moveFade = MOVE_FADE;
+  /** Off the ground (jumping, falling): the feet are left to the clips, not stood on whatever is below. */
+  airborne = false;
+  private hems: Hem[] = [];
+  /** The waist (the hems' pelvis) as it moved: where it was, how fast it went and how hard it was pulled (smoothed). */
+  private readonly waist = { at: new THREE.Vector3(), v: new THREE.Vector3(), a: new THREE.Vector3(), fresh: true };
   private readonly last = new THREE.Vector3();
   private lastHeading: number;
   private speed = 0;
@@ -590,6 +961,8 @@ export class CharacterBody {
   private rightLeg: LegBones | null = null;
   private leftArm: LegBones | null = null;
   private rightArm: LegBones | null = null;
+  private leftHand: Hand | null = null;
+  private rightHand: Hand | null = null;
   private readonly leftPlant: FootPlant = { planted: false, worldPos: new THREE.Vector3(), weight: 0 };
   private readonly rightPlant: FootPlant = { planted: false, worldPos: new THREE.Vector3(), weight: 0 };
 
@@ -606,10 +979,24 @@ export class CharacterBody {
   }
 
   /**
+   * Refreshes the last-known root bookkeeping after a body was hidden while its agent kept moving. Unlike
+   * settleNow(), this keeps the pose, gesture, speed and foot plants: the next update continues the walk rather
+   * than reading the hidden distance as one dash or cutting to idle.
+   */
+  resync(): void {
+    this.waist.fresh = true;
+    this.last.copy(this.root.position);
+    this.lastHeading = this.root.rotation.y;
+  }
+
+  /**
    * Jumps straight to the pose for where the root is now: seated or not, and no speed carried over. For a body
    * put on somebody who is already sitting, or moved somewhere new, so it doesn't sit down or run there.
    */
   settleNow(): void {
+    this.stopGesture();
+    this.stopMove(0);
+    this.waist.fresh = true;
     this.sit = this.seated ? 1 : 0;
     this.speed = 0;
     this.rootSpeed = 0;
@@ -627,7 +1014,9 @@ export class CharacterBody {
     // The capsule, head and nose: meshes only, so a name tag (a sprite) on the root stays visible.
     for (const child of this.root.children) if (child !== this.tilt && (child as THREE.Mesh).isMesh) child.visible = false;
     this.mixer?.stopAllAction();
+    this.stopGesture();
     this.actions.clear();
+    this.gestures.clear();
     this.tilt.clear();
     this.leftPlant.planted = this.rightPlant.planted = false;
     this.leftPlant.weight = this.rightPlant.weight = 0;
@@ -643,6 +1032,18 @@ export class CharacterBody {
       if (MOVING.includes(name as Moving)) a.timeScale = 0; // driven by this.phase, not the mixer's clock
       this.actions.set(name, a);
     }
+    this.moveActions.clear();
+    this.moveWeights.clear();
+    this.move = null;
+    for (const [name, clip] of asset.moves ?? new Map<Move, THREE.AnimationClip>()) {
+      const a = this.mixer.clipAction(clip);
+      a.weight = 0;
+      this.moveActions.set(name, a);
+      this.moveWeights.set(name, 0);
+    }
+    this.hems = hemsOf(model);
+    this.waist.fresh = true;
+    if (this.gestureClips) this.installGestures();
 
     // Support both Rocketbox ('Bip01 L/R Thigh/Calf/Foot') and MPFB game_engine rig ('thigh_l', 'calf_l', 'foot_l')
     const lThigh = bone(model, 'Bip01 L Thigh') ?? bone(model, 'thigh_l');
@@ -664,10 +1065,125 @@ export class CharacterBody {
     };
     this.leftArm = arm('L', 'l');
     this.rightArm = arm('R', 'r');
+    this.leftHand = handOf(model, 'L', 'l');
+    this.rightHand = handOf(model, 'R', 'r');
     this.rig = duckRig(model);
     this.duck = 0;
     this.footLift.fill(0);
     this.lifts.fill(0);
+  }
+
+  /**
+   * Makes the baked Mixamo clips available to this body. Safe to call before a model is attached. Replaces any
+   * previous set. A clip's action is only made when it first plays, so a crowd of bodies costs nothing till then.
+   */
+  setGestures(clips: ReadonlyMap<Gesture, THREE.AnimationClip>): void {
+    this.gestureClips = clips;
+    this.stopGesture();
+    if (this.mixer) this.installGestures();
+  }
+
+  private installGestures(): void {
+    const mixer = this.mixer;
+    if (!mixer) return;
+    this.stopGesture();
+    for (const a of this.gestures.values()) a.stop();
+    this.gestures.clear();
+    const first = this.gestureClips?.values().next().value;
+    this.gestureFit = gestureRigFits(first?.userData.rig as Record<string, number[]> | undefined, mixer.getRoot() as THREE.Object3D);
+  }
+
+  /**
+   * Plays one baked clip once, taking the whole pose until it finishes (`hold`: and after, till the body moves).
+   * Returns false if no clip of that name has been loaded, it doesn't fit this body's skeleton, or another gesture is
+   * still running; the game never restarts a gesture mid-clip. A held pose past its end gives way to a new one.
+   */
+  playGesture(name: Gesture, opts: { hold?: boolean } = {}): boolean {
+    const clip = this.gestureClips?.get(name);
+    if (!clip || !this.mixer || !this.gestureFit) return false;
+    if (this.active) {
+      const a = this.active;
+      if (!a.hold || a.out || a.time < Math.max(a.duration, MIN_GESTURE_TIME)) return false;
+      this.stopGesture();
+    }
+    let action = this.gestures.get(name);
+    if (!action) {
+      action = this.mixer.clipAction(clip);
+      action.setLoop(THREE.LoopOnce, 1);
+      action.clampWhenFinished = true;
+      this.gestures.set(name, action);
+    }
+    action.reset();
+    action.play();
+    action.weight = 0;
+    // The clip now places the feet; a plant captured before it would yank them back when IK resumes.
+    this.leftPlant.planted = this.rightPlant.planted = false;
+    this.leftPlant.weight = this.rightPlant.weight = 0;
+    this.active = { name, action, time: 0, duration: clip.duration, hold: !!opts.hold, out: null };
+    return true;
+  }
+
+  /** Ends a gesture and gives the body back to locomotion/sitting: at once, or fading out over `fade` s. */
+  stopGesture(fade = 0): void {
+    if (!this.active) return;
+    if (fade > 0) {
+      this.active.out ??= { from: this.active.action.weight, t: 0, len: fade };
+      return;
+    }
+    this.active.action.stop();
+    this.active = null;
+    this.leftPlant.planted = this.rightPlant.planted = false;
+    this.leftPlant.weight = this.rightPlant.weight = 0;
+  }
+
+  /** Does this body's model carry the move? */
+  hasMove(name: Move): boolean {
+    return this.moveActions.has(name);
+  }
+
+  /** The move playing now (not one easing out after it), or null. */
+  get moveName(): Move | null {
+    return this.move?.name ?? null;
+  }
+
+  /** How far through the move playing (0..1; 1 once a one-shot is at its end), or 0 with none. */
+  get moveProgress(): number {
+    if (!this.move) return 0;
+    const a = this.move.action;
+    const d = a.getClip().duration;
+    if (d <= 0) return 1;
+    return this.move.loop ? (a.time % d) / d : Math.min(1, a.time / d);
+  }
+
+  /**
+   * Plays one of the model's own moves over whatever the body was doing. It eases in over `fade` s (a move before it
+   * easing out as it does, so together they always hold the whole pose), plays at `speed` from `from` (0..1 of the
+   * clip), loops or plays once, and played out either holds its last frame (`hold`) or hands the body back.
+   * False if the model has no such move. A gesture playing is cut short.
+   */
+  playMove(name: Move, o: MoveOptions = {}): boolean {
+    const action = this.moveActions.get(name);
+    if (!action) return false;
+    this.stopGesture();
+    action.reset();
+    action.setLoop(o.loop ? THREE.LoopRepeat : THREE.LoopOnce, Infinity);
+    action.clampWhenFinished = true;
+    action.timeScale = o.speed ?? 1;
+    action.time = (o.from ?? 0) * action.getClip().duration;
+    action.play();
+    this.move = { name, action, loop: !!o.loop, hold: !!o.hold };
+    this.moveFade = o.fade ?? MOVE_FADE;
+    // the clip places the feet now; a plant from before it would pull them back when IK resumes
+    this.leftPlant.planted = this.rightPlant.planted = false;
+    this.leftPlant.weight = this.rightPlant.weight = 0;
+    return true;
+  }
+
+  /** Lets the move go: it eases out over `fade` s and the body walks, stands or sits again. */
+  stopMove(fade = MOVE_FADE): void {
+    if (!this.move) return;
+    this.move = null;
+    this.moveFade = fade;
   }
 
   /** How far ducked under a roof now: 0 upright, 1 bent right over. */
@@ -767,6 +1283,7 @@ export class CharacterBody {
    * in (`w`), so they ease on as you sit and off as you get up.
    */
   private seatedReach(w: number): void {
+    if (w <= 0.001 || !this.grips) this.letGo();
     if (w <= 0.001) return;
     if (this.floorY !== null) {
       kneesForward(this.tilt);
@@ -780,9 +1297,52 @@ export class CharacterBody {
       }
     }
     if (this.grips) {
-      if (this.leftArm) solveTwoBoneIK(this.leftArm.thigh, this.leftArm.calf, this.leftArm.foot, this.grips.left, w, this.tilt);
-      if (this.rightArm) solveTwoBoneIK(this.rightArm.thigh, this.rightArm.calf, this.rightArm.foot, this.grips.right, w, this.tilt);
+      // the bars' way out to the left grip, and the vehicle's forward (its left crossed with up)
+      _gOut.subVectors(this.grips.left, this.grips.right).normalize();
+      _gFwd.crossVectors(_gOut, THREE.Object3D.DEFAULT_UP).normalize();
+      this.hold(this.leftArm, this.leftHand, this.grips.left, _gOut, w);
+      _gOut.negate();
+      this.hold(this.rightArm, this.rightHand, this.grips.right, _gOut, w);
     }
+  }
+
+  /**
+   * One hand onto a grip, `w` of the way: the arm reaches so the knuckles (not the wrist) come to the bar, then the
+   * fingers close round it.
+   */
+  private hold(arm: LegBones | null, hand: Hand | null, grip: THREE.Vector3, out: THREE.Vector3, w: number): void {
+    if (!arm) return;
+    if (!hand) {
+      solveTwoBoneIK(arm.thigh, arm.calf, arm.foot, grip, w, this.tilt);
+      return;
+    }
+    _upperWas.copy(arm.thigh.quaternion);
+    _foreWas.copy(arm.calf.quaternion);
+    _handWas.copy(arm.foot.quaternion);
+    // reach the bar, turn the hand onto it, then draw the wrist back so the knuckles (not the wrist) are on it
+    solveTwoBoneIK(arm.thigh, arm.calf, arm.foot, grip, 1, this.tilt);
+    onTheGrip(hand, arm.foot, out, _gFwd, 1);
+    arm.foot.getWorldPosition(_wrist);
+    hand.knuckle.getWorldPosition(_knuckle);
+    _gripAt.copy(grip).addScaledVector(_knuckle.sub(_wrist), -GRIP.palm);
+    solveTwoBoneIK(arm.thigh, arm.calf, arm.foot, _gripAt, 1, this.tilt);
+    onTheGrip(hand, arm.foot, out, _gFwd, 1);
+    if (w < 1) {
+      _upperIK.copy(arm.thigh.quaternion);
+      _foreIK.copy(arm.calf.quaternion);
+      _handIK.copy(arm.foot.quaternion);
+      arm.thigh.quaternion.copy(_upperWas).slerp(_upperIK, w);
+      arm.calf.quaternion.copy(_foreWas).slerp(_foreIK, w);
+      arm.foot.quaternion.copy(_handWas).slerp(_handIK, w);
+      this.tilt.updateMatrixWorld(true);
+    }
+    closeHand(hand, w);
+  }
+
+  /** Both hands off whatever they held. */
+  private letGo(): void {
+    openHand(this.leftHand);
+    openHand(this.rightHand);
   }
 
   /** `lift`: how far this foot's ground is above the root's (shapeLegs). */
@@ -825,7 +1385,13 @@ export class CharacterBody {
     if (dt <= 0) return;
     const p = this.root.position;
     const still = this.seated || this.scripted;
-    const travel = Math.hypot(p.x - this.last.x, p.z - this.last.z) / dt;
+    let travel = Math.hypot(p.x - this.last.x, p.z - this.last.z) / dt;
+    if (travel > MAX_ANIMATED_ROOT_SPEED) {
+      // Collision pushed the root out of a wall or past another body: that is not a step. Refresh the bookkeeping
+      // as on re-entry, and let the pose carry on from where it was instead of reading the jump as a dash.
+      this.resync();
+      travel = 0;
+    }
     this.rootSpeed += (travel - this.rootSpeed) * Math.min(1, 10 * dt); // stepping in or out too, for ducking ahead
     const moved = still ? 0 : travel;
     const turned = still ? 0 : angleTo(this.lastHeading, this.root.rotation.y) / dt;
@@ -843,29 +1409,120 @@ export class CharacterBody {
     this.sit = THREE.MathUtils.clamp(this.sit + (this.seated ? dt : -dt) / SIT_FADE, 0, 1);
     if (!this.mixer || !this.asset) return;
 
+    // A gesture owns the whole pose: its crossfade takes every other clip down with it, and the leg IK pauses.
+    // The seated/scripted flags are not touched, so the body returns to exactly the state it had before.
+    let g = 0;
+    let finished = false;
+    if (this.active) {
+      const a = this.active;
+      a.time += dt;
+      // A 2-frame clip lasts one frame at 30 FPS; hold its envelope for at least MIN_GESTURE_TIME so it is seen.
+      // The action itself still clamps at its own end, so no bones move during the extra frames.
+      const shown = Math.max(a.duration, MIN_GESTURE_TIME);
+      // Walking off ends it, a held pose too: a fade back into the walk, not a snap.
+      if (!a.out && a.time > GESTURE_YIELD.after && this.speed > GESTURE_YIELD.speed) this.stopGesture(GESTURE_FADE);
+      if (a.out) {
+        a.out.t += dt;
+        g = a.out.from * Math.max(0, 1 - a.out.t / a.out.len);
+        finished = a.out.t >= a.out.len;
+      } else if (a.hold) {
+        g = THREE.MathUtils.clamp(a.time / Math.min(GESTURE_FADE, shown / 2), 0, 1); // in, then stays
+      } else {
+        g = gestureBlend(a.time, shown);
+        finished = oneShotDone(a.time, shown);
+      }
+      a.action.weight = g;
+    }
+    const gesturing = this.active !== null;
+    const layer = this.fadeMoves(dt);
+
     const w = locomotionWeights(this.speed);
     const prevPhase = this.phase;
     this.phase = (this.phase + cycleRate(this.speed, w, this.asset.stride) * dt) % 1;
-    if (this.onFootstep && this.speed > 0.35 && !this.seated && !this.scripted && footstrike(prevPhase, this.phase)) {
+    if (this.onFootstep && this.speed > 0.35 && !this.seated && !this.scripted && !gesturing && layer < 0.5 && !this.airborne && footstrike(prevPhase, this.phase)) {
       this.onFootstep(this.speed);
     }
     const s = this.sit * this.sit * (3 - 2 * this.sit); // ease in and out of the seat
     for (const [name, a] of this.actions) {
       if (name === 'Sit') {
-        a.weight = s;
+        a.weight = s * (1 - g) * (1 - layer);
       } else {
-        a.weight = w[name] * (1 - s);
+        a.weight = w[name] * (1 - s) * (1 - g) * (1 - layer);
         if (name !== 'Idle') a.time = ((this.phase + this.asset.footfall[name]) % 1) * a.getClip().duration;
       }
     }
     this.mixer.update(dt);
     this.root.updateMatrixWorld(true);
-    this.shapeLegs(dt, s);
-    this.seatedReach(s);
+    this.swingHems(dt);
+    if (gesturing || layer > 0.001 || this.airborne) {
+      // The baked clip decides where the feet and hands are; IK would pin them and spoil it.
+      this.tilt.position.y = 0;
+      this.letGo();
+    } else {
+      this.shapeLegs(dt, s);
+      this.seatedReach(s);
+      if (this.leftLeg && this.rightLeg && !this.seated && !this.scripted) {
+        this.groundLeg(this.leftLeg, this.leftPlant, dt, this.lifts[0]);
+        this.groundLeg(this.rightLeg, this.rightPlant, dt, this.lifts[1]);
+      }
+    }
+    // Stop after the mixer has applied this frame's pose, so a finished one-shot never vanishes mid-blend.
+    if (finished) this.stopGesture();
+    // A move played out hands the body back (easing out from its last frame), unless it loops or is held.
+    if (this.move && !this.move.loop && !this.move.hold && this.move.action.time >= this.move.action.getClip().duration - 1e-6) {
+      this.stopMove(this.moveFade);
+    }
+  }
 
-    if (this.leftLeg && this.rightLeg && !this.seated && !this.scripted) {
-      this.groundLeg(this.leftLeg, this.leftPlant, dt, this.lifts[0]);
-      this.groundLeg(this.rightLeg, this.rightPlant, dt, this.lifts[1]);
+  /**
+   * Eases the move playing in and the others out, all at one rate, so a crossfade from one move to the next always
+   * holds the whole pose. Returns how much of the pose the moves have (0..1); the core clips get the rest.
+   */
+  private fadeMoves(dt: number): number {
+    const step = this.moveFade > 0 ? dt / this.moveFade : 1;
+    let layer = 0;
+    for (const [name, a] of this.moveActions) {
+      const was = this.moveWeights.get(name)!;
+      const on = this.move?.name === name;
+      const w = on ? Math.min(1, was + step) : Math.max(0, was - step);
+      this.moveWeights.set(name, w);
+      a.weight = w;
+      if (!on && w === 0 && was > 0) a.stop();
+      layer += w;
+    }
+    return Math.min(1, layer);
+  }
+
+  /** Swings the tee's hem panels on their springs as the waist is pulled about (see hemsOf). */
+  private swingHems(dt: number): void {
+    if (!this.hems.length) return;
+    const pelvis = this.hems[0].bone.parent!;
+    pelvis.getWorldPosition(_hemAt);
+    const w = this.waist;
+    if (w.fresh) {
+      w.at.copy(_hemAt);
+      w.v.set(0, 0, 0);
+      w.a.set(0, 0, 0);
+      w.fresh = false;
+    } else {
+      _hemV.subVectors(_hemAt, w.at).divideScalar(dt);
+      if (_hemV.lengthSq() > 400) _hemV.copy(w.v); // over 20 m/s: put somewhere, not moved there
+      _hemA.subVectors(_hemV, w.v).divideScalar(dt);
+      w.a.lerp(_hemA, Math.min(1, 12 * dt)); // smoothed: an uneven frame is not a shove
+      w.v.copy(_hemV);
+      w.at.copy(_hemAt);
+    }
+    pelvis.getWorldQuaternion(_hemQ);
+    const g = 9.81;
+    for (const h of this.hems) {
+      _hemOut.copy(h.out).applyQuaternion(_hemQ);
+      // the waist pulled away from a panel leaves it behind, swung out; pulled into it, the legs hold it
+      let target = Math.atan2(-w.a.dot(_hemOut), Math.max(2, g + w.a.y));
+      target += HEM_FLOAT * THREE.MathUtils.clamp(-w.a.y / g, 0, 1); // falling, the hem floats up
+      springStep(h.s, THREE.MathUtils.clamp(target, 0, HEM_MAX), dt);
+      const angle = THREE.MathUtils.clamp(h.s.x, 0, HEM_MAX);
+      h.bone.quaternion.copy(h.rest);
+      if (angle > 1e-4) h.bone.quaternion.premultiply(_hemTurn.setFromAxisAngle(h.axis, angle));
     }
   }
 }

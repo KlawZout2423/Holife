@@ -5,12 +5,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
-import { KEKE, KekeFleet, kekeOutlines, kekeRoof, kekeRoofTop, kekeSeats, kekesIn, kekeToWorld, type KekeSpot } from '../src/scene/keke.ts';
+import { driverEye, KEKE, KekeFleet, kekeOutlines, kekeRoof, kekeRoofTop, kekeSeats, kekesIn, kekeToWorld, type KekeSpot } from '../src/scene/keke.ts';
 import { standSpot, type Seat } from '../src/seating.ts';
 import { PLAYER_RADIUS } from '../src/player.ts';
 import { Walls } from '../src/walls.ts';
 import { overlapsAny } from '../src/collision.ts';
-import { buildWorld } from '../src/world.ts';
+import { buildWorld, type WorldInfo } from '../src/world.ts';
+import { newMotion } from '../src/driving.ts';
 
 interface Gltf {
   nodes: { name: string; translation?: number[]; mesh?: number }[];
@@ -139,6 +140,70 @@ test('the kekes in the world are solid at nose and back, and every seat can be s
     const cx = (r[0] + r[2] + r[4] + r[6]) / 4;
     const cz = (r[1] + r[3] + r[5] + r[7]) / 4;
     assert.ok(world.walls.overlaps(cx, cz, PLAYER_RADIUS), 'solid');
+  }
+});
+
+// The drives below share a world of their own, and put each keke back where it was parked afterwards.
+let built: WorldInfo | null = null;
+const drivingWorld = () => (built ??= buildWorld(new THREE.Scene()));
+const flatOut = { pedal: 1, steer: 0, handbrake: false };
+
+/** Drives keke i flat out for `seconds`; returns the most it moved in one 1/60 s frame and where it got to. */
+function driveOff(world: WorldInfo, i: number, seconds: number): { jump: number; went: number; home: KekeSpot } {
+  const fleet = world.kekes!;
+  const s = fleet.spots[i];
+  const home = { ...s };
+  fleet.drive(i);
+  let jump = 0;
+  for (let k = 0; k < seconds * 60; k++) {
+    const [x, z] = [s.x, s.z];
+    fleet.update(1 / 60, flatOut, world, []);
+    jump = Math.max(jump, Math.hypot(s.x - x, s.z - z));
+  }
+  fleet.drive(-1);
+  return { jump, went: Math.hypot(s.x - home.x, s.z - home.z), home };
+}
+
+function parkAgain(world: WorldInfo, i: number, home: KekeSpot): void {
+  const fleet = world.kekes!;
+  Object.assign(fleet.spots[i], home);
+  Object.assign(fleet.motions[i], newMotion(home.y));
+  fleet.moved(i);
+}
+
+test('every parked keke pulls away smoothly from where it stands: no jump, and it gets going', () => {
+  // The bug: each keke's parked outline was also built into the walls that never move, so it sat inside a copy of
+  // itself. Some couldn't move at all; the rest jumped 2.7 m clear of it in their first frame.
+  const world = drivingWorld();
+  world.kekes!.spots.forEach((_, i) => {
+    const { jump, went, home } = driveOff(world, i, 2);
+    parkAgain(world, i, home);
+    assert.ok(jump < 0.25, `keke ${i} jumped ${jump.toFixed(2)} m in one frame`);
+    assert.ok(went > 0.5, `keke ${i} only pulled away ${went.toFixed(2)} m in 2 s`);
+  });
+});
+
+test('once a keke has driven off, the place where it was parked is clear to walk through', () => {
+  const world = drivingWorld();
+  const i = 3; // on Poly Road, with the road clear ahead
+  const middles = kekeOutlines(world.kekes!.spots[i]).map((r) => ({ x: (r[0] + r[2] + r[4] + r[6]) / 4, z: (r[1] + r[3] + r[5] + r[7]) / 4 }));
+  for (const p of middles) assert.ok(world.walls.overlaps(p.x, p.z, PLAYER_RADIUS), 'solid while it stands there');
+  const { went, home } = driveOff(world, i, 5);
+  try {
+    assert.ok(went > 8, `it drove off (${went.toFixed(1)} m)`);
+    for (const p of middles) assert.ok(!world.walls.overlaps(p.x, p.z, PLAYER_RADIUS), `clear where it stood, at (${p.x.toFixed(1)}, ${p.z.toFixed(1)})`);
+  } finally {
+    parkAgain(world, i, home);
+  }
+});
+
+test("in first person the driver's eye sits over the driver's seat, under the roof, and goes where the keke goes", () => {
+  for (const yaw of [0, 1.1, -2.4]) {
+    const spot: KekeSpot = { x: 5, z: -3, yaw, y: 0.2, color: 0, variant: 0 };
+    const eye = driverEye(spot);
+    const seat = kekeSeats(spot)[0];
+    assert.ok(Math.hypot(eye.x - seat.x, eye.z - seat.z) < 0.25, `over the seat at yaw ${yaw}`);
+    assert.ok(eye.y > seat.y + 0.6 && eye.y < 0.2 + kekeRoof(KEKE.driver.x, KEKE.driver.z)! - 0.08, `head height, under the roof: ${eye.y.toFixed(2)}`);
   }
 });
 

@@ -13,6 +13,7 @@
 import * as THREE from 'three';
 import { GEO_ANCHOR } from './geo.ts';
 import { DAYLIGHT, hazeColor, MOMENT, skyTurn, solarPosition, sunDirection, type Daylight } from './sky.ts';
+import { setStage1EnvironmentLevel, setStage1EnvironmentRotation } from './stage1Materials.ts';
 
 export const CLOCK = {
   /** Game seconds per real second: a day in 48 minutes, dusk about 16 minutes after the morning start. [guess] */
@@ -71,6 +72,17 @@ export function parseTime(text: string | null): number | null {
 }
 
 /** The time as "HH:MM". */
+/**
+ * Where the day / night button sends the clock: by day (6 am to 7 pm) on to 9 pm that evening; by night on to 8 am
+ * the next morning. Hours keep counting up across days, so the clock never runs backwards.
+ */
+export function dayNightToggle(hours: number): number {
+  const base = Math.floor(hours / 24) * 24;
+  const t = hours - base;
+  if (t >= 6 && t < 19) return base + 21;
+  return t >= 19 ? base + 32 : base + 8;
+}
+
 export function formatTime(hours: number): string {
   const m = Math.floor((((hours % 24) + 24) % 24) * 60 + 1e-6) % 1440; // (9.55 h is 572.99999 minutes in floats)
   return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
@@ -167,6 +179,9 @@ export class DayClock {
     d.sky.color.copy(this.base.sky).lerp(CLOCK.moon, 1 - smooth(-8, 4, sun.elevation));
     this.scene.backgroundIntensity = this.base.background * l.photo;
     this.scene.backgroundRotation.set(0, skyTurn(dir), 0);
+    // The stage-1 PBR surfaces take their reflections from the same photograph, so turn them with the sky.
+    setStage1EnvironmentRotation(skyTurn(dir));
+    setStage1EnvironmentLevel(l.photo); // and fade them (and the fill on faces) with the daylight
     const haze = this.base.haze.clone().multiplyScalar(l.photo);
     if (this.scene.fog) (this.scene.fog as THREE.Fog).color.copy(haze);
     if (!(this.scene.background as THREE.Texture | null)?.isTexture) this.scene.background = haze; // before the photo loads

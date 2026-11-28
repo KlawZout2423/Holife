@@ -8,6 +8,8 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { buildWorld } from '../src/world.ts';
 import { flatTops } from '../src/ground.ts';
+import { planBumps, potholeDip, rampRise } from '../src/scene/roadBumps.ts';
+import { APPROACH } from '../src/scene/layout.ts';
 
 const scene = new THREE.Scene();
 const world = buildWorld(scene);
@@ -63,8 +65,11 @@ test('outside the walkable world and on bare ground, the ground is at y = 0', ()
 test('no two flat surfaces that look different overlap at the same height in the walkable world (no z-fighting)', () => {
   const b = world.bounds;
   const fights = new Map<string, { n: number; at: string }>();
+  // Only scan the built-up section: the new road to Mirage is open tarmac + earth, no overlap possible.
+  // The interesting area is from the campus south to Nogora Junction north (z -600..200).
+  const scanMaxZ = Math.min(b.maxZ, 200);
   for (let x = b.minX + 0.125; x < b.maxX; x += 0.25) {
-    for (let z = b.minZ + 0.125; z < b.maxZ; z += 0.25) {
+    for (let z = b.minZ + 0.125; z < scanMaxZ; z += 0.25) {
       const { y, looks } = drawnTop(x, z);
       if (looks.size < 2) continue;
       const k = `${[...looks].sort().join(' / ')} @${y.toFixed(3)}`;
@@ -75,4 +80,32 @@ test('no two flat surfaces that look different overlap at the same height in the
   }
   const list = [...fights].map(([k, f]) => `${f.n} points: ${k}, e.g. at ${f.at}`);
   assert.equal(list.length, 0, `surfaces fighting:\n${list.join('\n')}`);
+});
+
+test('the ground knows what it is made of: tarmac on Poly Road, paving on its walkway, laterite beside it, lawn on campus', () => {
+  assert.equal(world.surface(0, 100), 'asphalt');
+  assert.equal(world.surface(-2, 100), 'concrete');
+  assert.equal(world.surface(9, 100), 'earth');
+  assert.equal(world.surface(60, -150), 'grass');
+  assert.equal(world.surface(world.bounds.maxX + 50, 0), 'earth', 'nothing drawn: the earth plane');
+});
+
+test('Poly Road has speed ramps right across it and potholes in the wheel tracks, which people and wheels follow', () => {
+  const { potholes, ramps } = planBumps();
+  assert.equal(ramps.length, 2);
+  for (const r of ramps) {
+    // across the road (-uz, ux): both lanes rise; along it, off the ramp, the road is flat again
+    for (const c of [-2, 2]) assert.ok(world.ground(r.x - r.uz * c, r.z + r.ux * c) > 0.12, `ramp at ${r.x.toFixed(1)}, ${r.z.toFixed(1)}`);
+    assert.ok(Math.abs(world.ground(r.x + r.ux * 3, r.z + r.uz * 3) - 0.06) < 0.025, 'flat road past it');
+  }
+  assert.ok(potholes.length >= 3, `${potholes.length} potholes`);
+  for (const p of potholes) {
+    assert.ok(world.ground(p.x, p.z) < 0.07 - p.depth + 0.005, `pothole at ${p.x.toFixed(1)}, ${p.z.toFixed(1)} dips: ${world.ground(p.x, p.z).toFixed(3)}`);
+    assert.equal(world.surface(p.x, p.z), 'earth', 'laterite in the hole');
+    assert.ok(p.x > world.bounds.minX && p.x < world.bounds.maxX && p.z > world.bounds.minZ && p.z < world.bounds.maxZ);
+  }
+  // the centreline (its paint) and Nogora Junction are clear of them
+  assert.ok(potholes.every((p) => Math.hypot(p.x - APPROACH.junction.x, p.z - APPROACH.junction.z) > 8));
+  assert.ok(Math.abs(potholeDip(0, 0.5, 0.05) + 0.05) < 1e-9 && potholeDip(0.5, 0.5, 0.05) === 0);
+  assert.ok(Math.abs(rampRise(0, 3, 0.08) - 0.08) < 1e-9 && rampRise(1.5, 3, 0.08) === 0);
 });

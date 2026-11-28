@@ -15,12 +15,14 @@ import * as THREE from 'three';
 import type { Rect } from '../collision.ts';
 import { pointInRing, shoelace, type Ring } from '../walls.ts';
 import { approachRoads } from './approach.ts';
-import { drawInterior, INSIDE, planInterior, type InteriorPlan } from './interiors.ts';
+import { drawCorridor, drawPlinthBand, drawPorch } from './entrances.ts';
+import { drawInterior, INSIDE, planInterior, solidPieces, WINDOW, type InteriorPlan } from './interiors.ts';
 import { canvasTexture, fitText, lambert, single, withSeats } from './kit.ts';
 import { pavementMaterial, plasterMaterial, sheetMaterial, SHEETS, type SheetKind } from './nature.ts';
 import { doorFor, openingsMaterial, openingUv, windowFor } from './openings.ts';
 import { RealProps } from './realProps.ts';
-import { BOUNDS, FOOTPRINTS, OCTAGON } from './layout.ts';
+import { BOUNDS, FOOTPRINTS, OCTAGON, type FacadeName } from './layout.ts';
+import { drawFacade, facadeHeight, FacadeParts, glassSpans, PARAPET } from './modern.ts';
 import { ChunkedBatch } from './props.ts';
 import { OSM_BUILDINGS, type OsmBuilding } from './osmData.ts';
 
@@ -40,6 +42,10 @@ export interface Footprint {
   roofRect: OrientedRect | null;
   /** Its door and inside, when it can be walked into (set by buildFootprints). */
   interior?: InteriorPlan | null;
+  /** A modern building's look (modern.ts): glass and aluminium panels, a flat roof behind a fascia. */
+  facade?: FacadeName;
+  /** Where its front is glass: [from, to] along the door side (set by buildFootprints, read by interiors.ts). */
+  glass?: [number, number][];
 }
 
 /** A rectangle at any angle: centre, unit vector along its long side, half the length and half the width. */
@@ -161,7 +167,9 @@ export function footprintOf(b: OsmBuilding): Footprint {
   const levels = b.levels ?? list.levels ?? (area > (b.campus ? f.twoStoreysFrom.campus : f.twoStoreysFrom.town) ? 2 : 1);
   const rect = bestRect(b.ring);
   const fits = area / (4 * rect.halfL * rect.halfW) >= 0.85 && rect.halfW <= 20;
-  const height = Math.round(levels) * f.storey + f.parapet;
+  const facade = list.facade;
+  // A modern building's fascia stands taller than a storey, its flat roof hidden behind it.
+  const height = facade ? facadeHeight(facade, levels, f.storey) : Math.round(levels) * f.storey + f.parapet;
   return {
     id: b.id,
     name: list.name ?? b.name,
@@ -169,9 +177,10 @@ export function footprintOf(b: OsmBuilding): Footprint {
     campus: b.campus,
     levels,
     height,
-    top: b.id === OCTAGON.id ? OCTAGON.hallHeight + OCTAGON.roofRise : height + (fits ? roofRise(rect) : 0),
+    top: b.id === OCTAGON.id ? OCTAGON.hallHeight + OCTAGON.roofRise : facade ? height + 0.6 : height + (fits ? roofRise(rect) : 0),
     ring: b.ring,
     roofRect: fits ? rect : null,
+    ...(facade ? { facade } : {}),
   };
 }
 
@@ -312,33 +321,44 @@ function addWalls(f: Footprint, walls: Batch, openings: Batch): void {
     if (len > longest) [longest, doorSide] = [len, i];
   }
   if (plan) doorSide = plan.side;
-  for (let i = 0; i < r.length; i += 2) {
-    const j = (i + 2) % r.length;
-    const [ax, az, bx, bz] = [r[i], r[i + 1], r[j], r[j + 1]];
-    const [nx, nz] = sideNormal(r, i);
+  // A building with an inside: its walls stand round the shell (with a corridor, the front set back behind it).
+  const shell = plan ? plan.shell : r;
+  const Fy = plan ? INSIDE.floor : 0;
+  const H = Fy + INSIDE.door.height;
+  for (let i = 0; i < shell.length; i += 2) {
+    const j = (i + 2) % shell.length;
+    const [ax, az, bx, bz] = [shell[i], shell[i + 1], shell[j], shell[j + 1]];
+    const [nx, nz] = sideNormal(shell, i);
     const n: [number, number, number] = [nx, 0, nz];
+    const len = Math.hypot(bx - ax, bz - az);
+    const [tx, tz] = [(bx - ax) / len, (bz - az) / len];
+    const at = (t: number) => [ax + tx * t, az + tz * t];
     if (plan && i === plan.side) {
-      // Either side of the opening full height, and the wall over it.
-      const d = plan.door;
-      const H = INSIDE.door.height;
-      walls.quad([ax, 0, az, d.ax, 0, d.az, d.ax, f.height, d.az, ax, f.height, az], n, wall);
-      walls.quad([d.bx, 0, d.bz, bx, 0, bz, bx, f.height, bz, d.bx, f.height, d.bz], n, wall);
-      walls.quad([d.ax, H, d.az, d.bx, H, d.bz, d.bx, f.height, d.bz, d.ax, f.height, d.az], n, wall);
+      // Full height between the openings; over each, from its head up, and under it the face of the plinth.
+      for (const [p0, p1] of solidPieces(plan.openings, len)) {
+        const [a, b] = [at(p0), at(p1)];
+        walls.quad([a[0], 0, a[1], b[0], 0, b[1], b[0], f.height, b[1], a[0], f.height, a[1]], n, wall);
+      }
+      for (const [o0, o1] of plan.openings) {
+        const [a, b] = [at(o0), at(o1)];
+        walls.quad([a[0], H, a[1], b[0], H, b[1], b[0], f.height, b[1], a[0], f.height, a[1]], n, wall);
+        walls.quad([a[0], 0, a[1], b[0], 0, b[1], b[0], Fy, b[1], a[0], Fy, a[1]], n, wall);
+      }
     } else {
       walls.quad([ax, 0, az, bx, 0, bz, bx, f.height, bz, ax, f.height, az], n, wall);
     }
 
-    // Windows: 1.2 m wide, 1.3 m tall, about one every 3 m along each side, on every floor. [guess]
-    const len = Math.hypot(bx - ax, bz - az);
+    // Windows: 1.2 m wide, 1.3 m tall, about one every 3 m along each side, on every floor. [guess] On the
+    // ground floor of a building with an inside they sit as high over its floor as the others over theirs.
     const count = Math.floor((len - 1.2) / 3);
     if (count < 1) continue;
-    const [tx, tz] = [(bx - ax) / len, (bz - az) / len];
     const off = 0.04;
     for (let floor = 0; floor < f.levels; floor++) {
-      const y0 = floor * FOOTPRINTS.storey + 0.95;
+      const y0 = floor === 0 && plan ? WINDOW.sill : floor * FOOTPRINTS.storey + 0.95;
       for (let k = 0; k < count; k++) {
         const t = ((k + 0.5) / count) * len;
-        if (i === doorSide && floor === 0 && Math.abs(t - len / 2) < 1.8) continue; // the door goes here
+        if (floor === 0 && plan && i === plan.side && plan.openings.some(([o0, o1]) => t + 0.6 > o0 - 0.4 && t - 0.6 < o1 + 0.4)) continue;
+        if (floor === 0 && !plan && i === doorSide && Math.abs(t - len / 2) < 1.8) continue; // the painted door goes here
         const [cx, cz] = [ax + tx * t + nx * off, az + tz * t + nz * off];
         openings.quad([cx - tx * 0.6, y0, cz - tz * 0.6, cx + tx * 0.6, y0, cz + tz * 0.6, cx + tx * 0.6, y0 + 1.3, cz + tz * 0.6, cx - tx * 0.6, y0 + 1.3, cz - tz * 0.6], n, 0xffffff, windowUv);
       }
@@ -350,6 +370,13 @@ function addWalls(f: Footprint, walls: Batch, openings: Batch): void {
       openings.quad([cx - tx * w, 0, cz - tz * w, cx + tx * w, 0, cz + tz * w, cx + tx * w, h, cz + tz * w, cx - tx * w, h, cz - tz * w], n, door.tint, openingUv(door.kind));
     }
   }
+
+  // The ways in (entrances.ts): the plinth the floor stands on, and the steps and landing at the door, or the
+  // corridor along the front.
+  if (!plan) return;
+  drawPlinthBand(walls, shell, wall, (i) => sideNormal(shell, i));
+  if (plan.porch) drawPorch(walls, plan.porch, wall);
+  if (plan.corridor) drawCorridor(walls, plan.corridor, f.levels, f.height, wall);
 }
 
 /** What a building's roof is made of and its colour, kept from run to run by its OSM id. */
@@ -367,8 +394,9 @@ function addRoof(f: Footprint, roofs: Roofs): void {
   const look = roofLook(f);
   const sheets = roofs[look.sheet];
   const tile = SHEETS[look.sheet].tile;
-  const h = f.height;
-  const rr = f.roofRect;
+  // A modern building's roof is flat and low behind its fascia (modern.ts draws the parapet round it).
+  const h = f.facade ? f.height - PARAPET : f.height;
+  const rr = f.facade ? null : f.roofRect;
   if (!rr) {
     // Flat roof: the outline itself, triangulated, at the top of the walls. The octagon's are its green sheets.
     const contour: THREE.Vector2[] = [];
@@ -531,14 +559,20 @@ export function buildFootprints(scene: THREE.Scene, blockers: readonly Rect[], n
       .filter((_, m) => m !== k && boxes[m].minX < b.maxX + 3 && boxes[m].maxX > b.minX - 3 && boxes[m].minZ < b.maxZ + 3 && boxes[m].maxZ > b.minZ - 3)
       .map((o) => o.ring);
     f.interior = planInterior(f, others, nearRoad);
+    if (f.facade) f.glass = glassSpans(f);
   });
   const walls = new Batch();
   const roofs: Roofs = { zinc: new Batch(), span: new Batch(), flat: new Batch() };
   const openings = new Batch();
   const insides = new ChunkedBatch(48);
   const indoorProps = new RealProps();
+  const modern = new FacadeParts();
   for (const f of kept) {
-    addWalls(f, walls, openings);
+    if (f.facade) {
+      drawFacade(f, modern);
+      // the landing and step at its door, without the porch's own canopy (the facade has its own)
+      if (f.interior?.porch) drawPorch(walls, { ...f.interior.porch, canopy: null, columns: [] }, 0xb9bab6);
+    } else addWalls(f, walls, openings);
     addRoof(f, roofs);
     if (f.id === OCTAGON.id) addOctagonHall(f, walls, roofs);
     if (f.interior) {
@@ -559,6 +593,7 @@ export function buildFootprints(scene: THREE.Scene, blockers: readonly Rect[], n
   scene.add(single('osm roofs: long-span sheets', roofs.span.geometry(true), sheetMaterial('span')));
   scene.add(single('osm roofs: concrete', roofs.flat.geometry(), pavementMaterial('concrete', 0xffffff, 1, true)));
   scene.add(single('osm windows and doors', openings.geometry(true), openingsMaterial()));
-  addNameBoards(scene, kept.filter((f) => f.campus && f.name), nearRoad);
+  modern.addTo(scene);
+  addNameBoards(scene, kept.filter((f) => f.campus && f.name && !f.facade), nearRoad);
   return kept;
 }

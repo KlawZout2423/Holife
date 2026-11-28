@@ -2,6 +2,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import type { Server as HttpServer, IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
 import {
+  cleanLook,
   cleanModelIndex,
   cleanName,
   cleanState,
@@ -132,6 +133,8 @@ export function createMultiplayerServer(options: ServerOptions = {}) {
         const model = cleanModelIndex(msg.modelIndex);
         if (name) snap.name = name;
         if (model !== null) snap.modelIndex = model;
+        const look = cleanLook(msg.look);
+        if (look) snap.look = look;
       } else if (msg.type === 'ping') {
         if (typeof msg.clientTime === 'number' && Number.isFinite(msg.clientTime)) {
           send(ws, { type: 'pong', clientTime: msg.clientTime, serverTime: Date.now() });

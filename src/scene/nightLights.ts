@@ -10,7 +10,7 @@
 // (by day at nothing), so lighting up never makes every material recompile.
 import * as THREE from 'three';
 
-export type LampKind = 'street' | 'campus' | 'shop' | 'stall' | 'porch';
+export type LampKind = 'street' | 'campus' | 'shop' | 'stall' | 'porch' | 'globe';
 
 /** One lamp: where its light is, where its pool falls, and the darkness (dayclock.ts) it comes on at. */
 export interface Lamp {
@@ -40,6 +40,8 @@ export const LAMP_KINDS: Record<LampKind, { reach: number; pool: number; glow: n
   stall: { reach: 3.6, pool: 0.5, glow: 0.9, light: 1.5, colors: [0xffd49a, 0xffc680, 0xfff0d8], on: [0.45, 0.75] },
   // a bulb over the door: warm or a cool LED
   porch: { reach: 3.4, pool: 0.42, glow: 0.8, light: 1.2, colors: [0xffd8a8, 0xffe2b8, 0xeef2ff], on: [0.5, 0.9] },
+  // a bulb in a white globe on a short post by the campus walks (paving.ts): low, soft, on a timer with the others
+  globe: { reach: 3.2, pool: 0.4, glow: 0.9, light: 1.0, colors: [0xfff0d8, 0xf6f4ee], on: [0.35, 0.55] },
 };
 
 /** What the town has that lights up. */
@@ -54,6 +56,20 @@ export interface LampSources {
   stalls: readonly { minX: number; maxX: number; minZ: number; maxZ: number; side: -1 | 1 }[];
   /** Doors (interiors.ts): their two ends and outward normal, and whether it's a campus block. */
   doors: readonly { ax: number; az: number; bx: number; bz: number; nx: number; nz: number; campus: boolean }[];
+  /** Globe lamps on short posts along the campus walks (paving.ts): the middle of each globe. */
+  globes?: readonly { x: number; y: number; z: number }[];
+  /** Lamps fixed where a building puts them (afeti.ts: the auditorium's floodlight): the lamp and its pool. */
+  fixtures?: readonly { kind: LampKind; x: number; y: number; z: number; px: number; pz: number }[];
+}
+
+/**
+ * A material that lights up after dark (afeti.ts: lit windows, the glass block round a lit stair): its emissive
+ * goes up to `strength` once the darkness passes `on`. Only a number changes, so no shader is rebuilt at dusk.
+ */
+export interface NightGlow {
+  material: THREE.MeshLambertMaterial;
+  on: number;
+  strength: number;
 }
 
 /** Every lamp in town, from what's been built. `rand` decides which porches have a bulb, and its colour. */
@@ -80,6 +96,10 @@ export function planLamps(src: LampSources, rand: () => number): Lamp[] {
     const mz = (d.az + d.bz) / 2;
     add('porch', mx + d.nx * 0.18, 2.45, mz + d.nz * 0.18, mx + d.nx * 1.6, mz + d.nz * 1.6);
   }
+  // A bulb in each globe: small and warm, its pool round the post. Last, so the lamps above keep their own draws.
+  for (const g of src.globes ?? []) add('globe', g.x, g.y, g.z, g.x, g.z);
+  // Fixed lamps last of all, for the same reason.
+  for (const f of src.fixtures ?? []) add(f.kind, f.x, f.y, f.z, f.px, f.pz);
   return out;
 }
 
@@ -87,6 +107,12 @@ export function planLamps(src: LampSources, rand: () => number): Lamp[] {
 export class NightLights {
   readonly lamps: readonly Lamp[];
   readonly group = new THREE.Group();
+  /**
+   * The glows and pools, drawn only once a lamp is lit. The real lights stay outside it, in `group`, which is always
+   * shown: three.js builds every lit material's shader for the lights it finds in the visible scene, so lights that
+   * appeared at dusk made the whole town recompile at once (a 12-16 s freeze on the HD 520).
+   */
+  private readonly drawn = new THREE.Group();
   /** Each lamp's brightness now, 0..1. */
   readonly level: Float32Array;
   private readonly pools: THREE.InstancedMesh;
@@ -97,12 +123,16 @@ export class NightLights {
   private readonly flicker: Float32Array;
   private pick = 0;
   private lit = false;
+  /** Materials that glow after dark, and how far up each one is now (0..1). */
+  private readonly glowing: (NightGlow & { level: number })[] = [];
 
   constructor(lamps: readonly Lamp[], ground: (x: number, z: number) => number, realLights = 2) {
     this.lamps = lamps;
     this.level = new Float32Array(lamps.length);
     this.flicker = new Float32Array(lamps.length);
     this.group.name = 'night lights';
+    this.drawn.name = 'lamp glows and pools';
+    this.group.add(this.drawn);
     const additive = (map: THREE.Texture | null, extra: THREE.MeshBasicMaterialParameters = {}) => ({
       map,
       transparent: true,
@@ -127,7 +157,7 @@ export class NightLights {
     if (!lamps.length) this.pools.count = 0;
     this.pools.frustumCulled = false; // spread over the whole town; the GPU drops what's off screen
     this.pools.renderOrder = 2;
-    this.group.add(this.pools);
+    this.drawn.add(this.pools);
 
     const big = (k: LampKind) => k === 'street' || k === 'campus';
     this.glows = [true, false].map((large) => {
@@ -142,7 +172,7 @@ export class NightLights {
       points.name = large ? 'street lamp glows' : 'lamp glows';
       points.frustumCulled = false;
       points.renderOrder = 3;
-      this.group.add(points);
+      this.drawn.add(points);
       return { points, index };
     });
     this.real = Array.from({ length: realLights }, () => {
@@ -150,7 +180,15 @@ export class NightLights {
       this.group.add(p);
       return p;
     });
-    this.group.visible = false;
+    this.drawn.visible = false;
+  }
+
+  /** Materials to light up after dark along with the lamps (dark by day). */
+  glow(list: readonly NightGlow[]): void {
+    for (const g of list) {
+      g.material.emissiveIntensity = 0;
+      this.glowing.push({ ...g, level: 0 });
+    }
   }
 
   /**
@@ -177,8 +215,14 @@ export class NightLights {
       }
       if (this.level[i] > 0) any = true;
     }
-    this.group.visible = any;
+    this.drawn.visible = any;
     if (changed) this.recolor();
+    for (const g of this.glowing) {
+      const want = darkness >= (g.level > 0 ? g.on - 0.08 : g.on) ? 1 : 0;
+      if (want === g.level) continue;
+      g.level = Math.max(0, Math.min(1, g.level + Math.sign(want - g.level) * dt * 0.8));
+      g.material.emissiveIntensity = g.level * g.strength;
+    }
     this.pick -= dt;
     if (any && this.pick <= 0) {
       this.pick = 0.25;

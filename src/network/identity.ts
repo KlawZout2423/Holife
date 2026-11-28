@@ -2,7 +2,7 @@
  * Player identity & avatar selection for Ho Life.
  * Persists locally via localStorage without blocking startup or delaying development.
  */
-import { cleanName, MAX_NAME } from './protocol.ts';
+import { cleanLook, cleanName, MAX_NAME } from './protocol.ts';
 
 export interface AvatarOption {
   id: string;
@@ -10,31 +10,43 @@ export interface AvatarOption {
   url: string;
   description: string;
   stride?: { Walk: number; Run: number; Sprint: number };
+  female?: boolean;
 }
+
+/** Metres per cycle of the women's clips (crowdView.ts WOMEN). */
+const WOMEN = { Walk: 1.457, Run: 2.12, Sprint: 3.765 };
 
 export const AVATAR_OPTIONS: readonly AvatarOption[] = [
   { id: 'casual', name: 'Student (Casual)', url: 'models/male_adult_12.glb', description: 'Denim jacket & jeans' },
   { id: 'hoodie', name: 'Student (Hoodie)', url: 'models/male_adult_18.glb', description: 'Grey hoodie & jeans' },
-  {
-    id: 'business',
-    name: 'Businesswoman',
-    url: 'models/business_female_01.glb',
-    description: 'Tailored skirt suit',
-    stride: { Walk: 1.457, Run: 2.12, Sprint: 3.765 },
-  },
+  { id: 'business', name: 'Businesswoman', url: 'models/business_female_01.glb', description: 'Tailored skirt suit', stride: WOMEN, female: true },
   { id: 'sports', name: 'Athlete', url: 'models/sports_male_03.glb', description: 'Football kit' },
   { id: 'builder', name: 'Engineer', url: 'models/construction_male_03.glb', description: 'Overalls & hard hat' },
   { id: 'worker', name: 'Vendor', url: 'models/wood_male_01.glb', description: 'Denim shirt & cap' },
   { id: 'rector', name: 'Rector', url: 'models/rector_01.glb', description: 'Blue T-shirt & jeans' },
+  // 2026-11-23: the student crowd (crowdView.ts), offered first in the character creator (onboarding.ts). Added at
+  // the end, as the index is what's saved and sent to the other players.
+  { id: 'bomber', name: 'Student (Bomber)', url: 'models/male_adult_04.glb', description: 'Bomber jacket & trainers' },
+  { id: 'track', name: 'Student (Track top)', url: 'models/male_adult_17.glb', description: 'Track jacket & jeans' },
+  { id: 'tee', name: 'Student (Tee & jeans)', url: 'models/female_adult_08.glb', description: 'T-shirt & jeans', stride: WOMEN, female: true },
+  { id: 'zip', name: 'Student (Zip hoodie)', url: 'models/female_adult_12.glb', description: 'Zip hoodie & shorts', stride: WOMEN, female: true },
+  { id: 'curls', name: 'Student (Curls)', url: 'models/female_party_02.glb', description: 'Curly hair, top & shorts', stride: WOMEN, female: true },
+  // 2026-11-25: the 'fly' student, built in Blender (HoLife-rocketbox-spike/tools/fly_*.py: an MPFB body, his own
+  // clothes, twists and jewellery, Rocketbox and CMU mocap). He jumps, climbs, waves, talks, shakes hands and dances.
+  // Strides from fly_c_anims.py's report (the cool walk's swagger is long).
+  { id: 'fly', name: 'Student (Fly)', url: 'models/fly_male_01.glb', description: 'Kente-band tee, cargo joggers & high-tops', stride: { Walk: 1.563, Run: 2.487, Sprint: 4.126 } },
 ];
 
 export interface PlayerProfile {
   name: string;
   avatarIndex: number;
+  /** Skin tone and clothes chosen in the character creator (outfits.ts encodeLook), if any. */
+  look?: string;
 }
 
 const STORAGE_NAME = 'holife_player_name';
 const STORAGE_AVATAR = 'holife_player_avatar';
+export const STORAGE_LOOK = 'holife.look.v1';
 
 /** A whole avatar index in range, or null. */
 function avatarIndexFrom(value: string | null): number | null {
@@ -69,6 +81,8 @@ export function getProfile(): PlayerProfile {
     if (!storedName) saveProfile({ name, avatarIndex: storedAvatar ?? 0 });
     name = urlName ?? storedName ?? name;
     avatarIndex = urlAvatar ?? storedAvatar ?? 0;
+    const look = cleanLook(readStorage(STORAGE_LOOK));
+    if (look) return { name, avatarIndex, look };
   }
 
   return { name, avatarIndex };
@@ -79,6 +93,7 @@ export function saveProfile(profile: PlayerProfile): void {
   try {
     localStorage.setItem(STORAGE_NAME, profile.name);
     localStorage.setItem(STORAGE_AVATAR, String(profile.avatarIndex));
+    if (profile.look) localStorage.setItem(STORAGE_LOOK, profile.look);
   } catch {}
 }
 
@@ -87,6 +102,8 @@ export interface ProfileUI {
   close: () => void;
   isOpen: () => boolean;
   setOnlineStatus: (status: string, color?: string) => void;
+  /** Takes a profile chosen elsewhere (the character creator, onboardingGame.ts): saved, and on the badge. */
+  set: (profile: PlayerProfile) => void;
 }
 
 /**
@@ -95,7 +112,7 @@ export interface ProfileUI {
  */
 export function setupProfileUI(onUpdate: (profile: PlayerProfile, changedAvatar: boolean) => void): ProfileUI {
   if (typeof document === 'undefined') {
-    return { open: () => {}, close: () => {}, isOpen: () => false, setOnlineStatus: () => {} };
+    return { open: () => {}, close: () => {}, isOpen: () => false, setOnlineStatus: () => {}, set: () => {} };
   }
 
   let profile = getProfile();
@@ -225,7 +242,7 @@ export function setupProfileUI(onUpdate: (profile: PlayerProfile, changedAvatar:
   function save() {
     const input = box.querySelector('#profile-name-input') as HTMLInputElement;
     const changedAvatar = draft.avatarIndex !== profile.avatarIndex;
-    profile = { name: cleanName(input?.value) ?? profile.name, avatarIndex: draft.avatarIndex };
+    profile = { ...profile, name: cleanName(input?.value) ?? profile.name, avatarIndex: draft.avatarIndex };
     saveProfile(profile);
     updateBadge();
     close();
@@ -267,6 +284,11 @@ export function setupProfileUI(onUpdate: (profile: PlayerProfile, changedAvatar:
       if (status === onlineLabel && color === onlineColor) return; // called every frame: only touch the page on a change
       onlineLabel = status;
       onlineColor = color;
+      updateBadge();
+    },
+    set(p: PlayerProfile) {
+      profile = { ...p };
+      saveProfile(profile);
       updateBadge();
     },
   };

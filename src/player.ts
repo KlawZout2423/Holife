@@ -23,7 +23,26 @@ import {
 import { planSteps, sampleSteps, ANKLE_HEIGHT, type RootPose, type StepPlan, type Vec3 } from './steps.ts';
 import { slideRound } from './crowd.ts';
 import { setScreenFade } from './ui/fade.ts';
-import type { CharacterBody } from './character.ts';
+import {
+  AIR_CLEAR,
+  CLIMB,
+  CLIMB_IN,
+  CLIMB_RATE,
+  CROUCH,
+  CROUCH_RATE,
+  GRAVITY,
+  JUMP_SPEED,
+  RUN_UP_FROM,
+  STEP_DOWN,
+  STEP_UP,
+  blocking,
+  climbPath,
+  floorUnder,
+  ledgeAhead,
+  type Ledge,
+} from './jump.ts';
+import type { Rect } from './collision.ts';
+import type { CharacterBody, Move } from './character.ts';
 import type { WorldInfo } from './world.ts';
 
 /** Half-size of the player's collision square (body capsule radius is 0.32, so this leaves a small margin). */
@@ -56,7 +75,16 @@ export interface WalkDirection {
 
 const MOVE_KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
 const INTERACT = 'KeyF';
+/** Jump, or climb what's in front of you (jump.ts). */
+const JUMP = 'Space';
+/** Hold out a hand to shake (the fly model's Handshake). */
+const HANDSHAKE = 'KeyH';
+/** Moves done standing about, which walking off leaves behind. */
+const STANDING_MOVES = new Set<Move | null>(['Wave', 'Talk', 'Handshake', 'Dance']);
 const SETTLE = 0.6; // seconds to sit down or get up
+const SLIDE = 1.1; // seconds to slide into a car's seat from its door, or out of it and up
+const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+const smooth = (k: number) => k * k * (3 - 2 * k);
 const APPROACH_GIVE_UP = 3; // seconds: if the walk to a seat takes longer than this, sit from where you are
 /** Where the hips go when seated, before the model has loaded and measured its own. */
 const DEFAULT_HIPS = { x: 0, y: 0.55, z: 0.1 };
@@ -114,6 +142,15 @@ export class PlayerController {
   private readonly carriers: { carrier: Carrier; floor: number; roof: Boarding['roof'] }[];
   private readonly gripL = new THREE.Vector3();
   private readonly gripR = new THREE.Vector3();
+  /** Off the ground (jump.ts): going up (or down) at vy m/s. Null with the feet on something. */
+  private air: { vy: number } | null = null;
+  /** Seconds of the crouch left before take-off, or -1. */
+  private launchIn = -1;
+  /** Climbing up onto a ledge: from where, which way, how far forward and up, and how far into the clip (s). */
+  private climbing: { t: number; x: number; y: number; z: number; nx: number; nz: number; forward: number; rise: number } | null = null;
+  private jumpTriggered = false;
+  /** The solids that block at the height of the feet this frame (reused). */
+  private readonly solid: Rect[] = [];
   /** Townspeople round the player (crowd.ts): the player slides round them instead of walking through. */
   people: () => readonly { x: number; z: number }[] = () => [];
   /** How fast a vehicle is going (m/s; main.ts reads the kekes'): nobody gets out of one that's moving. */
@@ -135,8 +172,13 @@ export class PlayerController {
     }
     // duck under a vehicle's roof, getting in or just walking into its cab
     if (this.carriers.some((c) => c.roof)) body.ceilingAt = (x, z) => this.ceilingAt(x, z);
-    // each foot on whatever is under it: a step up into a cab is taken one foot at a time
-    body.groundAt = (x, z) => this.floorAt(x, z);
+    // each foot on whatever is under it: a step up into a cab is taken one foot at a time; over an edge too deep to
+    // step down (standing at the edge of a table), the foot stays level with him
+    body.groundAt = (x, z) => {
+      const f = this.floorAt(x, z);
+      const y = this.group.position.y;
+      return f < y - STEP_DOWN ? y : f;
+    };
   }
 
   /** The seat the player is on or getting onto, or null. */
@@ -170,6 +212,16 @@ export class PlayerController {
     this.interactTriggered = true;
   }
 
+  /** Jumps (or climbs what's in front), as Space does: for a touch button, and the tests. */
+  triggerJump(): void {
+    this.jumpTriggered = true;
+  }
+
+  /** Off the ground: jumping, falling or climbing. */
+  get inAir(): boolean {
+    return !!this.air || this.launchIn >= 0 || !!this.climbing;
+  }
+
   /** What pressing F would do now, for the on-screen prompt, or null. */
   get prompt(): string | null {
     if (this.state === 'free') {
@@ -184,6 +236,12 @@ export class PlayerController {
     return this.state !== 'free';
   }
 
+  /** Where the player is while getting into or out of a vehicle (the door there opens: vehicleFleets.ts), or null. */
+  get atDoor(): { x: number; z: number } | null {
+    if (this.state === 'free' || this.state === 'seated' || !this.seat || !boardingOf(this.seat)) return null;
+    return { x: this.group.position.x, z: this.group.position.z };
+  }
+
   /**
    * One frame. `cameraYaw` makes the keys move relative to the view; `auto` (?autowalk) replaces the keyboard.
    * `touchIntent` optionally provides analog touch joystick movement.
@@ -193,6 +251,8 @@ export class PlayerController {
     this.t += dt;
     const interact = wasPressed(INTERACT) || this.interactTriggered;
     this.interactTriggered = false;
+    const jump = wasPressed(JUMP) || this.jumpTriggered;
+    this.jumpTriggered = false;
     if (this.fadeClock >= 0) {
       this.fadeClock += dt;
       const c = this.fadeClock;
@@ -204,9 +264,18 @@ export class PlayerController {
 
     switch (this.state) {
       case 'free': {
-        const seat = !auto && interact ? this.candidate() : null;
+        if (this.climbing) {
+          this.climb(dt);
+          return false;
+        }
+        const grounded = !this.inAir;
+        const seat = !auto && interact && grounded ? this.candidate() : null;
         if (seat && this.startApproach(seat)) return false;
         const intent = auto ? { x: auto.dirX, z: auto.dirZ, gait: 'jog' as Gait } : (touchIntent ?? keyboardIntent(cameraYaw));
+        if (jump && grounded && this.jumpOrClimb(intent !== null || this.loco.speed > 1)) return false;
+        if (grounded && wasPressed(HANDSHAKE)) this.body.playMove('Handshake');
+        // walking off, he leaves a wave, a handshake, a chat or a dance behind
+        if (intent && STANDING_MOVES.has(this.body.moveName)) this.body.stopMove();
         return this.walk(dt, intent);
       }
       case 'approach': {
@@ -222,8 +291,8 @@ export class PlayerController {
           return false;
         }
         if (far < 0.15 || this.t > APPROACH_GIVE_UP) {
-          if (b) this.startSteps('boarding', this.feetPose(b, this.way!, seat.yaw), 'back');
-          else this.startSettle('sitting');
+          if (b && !b.slide) this.startSteps('boarding', this.feetPose(b, this.way!, seat.yaw), 'back');
+          else this.startSettle('sitting'); // a bench, or a car: crouch by its door and slide onto the seat
           return false;
         }
         this.walk(dt, { x: dx / far, z: dz / far, gait: far > 3 ? 'jog' : 'walk' });
@@ -274,6 +343,16 @@ export class PlayerController {
       const way = chooseWay(b, seat.x, seat.z, (x, z) => this.isClear(x, z));
       if (!way) return; // every door blocked: stay put
       this.way = way;
+      if (b.slide) {
+        // swing out through the door at seat height, then stand up outside, facing away from the car
+        const door = this.doorSpot(b, way);
+        const out = { x: door.x, y: this.floorAt(door.x, door.z), z: door.z, yaw: door.yaw + Math.PI };
+        this.spot = { x: out.x, z: out.z, yaw: out.yaw };
+        this.standFeet(out);
+        this.body.feetAt = this.feet;
+        this.startSettle('rising');
+        return;
+      }
       const feet = this.feetPose(b, way, seat.yaw);
       this.spot = { x: feet.x, z: feet.z, yaw: feet.yaw };
       // getting up, the feet come back to where he'd stand there
@@ -362,25 +441,118 @@ export class PlayerController {
     const x0 = p.x;
     const z0 = p.z;
     const [dx, dz] = slideRound(p, m.dx, m.dz, PLAYER_RADIUS, this.people());
-    const blocked = moveWithCollision(p, dx, dz, PLAYER_RADIUS, w.colliders, w.bounds, w.walls);
+    // what blocks at the height of his feet: a kerb is stepped up onto, a table jumped over (jump.ts)
+    const solid = blocking(w.colliders, p.y, this.air ? AIR_CLEAR : STEP_UP, this.solid);
+    const blocked = moveWithCollision(p, dx, dz, PLAYER_RADIUS, solid, w.bounds, w.walls);
     // Run straight into a wall and you stop: turn away and you build up speed again. (Sliding along one keeps it.)
     const moved = Math.hypot(p.x - x0, p.z - z0);
     if (blocked && dt > 0 && moved < 0.3 * Math.hypot(m.dx, m.dz)) this.loco.speed = moved / dt;
     this.group.rotation.y = this.loco.heading;
-    // Walk into a keke's open cab and you're standing on its floor, not in it: step up (and down) over a third of
-    // a second.
-    const floor = this.floorAt(p.x, p.z);
-    p.y += Math.max(-STEP_RATE * 2 * dt, Math.min(STEP_RATE * 2 * dt, floor - p.y));
+    this.rise(dt);
     return blocked;
   }
 
-  /** The height of the floor under (x, z): a vehicle's cab, or the ground. */
+  /**
+   * Up and down: the crouch before a jump, flying and coming down onto whatever is under him, falling off an edge,
+   * and stepping up onto a kerb or a keke's floor (or down off one) over a third of a second.
+   */
+  private rise(dt: number): void {
+    const p = this.group.position;
+    if (this.launchIn >= 0) {
+      this.launchIn -= dt;
+      if (this.launchIn < 0) this.takeOff();
+    }
+    const floor = this.floorAt(p.x, p.z);
+    if (this.air) {
+      this.air.vy -= GRAVITY * dt;
+      p.y += this.air.vy * dt;
+      if (this.air.vy <= 0 && p.y <= floor) {
+        p.y = floor;
+        this.land();
+      }
+      return;
+    }
+    if (floor < p.y - STEP_DOWN) {
+      this.fall();
+      return;
+    }
+    p.y += Math.max(-STEP_RATE * 2 * dt, Math.min(STEP_RATE * 2 * dt, floor - p.y));
+  }
+
+  /**
+   * Space: up onto the ledge in front of him if there is one (and his model can climb), else a jump: a crouch (the
+   * whole of it from a standstill, quicker than the mocap's; on the move only its end), then take-off. True if he
+   * climbs.
+   */
+  private jumpOrClimb(moving: boolean): boolean {
+    const p = this.group.position;
+    if (this.body.hasMove('Climb')) {
+      const ledge = ledgeAhead(p.x, p.z, p.y, this.loco.heading, this.world.colliders, (x, z) => !this.world.walls.overlaps(x, z, 0.2));
+      if (ledge) {
+        this.startClimb(ledge);
+        return true;
+      }
+    }
+    const from = moving ? RUN_UP_FROM : 0;
+    const crouched = this.body.playMove('JumpUp', { hold: true, speed: CROUCH_RATE, from, fade: 0.08 });
+    this.launchIn = crouched ? ((1 - from) * CROUCH) / CROUCH_RATE : 0;
+    return false;
+  }
+
+  private takeOff(): void {
+    this.launchIn = -1;
+    this.air = { vy: JUMP_SPEED };
+    this.body.airborne = true;
+    this.body.playMove('Fall', { hold: true, fade: 0.06 });
+  }
+
+  /** Walked off an edge: already at the top of a fall, so the clip from its peak. */
+  private fall(): void {
+    this.air = { vy: 0 };
+    this.body.airborne = true;
+    this.body.playMove('Fall', { hold: true, from: 0.45, fade: 0.15 });
+  }
+
+  /** Down on his feet. On the move he runs it off: only the end of the landing, quickly. */
+  private land(): void {
+    this.air = null;
+    this.body.airborne = false;
+    if (this.loco.speed > 1) this.body.playMove('Land', { speed: 2, from: 0.35, fade: 0.06 });
+    else this.body.playMove('Land', { speed: 1.3, fade: 0.06 });
+  }
+
+  /** Starts the climb, turned square on to the ledge: he ends CLIMB_IN in from its edge, standing on top. */
+  private startClimb(l: Ledge): void {
+    const p = this.group.position;
+    const yaw = Math.atan2(-l.nx, -l.nz);
+    this.climbing = { t: 0, x: p.x, y: p.y, z: p.z, nx: l.nx, nz: l.nz, forward: l.edge + CLIMB_IN, rise: l.top - p.y };
+    this.loco.speed = 0;
+    this.loco.heading = yaw;
+    this.group.rotation.y = yaw;
+    this.body.scripted = true;
+    this.body.playMove('Climb', { hold: true, speed: CLIMB_RATE, fade: 0.15 });
+  }
+
+  /** One frame of the climb: the root along the clip's path (jump.ts CLIMB), scaled to this ledge. */
+  private climb(dt: number): void {
+    const c = this.climbing!;
+    c.t += dt * CLIMB_RATE;
+    const k = climbPath(c.t);
+    this.group.position.set(c.x + c.nx * c.forward * k.forward, c.y + c.rise * k.up, c.z + c.nz * c.forward * k.forward);
+    if (c.t < CLIMB.duration) return;
+    this.climbing = null;
+    this.body.scripted = false;
+    this.body.stopMove(0.3);
+  }
+
+  /** The height of the floor under (x, z): a vehicle's cab, or the ground, or the top of something he's up on. */
   private floorAt(x: number, z: number): number {
     for (const { carrier: c, floor } of this.carriers) {
       const l = toCarrier(c, x, z, 2);
       if (l && Math.abs(l.x) < 0.62 && l.z > -0.3 && l.z < 0.66) return (c.y ?? 0) + floor;
     }
-    return this.world.ground(x, z);
+    const y = this.group.position.y;
+    return floorUnder(x, z, y, this.world.colliders, this.world.ground(x, z), this.air ? AIR_CLEAR : STEP_UP);
   }
 
   /** The lowest roof over (x, z), or null in the open. */
@@ -458,21 +630,44 @@ export class PlayerController {
    * blends. In a vehicle you stand on its floor before and after, in front of your place.
    */
   private settle(): void {
-    const k = Math.min(1, this.t / SETTLE);
-    const e = k * k * (3 - 2 * k);
     const b = boardingOf(this.seat!);
+    const slide = !!b?.slide;
+    const k = Math.min(1, this.t / (slide ? SLIDE : SETTLE));
+    const e = smooth(k);
     if (b) {
       followCarrier(this.seat!);
       this.placeGrips(b);
     }
-    const standY = b ? (b.carrier.y ?? 0) + b.floor : 0;
+    const standY = b && !slide ? (b.carrier.y ?? 0) + b.floor : slide ? this.floorAt(this.spot!.x, this.spot!.z) : 0;
     const to = this.state === 'sitting' ? { ...this.seatedRoot(this.seat!), yaw: this.seat!.yaw } : { ...this.spot!, y: standY };
     const g = this.group;
-    g.position.set(this.from.x + (to.x - this.from.x) * e, this.from.y + (to.y - this.from.y) * e, this.from.z + (to.z - this.from.z) * e);
+    if (slide) {
+      // Into a car: down first (crouching by the door), then across onto the seat. Out of one: across first (at
+      // seat height, through the door), then up, standing outside. The coach's way passes its entrance (via).
+      const sitting = this.state === 'sitting';
+      const across = smooth(sitting ? clamp01((k - 0.25) / 0.75) : clamp01(k / 0.6));
+      const up = smooth(sitting ? clamp01(k / 0.55) : clamp01((k - 0.4) / 0.6));
+      const via = this.way?.via && b ? onCarrier(b.carrier, this.way.via.x, this.way.via.z) : null;
+      const along = (a: number, p: { x: number; z: number }, q: { x: number; z: number }) => ({ x: p.x + (q.x - p.x) * a, z: p.z + (q.z - p.z) * a });
+      let at: { x: number; z: number };
+      if (!via) at = along(across, this.from, to);
+      else if (sitting) at = across < 0.4 ? along(across / 0.4, this.from, via) : along((across - 0.4) / 0.6, via, to);
+      else at = across < 0.6 ? along(across / 0.6, this.from, via) : along((across - 0.6) / 0.4, via, to);
+      g.position.set(at.x, this.from.y + (to.y - this.from.y) * up, at.z);
+    } else {
+      g.position.set(this.from.x + (to.x - this.from.x) * e, this.from.y + (to.y - this.from.y) * e, this.from.z + (to.z - this.from.z) * e);
+    }
     g.rotation.y = this.from.yaw + angleTo(this.from.yaw, to.yaw) * e;
     if (k < 1) return;
     if (this.state === 'sitting') {
       this.state = 'seated';
+    } else if (b && slide) {
+      // out and standing on the road
+      this.loco.heading = g.rotation.y;
+      this.body.floorY = null;
+      this.body.grips = null;
+      this.body.scripted = false;
+      this.release();
     } else if (b) {
       // out of the seat, standing in the vehicle: walk out by the door, stepping down to the ground
       const d = onCarrier(b.carrier, this.way!.door.x, this.way!.door.z);

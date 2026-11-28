@@ -27,7 +27,7 @@ export function createLoadingScreen(): LoadingScreen {
     align-items: center; justify-content: center;
     font-family: system-ui, -apple-system, sans-serif;
     color: #fff;
-    transition: opacity 0.6s ease;
+    transition: opacity 0.25s ease;
   `;
 
   const logo = document.createElement('div');
@@ -80,12 +80,13 @@ export function createLoadingScreen(): LoadingScreen {
     dismiss() {
       if (!overlay.isConnected || overlay.dataset.leaving) return; // already gone (e.g. a later avatar change)
       overlay.dataset.leaving = '1';
+      overlay.style.pointerEvents = 'none';
       bar.style.width = '100%';
       status.textContent = 'Ready';
       setTimeout(() => {
         overlay.style.opacity = '0';
-        setTimeout(() => overlay.remove(), 650);
-      }, 200);
+        setTimeout(() => overlay.remove(), 250);
+      }, 120);
     },
   };
 }

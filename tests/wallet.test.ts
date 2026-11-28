@@ -3,7 +3,7 @@
 // Run with: npm test
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cedis, cleanWallet, Wallet, WALLET_KEY, WORK_AND_PAY } from '../src/wallet.ts';
+import { cedis, cleanWallet, START_CASH, Wallet, WALLET_KEY, WORK_AND_PAY } from '../src/wallet.ts';
 import type { StorageLike } from '../src/settings.ts';
 
 function memory(): StorageLike & { items: Map<string, string> } {
@@ -86,4 +86,15 @@ test('anything odd in storage gives an empty wallet, never NaN or a negative bal
   const store = memory();
   store.setItem(WALLET_KEY, '{not json');
   assert.equal(new Wallet(store).pesewas, 0);
+});
+
+test('money from other than fares (a loan paid back, a delivery) comes in whole; a new game starts with GH₵ 150', () => {
+  const w = new Wallet(null);
+  w.receive(1234.4);
+  w.receive(-50);
+  w.receive(NaN);
+  assert.equal(w.pesewas, 1234);
+  w.reset(START_CASH);
+  assert.deepEqual([w.pesewas, w.paidOwner, w.trips, w.owned], [15000, 0, 0, false]);
+  assert.equal(START_CASH, 15000);
 });

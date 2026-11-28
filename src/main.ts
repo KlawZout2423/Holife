@@ -1,15 +1,21 @@
 import * as THREE from 'three';
 import { buildWorld } from './world.ts';
 import { addDaylight } from './scene/sky.ts';
-import { DayClock, formatTime, parseTime } from './scene/dayclock.ts';
+import { DayClock, dayNightToggle, formatTime, parseTime } from './scene/dayclock.ts';
 import { createPlayer, PlayerController, PLAYER_RADIUS, type WalkDirection } from './player.ts';
 import type { MoveIntent } from './locomotion.ts';
 import { overlapsAny } from './collision.ts';
 import { steer } from './autopilot.ts';
 import { FollowCamera, type IndoorsAt } from './camera.ts';
-import { CharacterBody, loadCharacter, CHARACTER_URL } from './character.ts';
-import { endFrame, initMouse, isDown, onCapture, takeLook, takeZoom, walkToggled } from './input.ts';
-import type { DriveControls, Person } from './driving.ts';
+import { CharacterBody, loadCharacter, CHARACTER_URL, loadGestures, GESTURE_ORDER } from './character.ts';
+import { endFrame, initMouse, isDown, onCapture, takeLook, takeZoom, walkToggled, wasPressed } from './input.ts';
+import { toast } from './ui/toast.ts';
+import { cedis } from './wallet.ts';
+import { DAMAGE, RE, repairCost, type DriveControls, type DriveWorld, type Motion, type Person } from './driving.ts';
+import { driverEye as kekeDriverEye } from './scene/keke.ts';
+import { driverEye as vehicleDriverEye, type DoorPoint, type VehicleFleet } from './scene/vehicleFleets.ts';
+import { CAR_SPECS } from './scene/vehicleSpecs.ts';
+import { boardingOf, type Carrier } from './seating.ts';
 import { logDeviceInfo, updateHud } from './hud.ts';
 import { GrassField } from './scene/grass.ts';
 import { windTime } from './scene/nature.ts';
@@ -24,9 +30,24 @@ import { initTouch } from './ui/touch.ts';
 import { createChatUI } from './ui/chat.ts';
 import { createMinimap } from './ui/minimap.ts';
 import { SocialHub } from './socialHub.ts';
+import { SELF } from './ui/social.ts';
+import { performEmote } from './bodyEmotes.ts';
 import { campusMapData } from './ui/mapData.ts';
-import { createSoundEngine } from './audio.ts';
+import { createSoundEngine, type HornKind } from './audio.ts';
+import { Horns } from './horns.ts';
+import { Dust, type DustSource } from './dust.ts';
+import { createDustView } from './scene/dustView.ts';
+import { followRides, myRide } from './network/rides.ts';
 import { createFares } from './faresGame.ts';
+import { createCast } from './castGame.ts';
+import { createLife } from './lifeGame.ts';
+import { createBusLine } from './busLineGame.ts';
+import { createRobbery } from './robberyGame.ts';
+import { createTrade } from './tradeGame.ts';
+import { createRoutineGame, type RoutinePlan } from './routineGame.ts';
+import { StaffCars } from './scene/staffCars.ts';
+import { createOnboarding, type Onboarding } from './onboardingGame.ts';
+import { getSettings, qualityProfile } from './settings.ts';
 
 const params = new URLSearchParams(window.location.search);
 // /?autowalk   the character walks a fixed route by itself: from Nogora road through the gate, round the
@@ -59,16 +80,22 @@ const VIEWS: Record<string, { pos: [number, number, number]; look: [number, numb
   park: { pos: [250, 1.7, -440], look: [1250, 40, -320], fov: 60 }, // in Ho Poly Park at eye height, looking north-west
 };
 const VIEW = VIEWS[params.get('view') ?? ''] ?? null;
+const TOUCH = !VIEW && typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
 // /?at=x,z      start walking at scene position (x, z) instead of on Poly Road, e.g. ?at=125,-186 in the academic core.
 const AT = (params.get('at') ?? '').split(',').map(Number);
 
-// Renderer: tuned for an integrated GPU. No shadows. It draws at the screen's real resolution (on a laptop set to
-// 125% that is 1.25 pixels per CSS pixel); drawing fewer pixels and letting the browser stretch them is what made
-// everything soft. If that is too slow, the resolution steps down by itself (governResolution below).
+// The graphics quality (settings.ts: a laptop starts on high, a phone on medium, a weak phone on low) decides the
+// resolution, the grass and how many lamps are real lights after dark. Read once, at start-up: the number of real
+// lights is in every material's shader, so changing it later would recompile the whole town.
+const QUALITY = qualityProfile(getSettings().quality, window.devicePixelRatio);
+// Renderer: tuned for an integrated GPU. No shadows. On high it draws at the screen's real resolution (on a laptop
+// set to 125% that is 1.25 pixels per CSS pixel); drawing fewer pixels and letting the browser stretch them is what
+// made everything soft. Medium draws at most 1.25x (a phone's screen is 2-3x), low 0.8x. If that is too slow, the
+// resolution steps down by itself (governResolution below).
 // /?dpr=1   fix the pixel ratio (e.g. 1 for the old, cheaper look).  /?aa  turn on antialiasing (costs GPU time).
 const FIXED_DPR = Number(params.get('dpr')) || 0;
 const renderer = new THREE.WebGLRenderer({ antialias: params.has('aa'), powerPreference: 'high-performance' });
-renderer.setPixelRatio(FIXED_DPR || Math.min(window.devicePixelRatio, 2));
+renderer.setPixelRatio(FIXED_DPR || QUALITY.pixelRatio);
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = false;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -81,11 +108,25 @@ logDeviceInfo(renderer);
 const hudEl = document.getElementById('hud');
 if (hudEl) {
   hudEl.style.display = VIEW || params.has('debug') || params.has('hud') || params.has('perf') ? 'block' : 'none';
-  if (!VIEW) hudEl.style.top = '160px';
+  if (!VIEW) hudEl.classList.add('ho-hud-game');
 }
 
-// Loading screen — shown immediately, dismissed once scene + avatar are ready.
+// Loading screen — shown immediately, cleared on the first rendered frame (or by the watchdog below).
+// The avatar keeps loading in the background: the capsule is playable until it swaps in.
 const loading = !VIEW ? createLoadingScreen() : null;
+const loadStart = performance.now();
+let firstFrame = false;
+let loadingDone = false;
+function dismissLoading(): void {
+  if (!loading || loadingDone) return;
+  loadingDone = true;
+  loading.dismiss();
+}
+function readyToDismiss(): void {
+  if (!firstFrame || performance.now() - loadStart < 400) return;
+  dismissLoading();
+}
+if (loading) setTimeout(dismissLoading, 8000); // a hung model request must never trap the player here
 loading?.setStatus('Building campus…');
 loading?.setProgress(0.1);
 
@@ -93,7 +134,10 @@ const scene = new THREE.Scene();
 // The real sky photo and the real sun over Ho at one moment (scene/sky.ts); world.ts adds the haze and the land.
 const daylight = addDaylight(scene);
 
-const world = buildWorld(scene, daylight); // the land round Ho, Nogora road, the HTU gate, the campus, the town
+// the land round Ho, Nogora road, the HTU gate, the campus, the town
+const world = buildWorld(scene, daylight, { realLights: QUALITY.realLights });
+loading?.setStatus('Lighting Ho…');
+loading?.setProgress(0.45);
 // The day goes on from the sky's morning (dayclock.ts): dusk, night, and morning again. /?time=18:00 starts it then,
 // /?timerate=0 stops it. The fixed views stay at the morning they were set up for.
 const clock = new DayClock(scene, daylight, parseTime(params.get('time')), params.has('timerate') ? Number(params.get('timerate')) || 0 : undefined);
@@ -117,7 +161,20 @@ scene.add(player);
 // /?capsule keeps the old capsule placeholder instead, for FPS comparisons.
 const profile = getProfile();
 const body = new CharacterBody(player);
+// The baked Mixamo clips (bodyEmotes.ts): the body emotes, keys 7-0 (dance, taunt, shadowbox, play dead), seen by the
+// others too. Debug-only: /?gestures=1 also cycles every clip on Z. Fixed views stay screenshot-only.
+const GESTURES = params.get('gestures') === '1' && !VIEW;
+let gestureIndex = -1;
+if (!VIEW) {
+  loadGestures()
+    .then((clips) => {
+      body.setGestures(clips);
+      if (GESTURES) console.log(`[HoLife] loaded ${clips.size} Mixamo gestures`);
+    })
+    .catch((err) => console.warn('[HoLife] gesture bundle failed to load; keeping the usual animations', err));
+}
 const audio = !VIEW && !params.has('noaudio') ? createSoundEngine() : null;
+const horns = new Horns(audio);
 body.onFootstep = (speed) => {
   audio?.footstep('concrete', speed);
 };
@@ -135,20 +192,21 @@ function loadPlayerModel(idx: number): void {
     .then((asset) => {
       if (id !== avatarLoad) return;
       body.attach(asset);
+      onboarding?.dress(asset); // their chosen skin tone and clothes (onboardingGame.ts)
       console.log(`[HoLife] local avatar loaded (${opt.name}): ${opt.url}`);
       loading?.setProgress(1);
-      loading?.dismiss();
+      readyToDismiss();
     })
     .catch((err) => {
       console.warn('[HoLife] character model failed to load; keeping placeholder', err);
-      loading?.dismiss();
+      dismissLoading();
     });
 }
 
 if (!params.has('capsule')) {
   loadPlayerModel(profile.avatarIndex);
 } else {
-  loading?.dismiss(); // nothing more to wait for
+  loading?.setProgress(1); // nothing to wait for; the first frame clears it
 }
 const controller = new PlayerController(player, body, world);
 
@@ -157,7 +215,8 @@ const controller = new PlayerController(player, body, world);
 const crowdSeed = Number(params.get('seed')) || (Date.now() % 1e9);
 const crowdView = VIEW || params.has('nocrowd') ? null : new CrowdView(scene, Math.min(4, renderer.capabilities.getMaxAnisotropy()), crowdSeed);
 if (crowdView) crowdView.ground = world.ground; // townspeople stand on the tarmac, paving or lawn drawn under them
-const crowd = crowdView ? new Crowd(crowdWorld(world, allRoads()), { seed: crowdSeed, models: CROWD_MODELS.length, hips: (m) => crowdView.hips(m) }) : null;
+const walkWorld = crowdView ? crowdWorld(world, allRoads()) : null;
+const crowd = walkWorld ? new Crowd(walkWorld, { seed: crowdSeed, models: CROWD_MODELS.length, hips: (m) => crowdView!.hips(m) }) : null;
 
 let chatUI: ReturnType<typeof createChatUI> | null = null;
 
@@ -180,7 +239,20 @@ chatUI = !VIEW && network ? createChatUI((text) => network.sendChat(text), { blo
 const touchControls = !VIEW ? initTouch(renderer.domElement) : null;
 
 // Waves and emotes, chat lines as speech bubbles, proximity voice and the people panel (socialHub.ts).
-const social = !VIEW ? new SocialHub(network, matchMedia('(pointer: coarse)').matches) : null;
+const social = !VIEW ? new SocialHub(network, TOUCH, {
+  onInteract: () => controller.triggerInteract(),
+  onPhone: () => life?.togglePhone(),
+  // Acted out on the body (bodyEmotes.ts: only the bubble sitting or riding); townspeople near whoever did it may
+  // answer it (crowd.ts react: dance with them, taunt back, step back from somebody playing dead).
+  onAct: (who, e) => {
+    if (who === SELF) {
+      if (performEmote(body, e)) crowd?.react(player.position.x, player.position.z, e);
+      return;
+    }
+    const rp = network?.remotePlayers.get(who);
+    if (rp?.perform(e)) crowd?.react(rp.group.position.x, rp.group.position.z, e);
+  },
+}) : null;
 
 // Campus minimap & radar overlay ([M] or tap to toggle)
 const minimap = !VIEW ? createMinimap(campusMapData()) : null;
@@ -188,11 +260,29 @@ const minimap = !VIEW ? createMinimap(campusMapData()) : null;
 // Keke fares (holife-78: faresGame.ts): townspeople waiting by the road to be picked up in the keke you drive.
 const fares = !VIEW ? createFares({ scene, world, crowd, minimap, seed: crowdSeed }) : null;
 
+// Student life (lifeGame.ts): the phone (P) buzzes with lectures, friends wanting to meet and ride requests; accept
+// (Y) and it becomes a mission. Onboarding can hold the offers back with `ready` and hand off with firstMission().
+// The people with lives of their own (castGame.ts, cast.ts): Kofi, Abena, Selorm, Bright, Esi, Nii and Mawuli go
+// about their days and stories whether you're there or not; walk up and press T to talk. Run with the phone.
+const cast = !VIEW
+  ? createCast({ scene, world, crowd, fares, seed: crowdSeed, blocked: () => !!(chatUI?.isOpen || onboarding?.blocking || !(onboarding?.done ?? true)) })
+  : null;
+// The Kwasahey boy at night, and the guards at the gate (robbery.ts, robberyGame.ts).
+const robbery = !VIEW && crowd && fares ? createRobbery({ crowd, wallet: fares.wallet, ready: () => onboarding?.done ?? true, seed: crowdSeed }) : null;
+// Buying from the vendors' stalls (trade.ts, tradeGame.ts).
+const trade = !VIEW && fares ? createTrade({ stalls: world.stalls, wallet: fares.wallet, seed: crowdSeed }) : null;
+// The HTU bus line (busLineGame.ts): three buses at the bus park by Defiat Hostel run students to the gate, Mirage and
+// UHAS and back; the phone offers you runs, or sit in a parked bus's driver's seat. Paid by the run, if you drive safely.
+const busLine = !VIEW ? createBusLine({ scene, world, crowd, fares, minimap }) : null;
+const life = !VIEW ? createLife({ scene, world, crowd, minimap, fares, cast, bus: busLine, seed: crowdSeed, ready: () => onboarding?.done ?? true }) : null;
+
 // Non-blocking in-game profile customizer (badge or 'N' key). Never blocks startup during development.
 const profileUI = !VIEW ? setupProfileUI((newProfile, changedAvatar) => {
   if (changedAvatar && !params.has('capsule')) loadPlayerModel(newProfile.avatarIndex);
   if (network) network.setProfile(newProfile);
 }) : null;
+loading?.setStatus('Waking up Ho…');
+loading?.setProgress(0.6);
 
 controller.people = () => {
   const crowdPeople = crowd ? crowd.agents : [];
@@ -204,9 +294,10 @@ controller.people = () => {
   return [...crowdPeople, ...remotes];
 };
 
-// Grass tufts round the player (or round what a fixed view looks at), laid out before the materials compile.
-const grass = new GrassField(scene, world.grass);
-grass.update(VIEW ? VIEW.look[0] : player.position.x, VIEW ? VIEW.look[2] : player.position.z);
+// Grass tufts round the player (or round what a fixed view looks at), laid out before the materials compile. None on
+// low quality.
+const grass = QUALITY.grass ? new GrassField(scene, world.grass) : null;
+grass?.update(VIEW ? VIEW.look[0] : player.position.x, VIEW ? VIEW.look[2] : player.position.z);
 
 // Far enough for Mount Adaklu and the land 24 km out (terrain.ts). Depth precision hangs on the near plane, not this.
 const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.3, 32000);
@@ -214,6 +305,27 @@ const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerH
 const indoorsAt = (world as unknown as { indoors?: IndoorsAt }).indoors;
 const follow = new FollowCamera(camera, world.occluders, indoorsAt ? (x, z) => indoorsAt(x, z) : null);
 follow.snapTo(player.position);
+// A new player's first minutes (onboardingGame.ts): the title over the campus, the character creator, the welcome and
+// the controls tutorial, then the first lecture on the phone; Continue puts you back where you were. ?debug and
+// ?autowalk go straight in (?debug&intro shows it all the same).
+const onboarding: Onboarding | null = !VIEW
+  ? createOnboarding({
+      player,
+      controller,
+      follow,
+      world,
+      profile,
+      touch: matchMedia('(pointer: coarse)').matches,
+      skip: AUTOWALK || (params.has('debug') && !params.has('intro')),
+      keepPlace: AT.length === 2 && AT.every(Number.isFinite),
+      onProfile: (p, changedAvatar) => {
+        profileUI?.set(p);
+        if (changedAvatar && !params.has('capsule')) loadPlayerModel(p.avatarIndex);
+        network?.setProfile(p);
+      },
+      life: () => life,
+    })
+  : null;
 // Compile every material now, including those of buildings out of view, so walking up to the far end
 // of the campus doesn't stall the first time they appear.
 renderer.compile(scene, camera);
@@ -241,7 +353,7 @@ const helpEl = document.getElementById('help') as HTMLDivElement | null;
 if (!VIEW) {
   initMouse(renderer.domElement);
   onCapture((on) => (hintEl.style.display = on ? 'none' : ''));
-  if (promptEl) {
+  if (!TOUCH && promptEl) {
     promptEl.style.pointerEvents = 'auto';
     promptEl.style.cursor = 'pointer';
     promptEl.addEventListener('click', () => controller.triggerInteract());
@@ -266,17 +378,40 @@ function showPrompts(): void {
   showDriving();
 }
 
-// --- driving a keke (driving.ts, keke.ts) ------------------------------------------------------------------------
+// --- driving the vehicles (driving.ts, keke.ts, vehicleFleets.ts) -------------------------------------------------
 const kekes = world.kekes;
-// The driven keke stops for anybody on foot: the townspeople, other players, and you when you're out of it.
+const vehicles = world.vehicles;
+/** What both fleets share, so controls, camera, engine sound and repairs work whichever vehicle you are in. */
+interface DriveFleet {
+  readonly spots: readonly Carrier[];
+  readonly motions: readonly Motion[];
+  readonly driven: number;
+  darkness: number;
+  indexOf(c: Carrier | null | undefined): number;
+  drive(i: number): void;
+  update(dt: number, controls: DriveControls | null, world: DriveWorld, people: readonly Person[]): void;
+  updateAll(dt: number, plan: { controls: readonly (DriveControls | null)[]; engine: readonly boolean[] }, world: DriveWorld, people: readonly Person[]): void;
+}
+// The two staff saloons and the owner of the anonymous roles (design §3). No crowd, no routine: fixed views and
+// /?nocrowd stay exactly as they were. The cars share the crowd's road graph, so people give way to them as to kekes.
+const staffCars = walkWorld && crowd ? new StaffCars(walkWorld.graph) : null;
+if (staffCars) scene.add(staffCars.group);
+const routine = crowd && staffCars ? createRoutineGame({ crowd, world, fares, kekes, vehicles, staffCars, seed: crowdSeed }) : null;
+/** This frame's AI vehicle controls, staff traffic and NPC fares; recomputed before the crowd steps. */
+let routinePlan: RoutinePlan | null = null;
+// The driven vehicle stops for anybody on foot: the townspeople, other players, and you when you're out of it.
 controller.carrierSpeed = (c) => {
-  const i = kekes ? kekes.indexOf(c) : -1;
-  return i >= 0 ? kekes!.motions[i].speed : 0;
+  for (const fleet of [kekes, vehicles]) {
+    const i = fleet?.indexOf(c) ?? -1;
+    if (i >= 0) return fleet!.motions[i].speed;
+  }
+  return 0;
 };
 /** The pedal, the handlebar and the parking brake, from W / S, A / D and Space, or the stick on a phone. */
 function driveControls(): DriveControls {
   if (controller.stopping) return { pedal: -1, steer: 0, handbrake: true }; // F on the move: stop, then get out
-  if (chatUI?.isOpen) return { pedal: 0, steer: 0, handbrake: false };
+  if (busLine?.holding) return { pedal: 0, steer: 0, handbrake: true }; // the bus is on the road through town (a card)
+  if (chatUI?.isOpen || onboarding?.blocking) return { pedal: 0, steer: 0, handbrake: false };
   let pedal = 0;
   let steer = 0;
   if (isDown('KeyW', 'ArrowUp')) pedal += 1;
@@ -287,7 +422,7 @@ function driveControls(): DriveControls {
     pedal = -touchControls.move.z; // the stick pushed up is forward
     steer = -touchControls.move.x;
   }
-  return { pedal, steer, handbrake: isDown('Space') };
+  return { pedal, steer, handbrake: isDown('Space') || touchBrake };
 }
 /** Everybody on foot near the road, for the driven keke to stop for. */
 function onFoot(): Person[] {
@@ -299,21 +434,178 @@ function onFoot(): Person[] {
   return out;
 }
 const chase = { idle: 0, distance: 0, was: false };
+/** On a phone while driving: a button for the driver's view and one held for the handbrake (Space on a keyboard). */
+let touchBrake = false;
+let firstPerson = false;
+function roundButton(text: string, bottom: number): HTMLButtonElement {
+  const b = document.createElement('button');
+  b.textContent = text;
+  b.style.cssText = `position:fixed;right:16px;bottom:${bottom}px;width:56px;height:56px;border-radius:50%;border:0;background:rgba(0,0,0,.45);color:#fff;font-size:22px;z-index:20;display:none;touch-action:none`;
+  document.body.appendChild(b);
+  return b;
+}
+const camBtn = TOUCH ? roundButton('🎥', 330) : null;
+const brakeBtn = TOUCH ? roundButton('P', 260) : null;
+const hornBtn = TOUCH ? roundButton('📯', 400) : null;
+let touchHorn = false;
+hornBtn?.addEventListener('pointerdown', () => (touchHorn = true));
+for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) hornBtn?.addEventListener(ev, () => (touchHorn = false));
+camBtn?.addEventListener('click', () => (firstPerson = !firstPerson));
+brakeBtn?.addEventListener('pointerdown', () => (touchBrake = true));
+for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) brakeBtn?.addEventListener(ev, () => (touchBrake = false));
+/** The day / night button on the right (L on a keyboard): on to this evening's 9 pm, or the next morning's 8 am. */
+const dayNightBtn = VIEW ? null : roundButton('🌙', 200);
+function toggleDayNight(): void {
+  clock.hours = dayNightToggle(clock.hours);
+  clock.apply();
+}
+if (dayNightBtn) {
+  dayNightBtn.style.display = '';
+  dayNightBtn.title = 'Day / night (L)';
+  dayNightBtn.addEventListener('click', toggleDayNight);
+}
+/** Which car in this fleet the player is driving, or -1. */
+function drivingIn(fleet: DriveFleet | null): number {
+  return fleet?.indexOf(controller.driving) ?? -1;
+}
+
 /**
- * Moves the kekes: the one the player sits in the driver's seat of goes as the controls say; the rest settle where
- * they're parked. While driving, the camera pulls back a little and swings round behind the keke as it goes, unless
- * the mouse has just turned it; the engine is heard.
+ * The first-person view's body: the head bone (and the hair and hat skinned to it) shrinks to nothing so the eyes
+ * can sit where it was; everything else stays drawn. Looked up every frame, as an outfit change swaps the model.
  */
-function driveKekes(dt: number, looked: boolean): void {
-  if (!kekes) return;
-  const i = kekes.indexOf(controller.driving);
-  kekes.drive(i);
-  kekes.update(dt, i >= 0 ? driveControls() : null, world, onFoot());
-  const m = i >= 0 ? kekes.motions[i] : null;
+function foldHead(fold: boolean): void {
+  let head: THREE.Object3D | null = null;
+  player.traverse((o) => {
+    if (!head && (o as THREE.Bone).isBone && /head$/i.test(o.name)) head = o;
+  });
+  if (head) (head as THREE.Object3D).scale.setScalar(fold ? 0.001 : 1);
+}
+
+/** The name on the damage and speed readouts, whichever fleet it came from. */
+function fleetName(fleet: DriveFleet, i: number): string {
+  return fleet === kekes ? 'keke' : CAR_SPECS[(fleet as VehicleFleet).spots[i].key].name;
+}
+
+/**
+ * C (or the camera button) while driving: the view from the driver's own eyes, looking where the mouse turns it,
+ * out of the front when it starts; C again, back behind the vehicle. Your own head is folded away meanwhile (the
+ * eyes are where it was), but the body stays, so you see your hands on the wheel or the handlebars.
+ */
+let wasFirstPerson = false;
+function firstPersonView(): void {
+  const ki = drivingIn(kekes);
+  const vi = drivingIn(vehicles);
+  const i = Math.max(ki, vi);
+  if (i >= 0 && wasPressed('KeyC')) firstPerson = !firstPerson;
+  const show = i >= 0 ? '' : 'none';
+  if (camBtn && camBtn.style.display !== show) camBtn.style.display = brakeBtn!.style.display = hornBtn!.style.display = show;
+  const on = firstPerson && i >= 0;
+  const carrier = ki >= 0 ? kekes!.spots[ki] : vi >= 0 ? vehicles!.spots[vi] : null;
+  if (on && !wasFirstPerson && carrier) follow.yaw = carrier.yaw + Math.PI; // look out of the front
+  wasFirstPerson = on;
+  foldHead(on);
+  if (!on) return;
+  const eye = ki >= 0 ? kekeDriverEye(kekes!.spots[ki]) : vehicleDriverEye(vehicles!.spots[vi]);
+  const look = follow.yaw + Math.PI; // the follow camera's yaw points back from what it looks at
+  camera.position.set(eye.x, eye.y, eye.z);
+  camera.lookAt(eye.x + Math.sin(look), eye.y - Math.sin(follow.pitch) * 0.6, eye.z + Math.cos(look));
+}
+
+/**
+ * Moves one fleet: the car the player sits in goes as the controls say; with a crowd the others run the routine's
+ * plans, otherwise they settle where they're parked. Damage, mending and the engine sound work the same in all cars.
+ */
+function driveFleet(fleet: DriveFleet, dt: number): void {
+  const i = drivingIn(fleet);
+  if (i < 0 && fleet.driven >= 0) fleet.drive(-1);
+  fleet.drive(i);
+  const mine = i >= 0 ? driveControls() : null;
+  const plan = fleet === vehicles ? routinePlan?.vehicles : routinePlan;
+  if (plan) {
+    // The player's car stays authoritative; the plan only supplies the other drivers' controls and engines.
+    const controls = fleet.spots.map((_, k) => (k === i ? mine : plan.controls[k] ?? null));
+    const engine = fleet.spots.map((_, k) => (k === i ? mine !== null : plan.engine[k] ?? false));
+    fleet.updateAll(dt, { controls, engine }, world, onFoot());
+  } else {
+    fleet.update(dt, mine, world, onFoot());
+  }
+  const m = i >= 0 ? fleet.motions[i] : null;
   if (m && m.hit > 1) audio?.thud(Math.min(1, m.hit / 7));
-  // the engine of the one being driven, or of the last one, running down
-  const heard = i >= 0 ? kekes.motions[i] : kekes.motions.find((x) => x.rpm > 0);
+  // Downloaded cars only: keke damage and wallet behaviour stay exactly as they were before this integration.
+  if (m && fleet === vehicles) {
+    if (m.hit > DAMAGE.from) toast(`💥 Crash! The ${fleetName(fleet, i)} is at ${Math.round(m.condition * 100)}%. Stop and press R to mend it.`);
+    // R at a stop in the driver's seat: a roadside fitter mends it, if you can pay (driving.ts repairCost).
+    if (fares && Math.abs(m.speed) < 0.3 && wasPressed('KeyR')) {
+      const name = fleetName(fleet, i);
+      const cost = repairCost(m.condition);
+      if (!cost) toast(`The ${name} is in good shape.`);
+      else if (fares.wallet.spend(cost)) {
+        m.condition = 1;
+        toast(`🔧 Mended for ${cedis(cost)}.`, 'money');
+      } else toast(`Mending it costs ${cedis(cost)}. Earn some cedis first.`);
+    }
+  }
+}
+
+/** What horn a car of the fleet has: the coach's air horn, or a car's. */
+const carHorn = (i: number): HornKind => (vehicles?.spots[i].key === 'bus' ? 'bus' : 'car');
+
+/** H held (or the horn button), not while typing a chat line. */
+const honking = (): boolean => !chatUI?.isOpen && (isDown('KeyH') || touchHorn);
+
+/** H (or the horn button) in the driver's seat sounds the horn; AI drivers toot at people standing in the road. */
+// Dust off the laterite and smoke off sliding tyres, behind every keke and car moving near the camera (dust.ts).
+const dust = new Dust();
+const dustView = createDustView(scene);
+const dustSources: DustSource[] = [];
+function raiseDust(dt: number): void {
+  dustSources.length = 0;
+  const near = (x: number, z: number) => Math.hypot(x - camera.position.x, z - camera.position.z) < 160;
+  const add = (c: DustSource['c'], m: Motion, spec: DustSource['spec']) => {
+    if ((Math.abs(m.speed) > 0.3 || m.load > 0.5) && near(c.x, c.z)) dustSources.push({ c, m, spec });
+  };
+  kekes?.spots.forEach((c, i) => add(c, kekes.motions[i], RE));
+  vehicles?.spots.forEach((c, i) => add(c, vehicles.motions[i], CAR_SPECS[c.key]));
+  dust.emit(dustSources, world.surface, dt);
+  dust.step(dt);
+  dustView.update(dust, camera, renderer.domElement.height, clock.darkness);
+}
+
+function soundHorns(dt: number): void {
+  const ki = drivingIn(kekes);
+  const vi = drivingIn(vehicles);
+  const kind: HornKind | null = ki >= 0 ? 'keke' : vi >= 0 ? carHorn(vi) : null;
+  horns.mine(kind, honking());
+  const ear = { x: camera.position.x, z: camera.position.z };
+  if (network) {
+    horns.theirs(
+      [...network.remotePlayers].flatMap(([id, rp]) =>
+        rp.ride
+          ? [{ id, kind: rp.ride.fleet === 'keke' ? 'keke' : carHorn(rp.ride.index), pressed: rp.ride.horn, distance: Math.hypot(rp.ride.x - ear.x, rp.ride.z - ear.z) }]
+          : [],
+      ),
+    );
+  }
+  if (kekes) horns.ai('keke', kekes, () => 'keke', ear, dt);
+  if (vehicles) horns.ai('car', vehicles, carHorn, ear, dt);
+}
+
+/** The engine of whichever vehicle the player is in, or of the last one still running, running down. */
+function heardEngine(): void {
+  const running = [kekes, vehicles].flatMap((fleet) => {
+    if (!fleet) return [] as Motion[];
+    const i = drivingIn(fleet);
+    return i >= 0 ? [fleet.motions[i]] : fleet.motions.filter((m) => m.rpm > 0);
+  });
+  const heard = running.sort((a, b) => b.rpm - a.rpm)[0];
   audio?.engine(heard?.rpm ?? 0, heard?.load ?? 0);
+}
+
+/** While driving, the camera pulls back a little and swings round behind the vehicle unless the mouse just turned it. */
+function chaseCamera(dt: number, looked: boolean): void {
+  const fleet = kekes && drivingIn(kekes) >= 0 ? kekes : vehicles && drivingIn(vehicles) >= 0 ? vehicles : null;
+  const i = fleet ? drivingIn(fleet) : -1;
+  const m = i >= 0 ? fleet!.motions[i] : null;
   if (i >= 0 && !chase.was) {
     chase.distance = follow.distance;
     follow.distance = Math.max(follow.distance, 5.2);
@@ -324,8 +616,8 @@ function driveKekes(dt: number, looked: boolean): void {
   if (!m || cameraLocked) return;
   chase.idle = looked ? 0 : chase.idle + dt;
   if (chase.idle < 1.2 || Math.abs(m.speed) < 0.8) return;
-  // behind it: the camera's yaw points from the target back to the camera, so the keke's yaw + PI
-  const behind = kekes.spots[i].yaw + Math.PI;
+  // behind it: the camera's yaw points from the target back to the camera, so the vehicle's yaw + PI
+  const behind = fleet!.spots[i].yaw + Math.PI;
   const d = Math.atan2(Math.sin(behind - follow.yaw), Math.cos(behind - follow.yaw));
   follow.yaw += d * Math.min(1, (0.6 + Math.abs(m.speed) * 0.12) * dt);
 }
@@ -333,18 +625,22 @@ let shownDrive = '';
 /** The speedometer and the gear while driving, and the keys. */
 function showDriving(): void {
   if (!driveEl) return;
-  const i = kekes ? kekes.indexOf(controller.driving) : -1;
+  const ki = drivingIn(kekes);
+  const vi = drivingIn(vehicles);
   let html = '';
-  if (i >= 0) {
-    const m = kekes!.motions[i];
+  if (ki >= 0 || vi >= 0) {
+    const fleet = ki >= 0 ? kekes! : vehicles!;
+    const i = ki >= 0 ? ki : vi;
+    const m = fleet.motions[i];
     const kmh = Math.round(Math.abs(m.speed) * 3.6);
     const gear = m.gear < 0 ? 'R' : String(m.gear);
     const coarse = matchMedia('(pointer: coarse)').matches;
     const keys = coarse
       ? 'Stick: go / brake / steer'
-      : '<kbd>W</kbd>go <kbd>S</kbd>brake / reverse <kbd>A</kbd><kbd>D</kbd>steer <kbd>Space</kbd>handbrake';
+      : '<kbd>W</kbd>go <kbd>S</kbd>brake / reverse <kbd>A</kbd><kbd>D</kbd>steer <kbd>Space</kbd>handbrake <kbd>H</kbd>horn <kbd>C</kbd>view';
     const out = controller.stopping ? ' · stopping to get out' : Math.abs(m.speed) > 0.3 ? ' · stop to get out' : '';
-    html = `<b>${kmh}</b> km/h · gear ${gear}${out}<br><span class="keys">${keys}</span>`;
+    const body = m.condition < 1 ? ` · ${fleetName(fleet, i)} ${Math.round(m.condition * 100)}%${coarse ? '' : ' <kbd>R</kbd>mend'}` : '';
+    html = `<b>${kmh}</b> km/h · gear ${gear}${out}${body}<br><span class="keys">${keys}</span>`;
   }
   if (html === shownDrive) return;
   shownDrive = html;
@@ -354,13 +650,16 @@ function showDriving(): void {
 }
 
 /**
- * Steps the pixel ratio down (never back up, so it can't flicker) when two 2 s spells in a row averaged under
- * 40 FPS. Skips the first 8 s, while shaders compile and the model loads, and any spell with a pause in it.
- * So a slow spot drops to a lower resolution about 12 s after loading.
+ * Steps the pixel ratio down (never back up, so it can't flicker) when two slow spells in a row averaged under
+ * 40 FPS. Desktop skips the first 8 s and samples 2 s spells; a phone skips 3 s and samples 1.5 s, so it settles
+ * in about 6 s. Any spell with a pause in it is discarded. A laptop stops at 1x (any lower looked soft); a phone may
+ * go on down to 0.75x of its CSS pixels, which on its dense screen is still finer than a laptop's.
  */
-const res = { ratio: renderer.getPixelRatio(), time: 0, frames: 0, warmup: 8, slow: 0 };
+const GOVERN_SPAN = TOUCH ? 1.5 : 2; // seconds per FPS sample; phones settle sooner
+const GOVERN_FLOOR = TOUCH ? 0.75 : 1;
+const res = { ratio: renderer.getPixelRatio(), time: 0, frames: 0, warmup: TOUCH ? 3 : 8, slow: 0 };
 function governResolution(realDt: number): void {
-  if (FIXED_DPR || res.ratio <= 1) return;
+  if (FIXED_DPR || res.ratio <= GOVERN_FLOOR) return;
   if (res.warmup > 0) {
     res.warmup -= realDt;
     return;
@@ -373,14 +672,15 @@ function governResolution(realDt: number): void {
   }
   res.time += realDt;
   res.frames++;
-  if (res.time < 2) return;
+  if (res.time < GOVERN_SPAN) return;
   const fps = res.frames / res.time;
   res.time = 0;
   res.frames = 0;
   res.slow = fps < 40 ? res.slow + 1 : 0;
   if (res.slow < 2) return;
   res.slow = 0;
-  res.ratio = Math.max(1, res.ratio - 0.25);
+  const drop = TOUCH && fps < 25 ? 0.5 : 0.25; // very slow phones step straight down to 0.75
+  res.ratio = Math.max(GOVERN_FLOOR, res.ratio - drop);
   renderer.setPixelRatio(res.ratio);
   renderer.setSize(window.innerWidth, window.innerHeight);
   console.log(`[HoLife] ${fps.toFixed(0)} FPS: drawing at ${res.ratio}x instead (add ?dpr=${window.devicePixelRatio} to keep full resolution)`);
@@ -400,7 +700,11 @@ renderer.setAnimationLoop((now: number) => {
   const realDt = Math.max(0, (now - last) / 1000);
   last = now;
   if (paused) return;
-  tick(Math.min(realDt, 0.1));
+  tick(Math.min(realDt, 0.1)); // tick() renders the scene
+  if (!firstFrame) {
+    firstFrame = true;
+    readyToDismiss();
+  }
   const netInfo = network
     ? {
         connected: network.connected,
@@ -437,10 +741,20 @@ if (params.has('debug')) {
     crowd,
     crowdView,
     kekes,
+    vehicles,
+    staffCars,
+    routine,
+    plan: () => routinePlan,
     world,
     clock,
     network,
     social,
+    fares,
+    life,
+    cast,
+    robbery,
+    trade,
+    busLine,
     step(seconds: number) {
       for (let t = 0; t < seconds - 1e-9; t += 1 / 60) tick(1 / 60);
     },
@@ -459,7 +773,11 @@ function tick(dt: number): void {
   windTime.value = gameTime;
   if (!VIEW) {
     clock.update(dt);
+    if (wasPressed('KeyL')) toggleDayNight();
+    const sky = clock.darkness > 0.5 ? '☀️' : '🌙'; // what the button switches to
+    if (dayNightBtn && dayNightBtn.textContent !== sky) dayNightBtn.textContent = sky;
     if (world.kekes) world.kekes.darkness = clock.darkness;
+    if (world.vehicles) world.vehicles.darkness = clock.darkness;
     const time = formatTime(clock.hours);
     if (clockEl && time !== shownTime) clockEl.textContent = shownTime = time;
     const look = takeLook();
@@ -468,8 +786,8 @@ function tick(dt: number): void {
     if (!cameraLocked) follow.steer(look.dx + tLook.dx, look.dy + tLook.dy, zoom); // before moving, so the keys go where you're now looking
 
     let touchIntent: MoveIntent | null = null;
-    if (chatUI && chatUI.isOpen) {
-      // Suppress movement while typing in chat
+    if ((chatUI && chatUI.isOpen) || onboarding?.blocking) {
+      // Suppress movement while typing in chat, or on the title and the character creator
       touchIntent = { x: 0, z: 0, gait: 'jog' };
     } else if (touchControls && touchControls.active) {
       const s = Math.sin(follow.yaw);
@@ -486,19 +804,68 @@ function tick(dt: number): void {
     }
 
     const steering = AUTOWALK ? autopilot(dt) : null;
-    crowd?.update(dt, player.position);
-    // the kekes first, so whoever's in one rides with it this frame
-    driveKekes(dt, look.dx !== 0 || look.dy !== 0 || tLook.dx !== 0 || tLook.dy !== 0);
+    // Plan first, so the crowd knows which kekes and staff cars are moving this frame and who is on duty.
+    routinePlan = routine?.plan(clock.hours, player.position, dt) ?? null;
+    const kekeMovers = kekes ? kekes.spots.map((s, i) => ({ x: s.x, z: s.z, yaw: s.yaw, speed: kekes.motions[i].speed })) : [];
+    const vehicleMovers = vehicles ? vehicles.spots.map((s, i) => ({ x: s.x, z: s.z, yaw: s.yaw, speed: vehicles.motions[i].speed })) : [];
+    crowd?.update(dt, player.position, [...kekeMovers, ...vehicleMovers, ...(routinePlan?.traffic ?? [])], clock.hours);
+    // the line's AI buses drive over the routine's plan (which leaves buses parked)
+    if (routinePlan && busLine) routinePlan.vehicles = busLine.steer(routinePlan.vehicles, [...kekeMovers, ...vehicleMovers, ...routinePlan.traffic]);
+    // the vehicles first, so whoever's in one rides with it this frame
+    if (kekes) driveFleet(kekes, dt);
+    if (vehicles) driveFleet(vehicles, dt);
+    // the bus line's runs, stops and passengers, now the buses have moved (not the cars other players drive)
+    const remoteCars = new Set<number>(network ? [...network.remotePlayers.values()].flatMap((rp) => (rp.ride?.fleet === 'car' ? [rp.ride.index] : [])) : []);
+    busLine?.update(dt, clock.hours, player.position, remoteCars);
+    // the doors of whoever is getting into or out of a car swing open (the player, and townspeople being seated)
+    if (vehicles) {
+      const getting: DoorPoint[] = [];
+      const me = controller.atDoor;
+      const seat = controller.currentSeat;
+      const mine = seat ? boardingOf(seat)?.carrier : undefined;
+      if (me && mine && vehicles.indexOf(mine) >= 0) getting.push({ ...me, carrier: mine });
+      if (crowd) for (const a of crowd.agents) {
+        const carrier = a.seat && boardingOf(a.seat)?.carrier;
+        if (a.scripted && carrier && vehicles.indexOf(carrier) >= 0) getting.push({ x: a.x, z: a.z, carrier });
+      }
+      if (busLine) getting.push(...busLine.doorPoints());
+      vehicles.doors(getting, dt);
+    }
+    // the vehicles other players are driving go where they are on their screens (network/rides.ts)
+    if (network) {
+      const rides = [...network.remotePlayers.values()].flatMap((rp) => (rp.ride ? [rp.ride] : []));
+      followRides(rides, { keke: kekes, car: vehicles }, (f, i) => (f === 'keke' ? RE.tyre : CAR_SPECS[vehicles!.spots[i].key].tyre), dt);
+    }
+    heardEngine();
+    soundHorns(dt);
+    raiseDust(dt);
+    chaseCamera(dt, look.dx !== 0 || look.dy !== 0 || tLook.dx !== 0 || tLook.dy !== 0);
+    staffCars?.update(dt, clock.hours);
     fares?.update(dt, player.position);
+    life?.update(dt, clock.hours, player.position, controller.isSeated);
+    trade?.update(clock.hours, player.position, controller.isSeated);
+    robbery?.update(dt, clock.hours, { x: player.position.x, z: player.position.z, yaw: player.rotation.y }, controller.isSeated);
     const blocked = controller.update(dt, follow.yaw, steering, touchIntent);
+    // Talking with one of the cast (T), a body that can talk does, with its hands; it stops when the talk does.
+    if (cast?.talking && !body.moveName && !controller.isSeated && !controller.inAir) body.playMove('Talk', { loop: true, fade: 0.3 });
+    else if (!cast?.talking && body.moveName === 'Talk') body.stopMove(0.3);
+    if (GESTURES && wasPressed('KeyZ')) {
+      gestureIndex = (gestureIndex + 1) % GESTURE_ORDER.length;
+      const name = GESTURE_ORDER[gestureIndex];
+      if (body.playGesture(name)) toast(`Gesture: ${name}`);
+    }
     body.update(dt);
     if (AUTOWALK && !controller.isSeated) selfCheck(blocked, dt);
+    onboarding?.update(dt);
     if (!cameraLocked) follow.update(player.position, dt);
+    firstPersonView();
     // After dark: the town's lamps (nightLights.ts), the moon in its place in the sky, and the eye opening up to the
     // dark (half as much light again lets through at night).
     world.lights.update(dt, clock.darkness, player.position);
     clock.follow(camera);
     renderer.toneMappingExposure = EXPOSURE * (1 + 0.5 * clock.darkness);
+    // Put the anonymous people on their posts after the cars and fares have run, then draw them.
+    routine?.update(dt, clock.hours, player.position);
     if (crowd && crowdView) crowdView.update(dt, crowd.agents, camera);
     if (network) {
       const speed = controller.loco.speed;
@@ -511,11 +878,13 @@ function tick(dt: number): void {
         speed,
         gait,
         controller.isSeated,
+        // the vehicle I'm driving, so everybody else sees it move with me (and hears its horn)
+        drivingIn(kekes) >= 0 ? myRide('keke', kekes, drivingIn(kekes), honking()) : myRide('car', vehicles, drivingIn(vehicles), honking()),
       );
       network.update(dt);
     }
     social?.update(camera, { x: player.position.x, y: player.position.y, z: player.position.z, yaw: player.rotation.y });
-    grass.update(player.position.x, player.position.z);
+    grass?.update(player.position.x, player.position.z);
     minimap?.update(player.position.x, player.position.z, player.rotation.y, network?.remotePlayers);
     showPrompts();
   }

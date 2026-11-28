@@ -30,12 +30,17 @@ TEXTURES = [
     ('box_profile_metal_sheet',
      'Newer roofs and the campus blocks: long-span aluminium roofing in its box profile. The photo is red; it is '
      'made neutral grey here so each roof takes its own colour.', 'footprints.ts roofs (campus, newer)', 'grey'),
-    ('cracked_red_ground',
-     'Bare earth: Ho\'s red laterite, dry and cracked in November.', 'nature.ts ground (earth)', None),
+    ('red_laterite_soil_stones',
+     'Bare earth: Ho\'s red laterite, strewn with the gravel and stones the rains wash out of it (the untarred roads, '
+     'their shoulders, the lots).', 'nature.ts ground (earth)', None),
     ('concrete_block_wall',
      'Compound walls of bare sandcrete blocks.', 'compounds.ts walls', None),
     ('container_side',
      'Converted shipping-container kiosks and shops along Poly Road.', 'market.ts container kiosks', 'grey'),
+    ('patterned_concrete_pavers',
+     'HTU\'s walkways, drives and forecourts: grey zig-zag interlocking concrete pavers between white-painted kerbs, '
+     'the paving laid all over Ghana (the user\'s drone photo of the auditorium\'s forecourt; the user: "not red but '
+     'kind of greyish").', 'nature.ts PHOTOS.pavers (campus.ts, grounds.ts)', None),
 ]
 
 

@@ -6,10 +6,12 @@ import type { Point } from './autopilot.ts';
 import { collidersFromScene, ringsFromScene } from './colliders.ts';
 import { Walls, type Ring } from './walls.ts';
 import { Occluders, occludersFromScene } from './occluders.ts';
-import { GroundHeights } from './ground.ts';
+import { GroundHeights, type GroundKind } from './ground.ts';
 import { buildGate } from './scene/gate.ts';
 import { APPROACH_TREES, buildApproach } from './scene/approach.ts';
 import { buildCampus, CAMPUS_TREES } from './scene/campus.ts';
+import { buildAutoQuarter } from './scene/automobile.ts';
+import { buildPerimeter, perimeterTrees } from './scene/perimeter.ts';
 import { buildFootprints, type Footprint } from './scene/footprints.ts';
 import { Indoors, insetRing } from './scene/interiors.ts';
 import { buildStreetLife, type StreetPlan } from './scene/street.ts';
@@ -18,8 +20,12 @@ import { allRoads, buildGrounds, grassMask, GROUND, roadDistance, treeSpace, tre
 import { single, type Seat } from './scene/kit.ts';
 import { buildTrees, groundMaterial, type TreeSpot } from './scene/nature.ts';
 import { kekesIn, type KekeFleet } from './scene/keke.ts';
-import { NightLights, planLamps, type LampSources } from './scene/nightLights.ts';
+import { vehiclesIn, type VehicleFleet } from './scene/vehicleFleets.ts';
+import type { Stall } from './scene/market.ts';
+import { SHOP_TRADE_PATCHES } from './scene/shops.ts';
+import { NightLights, planLamps, type LampSources, type NightGlow } from './scene/nightLights.ts';
 import { BOUNDS } from './scene/layout.ts';
+import { buildRoadBumps } from './scene/roadBumps.ts';
 import { hazeColor, type Daylight } from './scene/sky.ts';
 import { buildLand } from './scene/terrain.ts';
 
@@ -52,10 +58,16 @@ export interface WorldInfo {
    * lawn 0.02...), 0 on bare ground. People stand at this height, not at y = 0 (ground.ts).
    */
   ground(x: number, z: number): number;
+  /** What the ground at (x, z) is made of: tarmac, concrete, earth or grass (ground.ts; tyres grip by it). */
+  surface(x: number, z: number): GroundKind;
   /** The kekes (keke.ts): where each is, who's driving which, and the driving of them. Null in a world without any. */
   kekes: KekeFleet | null;
+  /** The downloaded cars (vehicleFleets.ts): where each is, who's driving which, and the driving of them. */
+  vehicles: VehicleFleet | null;
   /** The town's lamps (nightLights.ts): street lamps, shops, stalls, porches; lit after dark. */
   lights: NightLights;
+  /** The roadside vendors' stalls (market.ts), where you can buy things (trade.ts). */
+  stalls: Stall[];
 }
 
 /** On the -x walkway of Poly Road, by the shops, 15 m short of Nogora Junction. [guess] */
@@ -127,11 +139,18 @@ const ROUTE: Point[] = [
   { x: 7.3, z: 156.9 },
 ];
 
-export function buildWorld(scene: THREE.Scene, daylight: Daylight | null = null): WorldInfo {
+/** How the world is built for this device: `realLights`, the lamps that are real lights after dark (settings.ts). */
+export interface WorldOptions {
+  realLights?: number;
+}
+
+export function buildWorld(scene: THREE.Scene, daylight: Daylight | null = null, options: WorldOptions = {}): WorldInfo {
   buildBackdrop(scene, daylight);
   buildApproach(scene);
   buildGate(scene);
   buildCampus(scene);
+  buildAutoQuarter(scene); // the Automobile Department, the JMTC service centre and yard, the taxi rank, the campus wall down the west side
+  buildPerimeter(scene); // the wall along Gbalave Street, the small gate by the Nunya Library, the bush past it (Street View, May 2026)
   // OSM buildings go round everything built by hand; then the roads and lawns, then trees in the space left.
   const roads = allRoads();
   const buildings = buildFootprints(scene, collidersFromScene(scene), (x, z) => roadDistance(roads, x, z));
@@ -140,8 +159,9 @@ export function buildWorld(scene: THREE.Scene, daylight: Daylight | null = null)
   const noStreet = typeof location !== 'undefined' && new URLSearchParams(location.search).has('nostreet');
   const street: { keepClear: Ring[]; trees: TreeSpot[]; plan?: StreetPlan } = noStreet ? { keepClear: [], trees: [] } : buildStreetLife(scene, buildings, roads);
   buildGrounds(scene);
-  const clear = treeSpace(buildings, roads, collidersFromScene(scene), street.keepClear);
-  const byHand = [...CAMPUS_TREES, ...APPROACH_TREES, ...street.trees].filter((t) => clear(t.x, t.z));
+  const bumps = buildRoadBumps(scene); // Poly Road's speed ramps and potholes
+  const clear = treeSpace(buildings, roads, collidersFromScene(scene), [...street.keepClear, ...collected<number[]>(scene, 'treesOut')]);
+  const byHand = [...CAMPUS_TREES, ...APPROACH_TREES, ...perimeterTrees(), ...street.trees].filter((t) => clear(t.x, t.z));
   const trunks = buildTrees(scene, [...byHand, ...treeSpots(clear, byHand)]);
   // Trunks inside the walkable world are solid (small rings, so a thousand cost nothing in the box sweep).
   const b = BOUNDS;
@@ -154,34 +174,54 @@ export function buildWorld(scene: THREE.Scene, daylight: Daylight | null = null)
   const spaces = indoorSpaces(scene);
   const indoors = new Indoors(spaces);
   const ground = new GroundHeights(scene, BOUNDS);
+  // What people and wheels stand on: the flat layers, plus the ramps and potholes in them.
+  const groundAt = (x: number, z: number) => ground.at(x, z) + bumps.at(x, z);
   const walls = new Walls(rings);
   const seats = seatsFromScene(scene);
   // The kekes take their places in the built world: their outlines go into the walls (and move with them), their
   // seats are the ones in `seats`, and each is stood on the road under its wheels.
   const kekes = kekesIn(scene);
-  kekes?.join(seats, walls, (x, z) => ground.at(x, z));
+  kekes?.join(seats, walls, groundAt);
+  // The downloaded cars join the same seats, walls and road as the kekes, but never change the keke contract.
+  const vehicles = vehiclesIn(scene);
+  vehicles?.join(seats, walls, groundAt);
   // The lamps that light up after dark, from what was built (nightLights.ts).
-  const lights = new NightLights(planLamps(lampSources(scene, buildings, street), seeded(5150)), (x, z) => ground.at(x, z));
+  const lights = new NightLights(planLamps(lampSources(scene, buildings, street), seeded(5150)), (x, z) => ground.at(x, z), options.realLights);
+  lights.glow(nightGlows(scene));
   scene.add(lights.group);
   return {
     colliders,
     walls,
     occluders: new Occluders(occludersFromScene(scene)),
     // No grass on floors indoors: the mask is in 1 m squares, so each outline is grown by 0.75 m to bare every
-    // square it touches (the foot of a wall is bare earth anyway).
-    grass: grassMask(colliders, [...rings, ...spaces.map((s) => insetRing(s.ring, -0.75))]),
+    // square it touches (the foot of a wall is bare earth anyway). Nor on paving marked `userData.paved` (modern.ts).
+    grass: grassMask(colliders, [...rings, ...spaces.map((s) => insetRing(s.ring, -0.75)), ...pavedRings(scene)]),
     bounds: { ...BOUNDS },
     spawn: { ...SPAWN },
     route: ROUTE.map((p) => ({ ...p })),
     seats,
     indoors: (x, z) => indoors.at(x, z),
-    ground: (x, z) => ground.at(x, z),
+    ground: groundAt,
+    surface: (x, z) => ground.kind(x, z),
     kekes,
+    vehicles,
     lights,
+    // Shop counters are trade patches too: the same 2 m reach and menu, but on permanent shopfronts.
+    stalls: [...(street.plan?.stalls ?? []), ...SHOP_TRADE_PATCHES],
   };
 }
 
 /** What lights up after dark, read off what was built: poles, shopfronts, stalls and the doors of buildings. */
+/** Outlines of paving drawn as one mesh (modern.ts forecourts): `userData.paved` on any mesh in the scene. */
+function pavedRings(scene: THREE.Scene): number[][] {
+  const out: number[][] = [];
+  scene.traverse((o) => {
+    const rings = o.userData.paved as number[][] | undefined;
+    if (rings) out.push(...rings);
+  });
+  return out;
+}
+
 function lampSources(scene: THREE.Scene, buildings: readonly Footprint[], street: { plan?: StreetPlan }): LampSources {
   /** Where each instance of a box batch (kit.ts boxes) stands, and how big it is. */
   const instances = (name: string) => {
@@ -204,7 +244,30 @@ function lampSources(scene: THREE.Scene, buildings: readonly Footprint[], street
     shops: instances('shop awnings').map((a) => ({ front: a.x - 0.7, z: a.z, w: a.d + 0.2 })),
     stalls: street.plan?.stalls ?? [],
     doors: buildings.flatMap((f) => (f.interior ? [{ ...f.interior.door, campus: !!f.campus }] : [])),
+    globes: (scene.getObjectByName('path lamp globes')?.userData.lamps as { x: number; y: number; z: number }[] | undefined) ?? [],
+    fixtures: collected<NonNullable<LampSources['fixtures']>[number]>(scene, 'fixtures'),
   };
+}
+
+/** Every object's `userData[key]` list, in one list (scene order). */
+function collected<T>(scene: THREE.Scene, key: string): T[] {
+  const out: T[] = [];
+  scene.traverse((o) => {
+    const list = o.userData[key] as T[] | undefined;
+    if (list) out.push(...list);
+  });
+  return out;
+}
+
+/** The materials that light up after dark (afeti.ts): each mesh's `userData.nightGlow`. */
+function nightGlows(scene: THREE.Scene): NightGlow[] {
+  const out: NightGlow[] = [];
+  scene.traverse((o) => {
+    const g = o.userData.nightGlow as Omit<NightGlow, 'material'> | undefined;
+    const m = (o as THREE.Mesh).material;
+    if (g && m instanceof THREE.MeshLambertMaterial) out.push({ material: m, on: g.on, strength: g.strength });
+  });
+  return out;
 }
 
 /** A repeatable random sequence (the same lamps lit on every load). */
@@ -241,7 +304,10 @@ function seatsFromScene(scene: THREE.Scene): Seat[] {
  * (sky.ts), the same colour the land fades into, so the town, the fog and the distant hills meet without a line.
  */
 function buildBackdrop(scene: THREE.Scene, daylight: Daylight | null): void {
-  scene.fog = new THREE.Fog(hazeColor(), 85, 280);
+  // Fog: further than the original 280 m to let the UHAS road and landmark be visible while driving.
+  // The far plane is kept at 600 m so distant geometry fades naturally; the near start stays at 85 m
+  // to maintain the hazy Ghanaian atmosphere in the built-up area.
+  scene.fog = new THREE.Fog(hazeColor(), 85, 600);
   const [cx, cz] = [(GROUND.minX + GROUND.maxX) / 2, (GROUND.minZ + GROUND.maxZ) / 2];
   scene.add(single('ground', new THREE.PlaneGeometry(1800, 1800).rotateX(-Math.PI / 2).translate(cx, 0, cz), groundMaterial('earth')));
   if (!daylight) return;

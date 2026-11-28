@@ -7,8 +7,8 @@
 // "HO TECHNICAL UNIVERSITY" in blue on the beam. The blue gates hang on the back row and fold inwards.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { boxes, canvasTexture, fitText, lambert, placed, railingWalls, seeded, single, type BoxSpec, type Placement } from './kit.ts';
-import { GATE, GATEHOUSE, LANES, MEDIAN, OUTER_PILLAR_X, PED_OPENINGS, WALL } from './layout.ts';
+import { boxes, canvasTexture, fitText, lambert, placed, railingWalls, seeded, single, withSeats, type BoxSpec, type Placement, type Seat } from './kit.ts';
+import { GATE, GATEHOUSE, LANES, MEDIAN, OUTER_PILLAR_X, PED_OPENINGS, WALL, WEST } from './layout.ts';
 import { leafyShrubs } from './nature.ts';
 
 const CREAM = 0xe7e1d2; // [photo] gate, guard houses
@@ -16,6 +16,25 @@ const VAULT_BROWN = 0x7a5045; // [photo] the faces inside the arches
 const LETTER_BLUE = '#1d5fb4'; // [photo]
 const GATE_BLUE = '#2a6db8'; // [photo] gate leaves
 const WALL_WHITE = 0xefeae0; // [photo]
+
+/**
+ * The east gatehouse reaches further into the courtyard than its twin so it holds a usable room. Its road-side half
+ * stays solid: the campus boundary runs through the house, and only the four gate openings may be passed through.
+ */
+const ROOM_BACK = GATEHOUSE.front - GATEHOUSE.depth - 1.8; // -3.0
+
+/**
+ * The east gatehouse is the staffed guard room: a real doorway in its courtyard (back) wall, a desk and a chair.
+ * Exported so the tests and the routine owner can find the chair by position without inventing a new seat type.
+ */
+export const GUARD_ROOM = {
+  cx: GATEHOUSE.innerX + GATEHOUSE.width / 2,
+  cz: ROOM_BACK / 2,
+  back: ROOM_BACK,
+  /** Middle of the 1 m doorway in the back wall, towards the pedestrian gate. */
+  doorX: GATEHOUSE.innerX + 1.5,
+  seat: { x: GATEHOUSE.innerX + 3.1, z: ROOM_BACK + 1.8, y: 0.58, yaw: 0 } as Seat,
+};
 
 export function buildGate(scene: THREE.Scene): void {
   buildFrame(scene);
@@ -123,10 +142,11 @@ function buildLeaves(scene: THREE.Scene): void {
   scene.add(boxes('gate leaves', specs, 0xffffff, { solid: true, material }));
 }
 
-/** Flat-roofed guard houses with louvred windows, one each side of the gate. */
+/** Flat-roofed guard houses with louvred windows, one each side of the gate. The east one has a walkable room. */
 function buildGatehouses(scene: THREE.Scene): void {
   const h = GATEHOUSE;
   const bodies: BoxSpec[] = [];
+  const lintels: BoxSpec[] = [];
   const roofs: BoxSpec[] = [];
   const louvres: BoxSpec[] = [];
   const doors: BoxSpec[] = [];
@@ -135,23 +155,66 @@ function buildGatehouses(scene: THREE.Scene): void {
     const cz = h.front - h.depth / 2;
     const towardGate = -side;
     const faceZ = h.front + 0.02;
-    bodies.push({ x: cx, z: cz, w: h.width, d: h.depth, h: h.height });
-    roofs.push({ x: cx, z: cz, w: h.width + 2 * h.roofOverhang, d: h.depth + 2 * h.roofOverhang, h: 0.45, y: h.height });
+    if (side === 1) {
+      // The road-side half is still one solid block (the boundary wall runs through it). Behind it, wall strips
+      // make a room entered from the courtyard by a 1 m doorway in the back wall. No new way through the wall.
+      const t = 0.22;
+      const back = ROOM_BACK;
+      const west = h.innerX;
+      const east = h.innerX + h.width;
+      const left = GUARD_ROOM.doorX - 0.5;
+      const right = GUARD_ROOM.doorX + 0.5;
+      bodies.push(
+        { x: cx, z: h.front / 2, w: h.width, d: h.front, h: h.height },
+        { x: west + t / 2, z: (back + h.front) / 2, w: t, d: h.front - back, h: h.height },
+        { x: east - t / 2, z: (back + h.front) / 2, w: t, d: h.front - back, h: h.height },
+        { x: (west + left) / 2, z: back + t / 2, w: left - west, d: t, h: h.height },
+        { x: (right + east) / 2, z: back + t / 2, w: east - right, d: t, h: h.height },
+      );
+      // Drawn, not solid: ground collision has no "bottom", so a solid lintel would close the doorway.
+      lintels.push({ x: GUARD_ROOM.doorX, z: back + t / 2, w: 1, d: t, h: 0.6, y: h.height - 0.6 });
+      roofs.push({ x: cx, z: (back + h.front) / 2, w: h.width + 2 * h.roofOverhang, d: h.front - back + 2 * h.roofOverhang, h: 0.45, y: h.height });
+    } else {
+      bodies.push({ x: cx, z: cz, w: h.width, d: h.depth, h: h.height });
+      roofs.push({ x: cx, z: cz, w: h.width + 2 * h.roofOverhang, d: h.depth + 2 * h.roofOverhang, h: 0.45, y: h.height });
+    }
     for (const off of [0.1, -1.3]) louvres.push({ x: cx + towardGate * off, z: faceZ, w: 1.0, d: 0.04, h: 1.1, y: 1.1 });
     doors.push({ x: cx + towardGate * 1.6, z: faceZ, w: 0.9, d: 0.04, h: 2.1 });
   }
   scene.add(boxes('guard houses', bodies, CREAM, { solid: true }));
+  scene.add(boxes('guard house lintels', lintels, CREAM));
   scene.add(boxes('guard house roofs', roofs, 0xd9d3c3));
   scene.add(boxes('guard house louvres', louvres, 0x5b4636));
   scene.add(boxes('guard house doors', doors, 0xd9a441));
+
+  // A desk and one chair: the chair's seat is the guard-room post. Its position is the marker (no new seat type).
+  const desk = boxes('guard room desk', [{ x: GUARD_ROOM.seat.x, z: GUARD_ROOM.seat.z - 0.95, w: 1.6, d: 0.6, h: 0.75 }], 0x6b4a30, { solid: true });
+  const chair = boxes('guard room chair', [{ x: GUARD_ROOM.seat.x, z: GUARD_ROOM.seat.z, w: 0.5, d: 0.5, h: 0.54 }], 0x33445c, { solid: true });
+  scene.add(desk, withSeats(chair, [GUARD_ROOM.seat]));
+
+  // The room's outline, for world.indoors(): the camera and the seated-body path treat it as inside.
+  const t = 0.22;
+  const room = new THREE.Object3D();
+  room.name = 'guard room outline';
+  const [x0, z0, x1, z1] = [h.innerX + t, ROOM_BACK + t, h.innerX + h.width - t, -0.02];
+  room.userData.indoors = [{
+    ring: [x0, z0, x1, z0, x1, z1, x0, z1],
+    floor: 0,
+    ceiling: h.height - 0.1,
+  }];
+  scene.add(room);
 }
 
-/** White boundary wall with piers and brown railings, from each guard house outwards; tall piers at the pedestrian gates. */
+/**
+ * White boundary wall with piers and brown railings, from each guard house outwards: east along the front, west out
+ * along Poly Road and round the campus's land there (WEST.fence); tall piers at the pedestrian gates.
+ */
 function buildWall(scene: THREE.Scene): void {
   const from = GATEHOUSE.innerX + GATEHOUSE.width; // outer side of each guard house
+  const fence = WEST.fence;
   railingWalls(scene, 'wall', [
     { from: [from, 0], to: [WALL.reach.east, 0] },
-    { from: [-from, 0], to: [-WALL.reach.west, 0] },
+    ...fence.slice(1).map(([x, z], k) => ({ from: fence[k], to: [x, z] as [number, number] })),
   ], WALL);
 
   const piers: BoxSpec[] = [];

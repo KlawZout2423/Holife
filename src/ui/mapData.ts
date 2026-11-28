@@ -3,7 +3,7 @@
 // checked in the Node tests.
 import { allRoads } from '../scene/grounds.ts';
 import { OSM_BUILDINGS, OSM_PITCHES } from '../scene/osmData.ts';
-import { APPROACH, FOOTPRINTS, ROUNDABOUT } from '../scene/layout.ts';
+import { APPROACH, FOOTPRINTS, MIRAGE, ROUNDABOUT, UHAS } from '../scene/layout.ts';
 import { GEO_ANCHOR, toScene } from '../scene/geo.ts';
 
 export interface MapPlace {
@@ -50,11 +50,14 @@ export function campusMapData(): MapData {
   const north = { x: (b.x - a.x) / len, z: (b.z - a.z) / len };
 
   // Named buildings: OSM's names, else the list's (FOOTPRINTS.fromList), merged by name (a hall in two wings).
-  const junction = APPROACH.road[APPROACH.road.length - 1];
+  // Use APPROACH.junction (the definitive scene coords) rather than the last road point, which will move as
+  // APPROACH.road is extended north.
   const places: MapPlace[] = [
     { name: 'HTU Gate', x: 0, z: 0 },
     { name: 'Roundabout', x: 0, z: ROUNDABOUT.z },
-    { name: 'Nogora Junction', x: junction[0], z: junction[1] },
+    { name: 'Nogora Junction', x: APPROACH.junction.x, z: APPROACH.junction.z },
+    { name: MIRAGE.name, x: MIRAGE.x, z: MIRAGE.z },
+    { name: UHAS.name, x: UHAS.x, z: UHAS.z },
   ];
   const sums = new Map<string, { name: string; x: number; z: number; n: number }>();
   for (const f of OSM_BUILDINGS) {

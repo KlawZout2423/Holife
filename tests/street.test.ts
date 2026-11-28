@@ -58,6 +58,13 @@ test('vendors line the walkway out of the gate and both sides of Poly Road', () 
   assert.ok(count((s) => s.kind === 'kiosk') >= 3 && count((s) => s.kind === 'umbrella') >= 4);
 });
 
+test('small market stalls do not compete with the permanent shops from z=95', () => {
+  const competing = plan.stalls.filter((s) => s.minZ >= APPROACH.shopStrip.fromZ && (s.kind === 'umbrella' || s.kind === 'food'));
+  assert.deepEqual(competing.map((s) => `${s.kind}@${s.minZ.toFixed(1)}`), [], 'umbrella/food stalls overlap the shop strip');
+  assert.ok(count((s) => s.kind === 'umbrella') >= 4, 'gate/early umbrellas must remain for produce browsing');
+  assert.ok(count((s) => s.kind === 'chop bar') >= 1 && count((s) => s.kind === 'grill') >= 1);
+});
+
 test('no stall stands on a road, on the walkway in front of it, or in a house', () => {
   for (const s of plan.stalls) {
     const label = `${s.kind} at z ${s.minZ.toFixed(1)}..${s.maxZ.toFixed(1)}`;

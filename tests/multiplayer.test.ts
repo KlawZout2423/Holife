@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { WebSocket } from 'ws';
 import { createMultiplayerServer } from '../server/server.ts';
-import { cleanName, cleanState, cleanText, cleanModelIndex, MAX_MESSAGE_BYTES, MAX_NAME, type ServerMessage } from '../src/network/protocol.ts';
+import { cleanName, cleanState, cleanText, cleanModelIndex, cleanLook, MAX_MESSAGE_BYTES, MAX_NAME, type ServerMessage } from '../src/network/protocol.ts';
 
 /**
  * A test client that records every message from the moment it is created, so nothing sent before a test starts
@@ -188,6 +188,28 @@ test('protocol: cleaning names, avatar indices and states', () => {
   assert.equal(cleanState({ x: NaN, y: 0, z: 0, yaw: 0 }), null);
   assert.equal(cleanState({ x: 0, y: 0, z: 0 }), null);
   assert.deepEqual(cleanState({ x: 1, y: 0, z: 2, yaw: 0, speed: -3, gait: 'walk', seated: 'yes' }), {
-    x: 1, y: 0, z: 2, yaw: 0, speed: 0, gait: 'walk', seated: false,
+    x: 1, y: 0, z: 2, yaw: 0, speed: 0, gait: 'walk', seated: false, ride: null,
   });
+});
+
+test('a ride (the vehicle somebody drives) is checked like a position, and anything malformed is dropped', () => {
+  const ride = { fleet: 'car', index: 1, x: 5, y: 0.1, z: 40, yaw: 7, pitch: 2, roll: -0.01, speed: 999, steer: 0.2, horn: true };
+  const clean = cleanState({ x: 5, y: 0.4, z: 40, yaw: 0, seated: true, ride })!.ride!;
+  assert.equal(clean.fleet, 'car');
+  assert.equal(clean.index, 1);
+  assert.ok(Math.abs(clean.yaw) <= Math.PI, 'the heading wrapped');
+  assert.equal(clean.pitch, 0.5, 'tilts clamped');
+  assert.equal(clean.speed, 80, 'speed clamped');
+  assert.equal(clean.horn, true);
+  for (const bad of [{ ...ride, fleet: 'tank' }, { ...ride, index: -1 }, { ...ride, index: 1.5 }, { ...ride, index: 999 }, { ...ride, x: NaN }, { ...ride, z: 1e7 }, 'car', null]) {
+    assert.equal(cleanState({ x: 5, y: 0, z: 40, yaw: 0, ride: bad })!.ride, null, JSON.stringify(bad));
+  }
+});
+
+test("a player's look (outfits.ts code) passes the server only in its own short form", () => {
+  assert.equal(cleanLook('1.11.1.1'), '1.11.1.1');
+  assert.equal(cleanLook('0.0.7.0'), '0.0.7.0');
+  for (const bad of [null, 7, '', 'red', '1.2.3', '1.2.3.4', '100.1.1.1', '1.1.1.1<script>', ' 1.1.1.1', {}]) {
+    assert.equal(cleanLook(bad), null, String(bad));
+  }
 });

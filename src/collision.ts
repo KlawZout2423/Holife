@@ -16,6 +16,8 @@ export interface Rect {
   maxX: number;
   minZ: number;
   maxZ: number;
+  /** World height of the top of what it was made from, if known: something low can be stood on or climbed (jump.ts). */
+  top?: number;
 }
 
 /** Anything with x and z (a THREE.Vector3 works). y is never touched, so the player stays grounded. */

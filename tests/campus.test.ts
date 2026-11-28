@@ -12,7 +12,7 @@ import { buildGate } from '../src/scene/gate.ts';
 import { toScene } from '../src/scene/geo.ts';
 import { bestRect, footprintOf, osmFootprints, sideNormal } from '../src/scene/footprints.ts';
 import { allRoads, roadDistance } from '../src/scene/grounds.ts';
-import { APPROACH, FOOTPRINTS, WEST } from '../src/scene/layout.ts';
+import { APPROACH, FOOTPRINTS, OCTAGON, WEST } from '../src/scene/layout.ts';
 import { OSM_BUILDINGS, OSM_PITCHES, type OsmBuilding } from '../src/scene/osmData.ts';
 import { distanceToRing, pointInRing } from '../src/walls.ts';
 import { GROWTH } from '../src/scene/grass.ts';
@@ -77,6 +77,24 @@ test('every building on the footprint list has an OSM outline under it, and the 
       // OSM's G. M. Afeti Auditorium: the hand-built one from the photos stands in its place.
       const a = WEST.auditorium;
       assert.ok(Math.hypot((a.minX + a.maxX) / 2 - p.x, (a.minZ + a.maxZ) / 2 - p.z) < 50, `${label}: hand-built auditorium is far off`);
+      continue;
+    }
+    if (b.id === OCTAGON.id) {
+      // The Octagon (octagon.ts): [photo] its wings' verandas are open between columns, so not every side is a wall;
+      // most are, and its rooms and hall are indoors with seats.
+      let solid = 0;
+      for (let i = 0; i < b.ring.length; i += 2) {
+        const [nx, nz] = sideNormal(b.ring, i);
+        const j = (i + 2) % b.ring.length;
+        if (world.walls.insideRing((b.ring[i] + b.ring[j]) / 2 - nx * 0.1, (b.ring[i + 1] + b.ring[j + 1]) / 2 - nz * 0.1) >= 0) solid++;
+      }
+      assert.ok(solid >= 10, `${label}: only ${solid} of its sides solid`);
+      assert.ok(world.seats.filter((s) => pointInRing(s.x, s.z, b.ring)).length >= 6, `${label}: no seats inside`);
+      continue;
+    }
+    if (b.id === 1332494117) {
+      // OSM's taxi rank: [photo] an open canopy on posts (automobile.ts) stands in its place, benches under it.
+      assert.ok(world.seats.some((s) => pointInRing(s.x, s.z, b.ring)), `${label}: no benches under the taxi rank's canopy`);
       continue;
     }
     const q = pointInside(b.ring, p);

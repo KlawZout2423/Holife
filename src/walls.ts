@@ -139,6 +139,19 @@ export class Walls {
   }
 
   /**
+   * As overlaps, but only against the outlines that never move (buildings, trunks, walls): no keke or car counts. The
+   * AI drivers' route grid (kekeRoute.ts) is cached, so a parked keke must not stay in it after it drives off.
+   */
+  overlapsFixed(x: number, z: number, r: number): boolean {
+    const reach = r - TOLERANCE;
+    for (const s of this.query(this.segCells, x - r, z - r, x + r, z + r)) {
+      const [cx, cz] = closest(this.segs, s * 6, x, z);
+      if ((x - cx) ** 2 + (z - cz) ** 2 < reach * reach) return true;
+    }
+    return this.insideFixed(x, z) >= 0;
+  }
+
+  /**
    * The index of a ring whose inside contains (x, z), or -1. Fixed rings count from 0 in the order given; moving
    * ones after them, in no lasting order.
    */

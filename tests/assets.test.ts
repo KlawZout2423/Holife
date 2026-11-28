@@ -17,14 +17,17 @@ test('every texture, sky, land and model file the code names is in public/', () 
   const files = [
     ...Object.values(PHOTOS).flatMap((p) => [`${p.folder}diff.jpg`, `${p.folder}nor.jpg`]),
     ...Object.values(SHEETS).flatMap((s) => [`${s.folder}diff.jpg`, `${s.folder}nor.jpg`]),
-    'textures/cracked_red_ground/diff.jpg',
-    'textures/cracked_red_ground/nor.jpg',
+    'textures/red_laterite_soil_stones/diff.jpg',
+    'textures/red_laterite_soil_stones/nor.jpg',
     'textures/openings/atlas.jpg',
     SKY_PHOTO.url,
     TERRAIN.heights,
     TERRAIN.satellite,
     'models/props.glb',
     'models/props-atlas.jpg',
+    'models/r8.glb',
+    'models/gt500.glb',
+    'models/bus.glb',
   ];
   for (const f of files) assert.ok(existsSync(pub(f)), `missing public/${f}`);
 });

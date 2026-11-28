@@ -17,6 +17,7 @@ import {
   facingFront,
   followCarrier,
   onCarrier,
+  onCarrier3,
   taken,
   type Boarding,
   type Carrier,
@@ -220,6 +221,14 @@ export function kekeSeats(s: KekeSpot): VehicleSeat[] {
   ];
 }
 
+/**
+ * Where the driver's eyes are, for the first-person view: over the driver's seat at a seated person's eye height
+ * (about 0.68 m over the cushion [guess]), leant and lifted with the keke.
+ */
+export function driverEye(s: Carrier): { x: number; y: number; z: number } {
+  return onCarrier3(s, KEKE.driver.x, KEKE.driver.y + 0.68, KEKE.driver.z - 0.02);
+}
+
 /** Outlines of the solid parts, as world rings [x0, z0, x1, z1, ...] (walls.ts makes walls of them at any angle). */
 export function kekeOutlines(s: Carrier): number[][] {
   return KEKE.solid.map((r) =>
@@ -268,7 +277,8 @@ export class KekeFleet {
     this.group = new THREE.Group();
     this.group.name = 'kekes';
     this.group.userData.kekes = this;
-    this.group.userData.solidRings = spots.flatMap(kekeOutlines);
+    // No userData.solidRings: those go into the walls that never move, and a keke parked inside a copy of its own
+    // outline couldn't pull away. Its outline joins the walls as one that moves with it (join, moved).
     withSeats(this.group, this.seats.flat());
   }
 
@@ -311,12 +321,32 @@ export class KekeFleet {
    * (the parking brake on). `people` are those on foot it must stop for.
    */
   update(dt: number, controls: DriveControls | null, world: DriveWorld, people: readonly Person[] = []): void {
+    this.updateAll(dt, {
+      controls: this.spots.map((_, i) => (i === this.driven ? controls : null)),
+      engine: this.spots.map((_, i) => i === this.driven && controls !== null),
+    }, world, people);
+  }
+
+  /**
+   * One frame with separate controls and engines for every keke (routineGame.ts's plan). The keke the player is in
+   * still takes `controls` from the caller, not from the plan; the others run the AI's controls and lamps of their own.
+   */
+  updateAll(
+    dt: number,
+    plan: { controls: readonly (DriveControls | null)[]; engine: readonly boolean[] },
+    world: DriveWorld,
+    people: readonly Person[] = [],
+  ): void {
+    this.spots.forEach((_, i) => {
+      this.motions[i].engine = plan.engine[i] ?? (i === this.driven ? this.motions[i].engine : false);
+    });
     this.spots.forEach((s, i) => {
       const m = this.motions[i];
       const switched = this.switchLamps(i, dt);
-      const still = i !== this.driven && settled(m) && m.rpm === 0;
+      const still = i !== this.driven && !plan.engine[i] && settled(m) && m.rpm === 0;
       if (still && !switched) return;
-      if (!still) stepKeke(s, m, i === this.driven ? controls : null, world, dt, people, this.passengers(i));
+      const controls = plan.controls[i] ?? null;
+      if (!still) stepKeke(s, m, controls, world, dt, people, this.passengers(i));
       this.moved(i);
     });
   }
@@ -622,12 +652,15 @@ function kekeMaterials(): Record<Kind, THREE.Material> {
   if (materials) return materials;
   const envMap = skyReflection();
   const std = (p: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial({ envMap, ...p });
+  // Stage 1: the GLB already carries the mirrors, lamps and rexine seats (keke.test.ts guards them). Refine how
+  // those surfaces answer the light rather than add duplicate geometry: painted steel is not a mirror, rubber and
+  // plastic are matte, and the windows are tinted glass you can see the seats through, not black panels.
   materials = {
-    paint: std({ roughness: 0.34, metalness: 0.18, envMapIntensity: 0.85 }),
-    matte: std({ vertexColors: true, roughness: 0.72, metalness: 0, envMapIntensity: 0.25 }),
-    metal: std({ vertexColors: true, roughness: 0.24, metalness: 1, envMapIntensity: 1 }),
+    paint: std({ roughness: 0.4, metalness: 0.12, envMapIntensity: 0.8 }),
+    matte: std({ vertexColors: true, roughness: 0.86, metalness: 0, envMapIntensity: 0.16 }),
+    metal: std({ vertexColors: true, roughness: 0.3, metalness: 0.85, envMapIntensity: 0.95 }),
     lamp: std({ vertexColors: true, roughness: 0.12, metalness: 0, envMapIntensity: 1.1 }),
-    glass: std({ color: 0x2b3a40, roughness: 0.05, metalness: 0, envMapIntensity: 1.6, transparent: true, opacity: 0.3, depthWrite: false, side: THREE.DoubleSide }),
+    glass: std({ color: 0x44565b, roughness: 0.13, metalness: 0, envMapIntensity: 1.3, transparent: true, opacity: 0.24, depthWrite: false, side: THREE.DoubleSide }),
     sticker: std({
       map: stickerAtlas(),
       roughness: 0.5,

@@ -4,17 +4,36 @@
  * client to, so one bad client can't break the others' pages.
  */
 
-export const EMOTES = {
-  wave: { emoji: '👋', label: 'Wave', past: 'waved at' },
+export interface EmoteDef {
+  readonly emoji: string;
+  readonly label: string;
+  /** Words for "Kofi ___ you". */
+  readonly past: string;
+  /** A clip in the baked Mixamo bundle (character.ts GESTURE_ORDER) the body acts out, as well as the bubble. */
+  readonly gesture?: string;
+  /** A clip an avatar may carry of its own (the custom player's Wave, Dance), used instead of `gesture` if it has it. */
+  readonly move?: string;
+  /** Stays in the clip's last pose until the body moves (playing dead). */
+  readonly hold?: boolean;
+}
+
+const DEFS = {
+  wave: { emoji: '👋', label: 'Wave', past: 'waved at', move: 'Wave' },
   thumbs: { emoji: '👍', label: 'Thumbs up', past: 'gave a thumbs-up to' },
   laugh: { emoji: '😂', label: 'Laugh', past: 'laughed with' },
   clap: { emoji: '👏', label: 'Clap', past: 'clapped for' },
   heart: { emoji: '❤️', label: 'Love', past: 'sent love to' },
   thanks: { emoji: '🙏', label: 'Thanks', past: 'thanked' },
-} as const;
+  // Body emotes (bodyEmotes.ts): the bubble, and the whole body acts it out for everyone who can see.
+  dance: { emoji: '🕺', label: 'Dance', past: 'danced for', gesture: 'Bboy', move: 'Dance' },
+  taunt: { emoji: '😤', label: 'Taunt', past: 'taunted', gesture: 'Taunt' },
+  box: { emoji: '🥊', label: 'Shadowbox', past: 'squared up to', gesture: 'Boxing' },
+  dead: { emoji: '💀', label: 'Play dead', past: 'played dead for', gesture: 'Dying', hold: true },
+} satisfies Record<string, EmoteDef>;
 
-export type EmoteId = keyof typeof EMOTES;
-/** In key order: 1 is the first. */
+export type EmoteId = keyof typeof DEFS;
+export const EMOTES: Readonly<Record<EmoteId, EmoteDef>> = DEFS;
+/** In key order: 1 is the first, 0 the tenth. */
 export const EMOTE_IDS = Object.keys(EMOTES) as EmoteId[];
 
 /** A session description (offer or answer) for a voice link. */

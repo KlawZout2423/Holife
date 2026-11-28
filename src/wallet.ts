@@ -22,6 +22,9 @@ export const WORK_AND_PAY = {
   price: 15_000,
 } as const;
 
+/** [story] What a new student arrives in Ho with (the story bible: GH₵ 150 and a phone), apart from the keke's GH₵ 150. */
+export const START_CASH = 15_000;
+
 export interface WalletData {
   v: 1;
   /** What you have, in pesewas. */
@@ -128,9 +131,16 @@ export class Wallet {
     return true;
   }
 
-  /** Starts again with nothing (a new game). */
-  reset(): void {
+  /** Money that comes to you other than fares: a loan paid back, a delivery paid for. */
+  receive(pesewas: number): void {
+    this.data.pesewas += whole(pesewas);
+    this.save();
+  }
+
+  /** Starts again (a new game) with `start` pesewas and nothing else. */
+  reset(start = 0): void {
     this.data = empty();
+    this.data.pesewas = whole(start);
     this.save();
   }
 

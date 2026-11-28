@@ -1,5 +1,6 @@
 // Small helpers for building the scene out of cheap, instanced shapes.
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Area, Point2 } from './layout.ts';
 
 /** One axis-aligned box. x/z = centre on the ground, w = size along x, d = along z, h = height, y = bottom. */
@@ -291,7 +292,7 @@ export function roadStrip(points: readonly Point2[], width: number, y: number): 
   return g;
 }
 
-/** One straight, axis-aligned stretch of wall, from (x0, z0) to (x1, z1). */
+/** One straight stretch of wall, from (x0, z0) to (x1, z1): along an axis, or at any angle. */
 export interface WallRun {
   from: [number, number];
   to: [number, number];
@@ -303,36 +304,58 @@ export interface WallStyle {
   rail: number; // height of the railing on top
   pierEvery: number;
   pier: number; // pier width
+  /** The lower wall and piers; white when left out. */
+  color?: number;
+  /** 'arched' (the front wall's, the default) or 'straight': plain bars between a top and a bottom rail. */
+  pickets?: Pickets;
 }
+
+export type Pickets = 'arched' | 'straight';
 
 const WALL_WHITE = 0xefeae0; // [photo]
 const RAIL_BROWN = '#6e4430'; // [photo] railings on the walls
-let railingMaterial: THREE.Material | null = null;
+const railingMaterials = new Map<Pickets, THREE.Material>();
 
-/** Brown pickets that rise to a shallow arch in the middle of each panel. Shared by every railing. */
-function railings(): THREE.Material {
-  if (railingMaterial) return railingMaterial;
+/**
+ * Brown railings, one material per picket shape, shared by every wall that uses it. 'arched': pickets that rise to
+ * a shallow arch in the middle of each panel. 'straight': plain bars between a top and a bottom rail.
+ */
+export function railings(pickets: Pickets = 'arched'): THREE.Material {
+  const known = railingMaterials.get(pickets);
+  if (known) return known;
   const tex = canvasTexture(128, 64, (ctx) => {
     ctx.fillStyle = RAIL_BROWN;
     ctx.fillRect(0, 58, 128, 6);
+    if (pickets === 'straight') {
+      ctx.fillRect(0, 2, 128, 5);
+      for (let x = 3; x < 128; x += 11) ctx.fillRect(x, 2, 4, 62);
+      return;
+    }
     for (let x = 3; x < 128; x += 12) {
       const top = 64 - (34 + 26 * Math.sin((Math.PI * (x + 2)) / 128));
       ctx.fillRect(x, top, 5, 64 - top);
     }
   });
-  railingMaterial = tex ? lambert({ map: tex, alphaTest: 0.5, side: THREE.DoubleSide }) : lambert({ color: RAIL_BROWN });
-  return railingMaterial;
+  const material = tex ? lambert({ map: tex, alphaTest: 0.5, side: THREE.DoubleSide }) : lambert({ color: RAIL_BROWN });
+  railingMaterials.set(pickets, material);
+  return material;
 }
 
 /**
  * White walls with piers and brown railings along straight runs. The lower wall and the piers are solid.
- * Three draw calls however many runs there are.
+ * Three draw calls however many runs there are along the axes, two more for any at an angle.
  */
 export function railingWalls(scene: THREE.Scene, name: string, runs: readonly WallRun[], s: WallStyle): void {
   const bases: BoxSpec[] = [];
   const piers: BoxSpec[] = [];
   const panels: BoxSpec[] = [];
-  for (const { from: [x0, z0], to: [x1, z1] } of runs) {
+  const slanted: WallRun[] = [];
+  for (const run of runs) {
+    const { from: [x0, z0], to: [x1, z1] } = run;
+    if (x0 !== x1 && z0 !== z1) {
+      slanted.push(run);
+      continue;
+    }
     const alongX = z0 === z1;
     const len = alongX ? Math.abs(x1 - x0) : Math.abs(z1 - z0);
     if (len < 0.01) continue;
@@ -349,9 +372,45 @@ export function railingWalls(scene: THREE.Scene, name: string, runs: readonly Wa
       }
     }
   }
-  scene.add(boxes(`${name} base`, bases, WALL_WHITE, { solid: true }));
-  scene.add(boxes(`${name} piers`, piers, WALL_WHITE, { solid: true }));
-  scene.add(boxes(`${name} railings`, panels, 0xffffff, { material: railings() }));
+  scene.add(boxes(`${name} base`, bases, s.color ?? WALL_WHITE, { solid: true }));
+  scene.add(boxes(`${name} piers`, piers, s.color ?? WALL_WHITE, { solid: true }));
+  scene.add(boxes(`${name} railings`, panels, 0xffffff, { material: railings(s.pickets) }));
+  if (slanted.length) slantedRailingWalls(scene, name, slanted, s);
+}
+
+/**
+ * The same wall along runs at an angle: the boxes turned and merged, kept solid by an outline round each run
+ * (userData.solidRings, walls.ts) rather than by their bounding boxes, which would block a wide square.
+ */
+function slantedRailingWalls(scene: THREE.Scene, name: string, runs: readonly WallRun[], s: WallStyle): void {
+  const solid: THREE.BufferGeometry[] = [];
+  const rails: THREE.BufferGeometry[] = [];
+  const rings: number[][] = [];
+  for (const { from: [x0, z0], to: [x1, z1] } of runs) {
+    const len = Math.hypot(x1 - x0, z1 - z0);
+    if (len < 0.01) continue;
+    const [tx, tz] = [(x1 - x0) / len, (z1 - z0) / len];
+    const yaw = Math.atan2(-tz, tx); // turns +x onto the run
+    const piece = (w: number, h: number, d: number, along: number, y: number) =>
+      new THREE.BoxGeometry(w, h, d).translate(0, y + h / 2, 0).rotateY(yaw).translate(x0 + tx * along, 0, z0 + tz * along);
+    const n = Math.max(1, Math.round(len / s.pierEvery));
+    const step = len / n;
+    solid.push(piece(len, s.base, s.thickness, len / 2, 0));
+    for (let k = 0; k <= n; k++) {
+      solid.push(piece(s.pier, s.base + s.rail + 0.15, s.pier, k * step, 0));
+      if (k < n) rails.push(piece(step - s.pier, s.rail, 0.04, (k + 0.5) * step, s.base));
+    }
+    // The base strip, out to the piers' faces and past the ends by half a pier.
+    const r = s.pier / 2;
+    const [nx, nz] = [-tz * r, tx * r];
+    const [ax, az, bx, bz] = [x0 - tx * r, z0 - tz * r, x1 + tx * r, z1 + tz * r];
+    rings.push([ax + nx, az + nz, bx + nx, bz + nz, bx - nx, bz - nz, ax - nx, az - nz]);
+  }
+  if (!solid.length) return;
+  const walls = single(`${name} slanted`, mergeGeometries(solid), lambert({ color: s.color ?? WALL_WHITE }));
+  walls.userData.solidRings = rings;
+  scene.add(walls);
+  scene.add(single(`${name} slanted railings`, mergeGeometries(rails), railings(s.pickets)));
 }
 
 /** Repeatable pseudo-random numbers, so the scene is identical on every run (fair benchmarks). */

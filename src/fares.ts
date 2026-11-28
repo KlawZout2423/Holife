@@ -198,10 +198,13 @@ export type FareEvent =
   | { kind: 'paid'; fare: Fare; tip: number; taken: FareTaken }
   | { kind: 'left'; fare: Fare; why: 'waited' | 'gaveUp' | 'abandoned' };
 
-/** [ho] Names in Ho, which is Ewe country: Ewe names (some by the day of birth: Kodzo, Abla), and a few Akan ones. */
+/**
+ * [ho] Names in Ho, which is Ewe country: Ewe names (some by the day of birth: Kodzo, Abla), and a few Akan ones. None
+ * of them your friends' (life.ts FRIENDS) or the cast's (cast.ts), so a stranger isn't taken for somebody you know.
+ */
 export const RIDER_NAMES = {
-  female: ['Dzifa', 'Esinam', 'Senam', 'Kekeli', 'Mawuena', 'Etornam', 'Elinam', 'Sedinam', 'Akpene', 'Abla', 'Ama', 'Akosua'],
-  male: ['Edem', 'Selorm', 'Elikem', 'Mawuli', 'Delali', 'Kodzo', 'Komla', 'Senyo', 'Dodzi', 'Kafui', 'Kofi', 'Kwame'],
+  female: ['Enyonam', 'Esinam', 'Senam', 'Yayra', 'Mawuena', 'Etornam', 'Elinam', 'Sedinam', 'Akpene', 'Abla', 'Ama', 'Akosua'],
+  male: ['Yao', 'Worlali', 'Kwasi', 'Kwaku', 'Delali', 'Kodzo', 'Komla', 'Senyo', 'Dodzi', 'Kafui', 'Kwesi', 'Kwame'],
 };
 
 const dist = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(a.x - b.x, a.z - b.z);

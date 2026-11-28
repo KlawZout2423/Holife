@@ -16,19 +16,45 @@ export interface PlayerState {
   speed: number;
   gait: GaitType;
   seated?: boolean;
+  /** The vehicle they're driving, or null: everybody else moves their copy of it along with them. */
+  ride?: RideState | null;
 }
+
+/**
+ * A vehicle somebody drives: which one (the same index in everybody's world, as every client builds the same town),
+ * where it is and how it's leaning, how fast and how its wheels are turned, and whether its horn is going.
+ */
+export interface RideState {
+  fleet: 'keke' | 'car';
+  index: number;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  pitch: number;
+  roll: number;
+  speed: number;
+  steer: number;
+  horn: boolean;
+}
+const FLEETS: readonly RideState['fleet'][] = ['keke', 'car'];
+/** Vehicles in a fleet, at most (indices past it are refused), and the fastest a car may be said to go, m/s. */
+const MAX_VEHICLE_INDEX = 63;
+const MAX_RIDE_SPEED = 80;
 
 export interface PlayerSnapshot extends PlayerState {
   id: string;
   name: string;
   modelIndex: number;
+  /** Their skin tone and clothes (outfits.ts encodeLook), if they've chosen them. */
+  look?: string;
   time?: number;
   /** Has joined voice chat (voice.ts links to people who have). */
   voice?: boolean;
 }
 
 export type ClientMessage =
-  | { type: 'join'; name?: string; modelIndex?: number }
+  | { type: 'join'; name?: string; modelIndex?: number; look?: string }
   | ({ type: 'state' } & PlayerState)
   | { type: 'ping'; clientTime: number }
   | { type: 'chat'; text: string }
@@ -65,6 +91,14 @@ export function cleanText(value: unknown, max: number): string {
   return Array.from(value.replace(CONTROL, ' ').replace(/\s+/g, ' ').trim()).slice(0, max).join('').trim();
 }
 
+/**
+ * A player's look from a client (outfits.ts encodeLook: "skin.top.bottom.dye"), or null. Only its form is checked
+ * here; each client reads it with decodeLook, which also checks the palette ranges.
+ */
+export function cleanLook(value: unknown): string | null {
+  return typeof value === 'string' && /^\d{1,2}\.\d{1,2}\.\d{1,2}\.[01]$/.test(value) ? value : null;
+}
+
 /** A player name from a client, or null if there is nothing usable in it. */
 export function cleanName(value: unknown): string | null {
   return cleanText(value, MAX_NAME) || null;
@@ -77,12 +111,37 @@ export function cleanModelIndex(value: unknown): number | null {
 
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
+/** A ride from a client, checked like a position; null if it isn't one (on foot, or anything malformed). */
+export function cleanRide(value: unknown): RideState | null {
+  if (!value || typeof value !== 'object') return null;
+  const r = value as Record<string, unknown>;
+  const { index, x, y, z, yaw, pitch, roll, speed, steer } = r;
+  if (!FLEETS.includes(r.fleet as RideState['fleet'])) return null;
+  if (typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index > MAX_VEHICLE_INDEX) return null;
+  if (!finite(x) || !finite(y) || !finite(z) || !finite(yaw)) return null;
+  if (Math.abs(x) > MAX_COORD || Math.abs(y) > MAX_COORD || Math.abs(z) > MAX_COORD) return null;
+  const tilt = (v: unknown) => (finite(v) ? Math.max(-0.5, Math.min(0.5, v)) : 0);
+  return {
+    fleet: r.fleet as RideState['fleet'],
+    index,
+    x,
+    y,
+    z,
+    yaw: Math.atan2(Math.sin(yaw), Math.cos(yaw)),
+    pitch: tilt(pitch),
+    roll: tilt(roll),
+    speed: finite(speed) ? Math.max(-MAX_RIDE_SPEED, Math.min(MAX_RIDE_SPEED, speed)) : 0,
+    steer: tilt(steer),
+    horn: r.horn === true,
+  };
+}
+
 /**
  * A movement update from a client, checked: every number finite and in range, a known gait. Null if it can't be
  * used at all (a missing or impossible position), so one bad client can't put NaN into everybody's world.
  */
 export function cleanState(msg: Record<string, unknown>): PlayerState | null {
-  const { x, y, z, yaw, speed, gait, seated } = msg;
+  const { x, y, z, yaw, speed, gait, seated, ride } = msg;
   if (!finite(x) || !finite(y) || !finite(z) || !finite(yaw)) return null;
   if (Math.abs(x) > MAX_COORD || Math.abs(y) > MAX_COORD || Math.abs(z) > MAX_COORD) return null;
   return {
@@ -93,5 +152,6 @@ export function cleanState(msg: Record<string, unknown>): PlayerState | null {
     speed: finite(speed) ? Math.min(MAX_SPEED, Math.max(0, speed)) : 0,
     gait: GAITS.includes(gait as GaitType) ? (gait as GaitType) : 'idle',
     seated: seated === true,
+    ride: cleanRide(ride), // null clears the last one when they get out
   };
 }

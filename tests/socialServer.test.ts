@@ -83,7 +83,7 @@ test('an emote reaches the others (not the sender), aimed at whoever it names', 
 test('unknown emotes, bad targets and emote floods are dropped', async () => {
   const { a, b, done } = await pair();
   try {
-    a.send({ type: 'emote', emote: 'dance' });
+    a.send({ type: 'emote', emote: 'moonwalk' });
     a.send({ type: 'emote', emote: 'toString' });
     a.send({ type: 'emote', emote: 'heart', target: '<b>x</b>' });
     for (let i = 0; i < 10; i++) a.send({ type: 'emote', emote: 'laugh' });

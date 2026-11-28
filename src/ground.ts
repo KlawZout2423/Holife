@@ -9,13 +9,29 @@ import type { Rect } from './collision.ts';
 /** Only tops this low count as ground: kerbs, slabs, steps, floors. Higher is furniture or walls. */
 const HIGHEST = 0.35;
 /**
- * ...except on a mesh marked `userData.floor` (a stage and its steps, auditorium.ts): a floor people climb onto,
- * up to this high (the grid keeps heights in whole centimetres in a byte: 2.49 m at most).
+ * ...except on a mesh marked `userData.floor` (a stage and its steps, the auditorium's raked seating): a floor people
+ * climb onto, up to this high. The grid keeps heights in whole centimetres in a byte (2.49 m at most); the few
+ * squares with a floor higher than that keep theirs in a small map beside it (GroundHeights `tall`).
  */
-const FLOOR_HIGHEST = 2.4;
+const FLOOR_HIGHEST = 12;
+const BYTE_HIGHEST = 2.49;
 const LOWEST = -0.05;
 /** Grid squares, metres. */
 const CELL = 0.5;
+
+/**
+ * What the ground is made of, for tyres (driving.ts TYRE_GRIP) and feet: tarmac, concrete (paving, slabs, floors),
+ * bare earth (red laterite) or grass. A material says which with `userData.ground` (nature.ts groundMaterial and
+ * pavementMaterial); any other flat top people stand on counts as concrete, and nothing drawn is the earth plane.
+ */
+export type GroundKind = 'asphalt' | 'concrete' | 'earth' | 'grass';
+const KINDS: readonly GroundKind[] = ['earth', 'asphalt', 'concrete', 'earth', 'grass'];
+
+function kindCode(mat: THREE.Material): number {
+  const k = (mat.userData.ground ?? mat.userData.surface) as string | undefined;
+  const i = KINDS.lastIndexOf(k as GroundKind); // (0 is kept for nothing drawn)
+  return i > 0 ? i : 2;
+}
 
 /** One flat, upward-facing triangle at height y, and a key for what it looks like (for the flicker test). */
 export interface FlatTop {
@@ -35,7 +51,7 @@ function lookOf(m: THREE.Mesh, colour: string): string {
  * Calls `top` for every flat, upward-facing triangle between LOWEST and HIGHEST in the scene's visible, opaque
  * meshes, in world space. Skips batched meshes (trees) and instanced meshes with no flat face of their own (grass).
  */
-function eachFlatTop(scene: THREE.Object3D, top: (p: number[], y: number, look: () => string) => void): void {
+function eachFlatTop(scene: THREE.Object3D, top: (p: number[], y: number, look: () => string, mat: THREE.Material) => void): void {
   scene.updateMatrixWorld(true);
   const v = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
   const world = new THREE.Matrix4();
@@ -83,7 +99,7 @@ function eachFlatTop(scene: THREE.Object3D, top: (p: number[], y: number, look: 
           let colour = inst?.instanceColor && ic.getHex() !== 0xffffff ? ic.getHexString() : '';
           if (col && vc.fromBufferAttribute(col as THREE.BufferAttribute, a).getHex() !== 0xffffff) colour += vc.getHexString();
           return lookOf(m, colour);
-        });
+        }, mat);
       }
     }
   });
@@ -112,9 +128,13 @@ function inTriangle(p: readonly number[], x: number, z: number): boolean {
   return !(neg && pos);
 }
 
-/** The height of the ground anywhere, from a grid of the scene's flat tops. */
+/** The height of the ground anywhere, and what it's made of, from a grid of the scene's flat tops. */
 export class GroundHeights {
   private readonly cm: Uint8Array;
+  /** Squares whose top is a floor higher than a byte holds: centimetres above LOWEST, plus one. */
+  private readonly tall = new Map<number, number>();
+  /** KINDS index of the top surface in each square (0: nothing drawn, the earth plane). */
+  private readonly kinds: Uint8Array;
   private readonly cols: number;
   private readonly rows: number;
   private readonly area: Rect;
@@ -125,10 +145,13 @@ export class GroundHeights {
     this.rows = Math.ceil((area.maxZ - area.minZ) / CELL);
     // Centimetres above LOWEST, plus one; 0 = nothing drawn there (bare ground, y = 0).
     this.cm = new Uint8Array(this.cols * this.rows);
-    eachFlatTop(scene, (p, y) => {
+    this.kinds = new Uint8Array(this.cols * this.rows);
+    eachFlatTop(scene, (p, y, _look, mat) => {
+      const kind = kindCode(mat);
       const span = Math.max(Math.abs(p[0] - p[2]), Math.abs(p[2] - p[4]), Math.abs(p[1] - p[3]), Math.abs(p[3] - p[5]));
       if (span > 400 && Math.abs(y) < 1e-3) return; // the ground plane under everything: 0 anyway
       const v = Math.round((y - LOWEST) * 100) + 1;
+      const high = y > BYTE_HIGHEST;
       const i0 = Math.max(0, Math.floor((Math.min(p[0], p[2], p[4]) - area.minX) / CELL));
       const i1 = Math.min(this.cols - 1, Math.floor((Math.max(p[0], p[2], p[4]) - area.minX) / CELL));
       const j0 = Math.max(0, Math.floor((Math.min(p[1], p[3], p[5]) - area.minZ) / CELL));
@@ -137,11 +160,23 @@ export class GroundHeights {
         const z = area.minZ + (j + 0.5) * CELL;
         for (let i = i0; i <= i1; i++) {
           const k = j * this.cols + i;
-          if (this.cm[k] >= v) continue;
-          if (inTriangle(p, area.minX + (i + 0.5) * CELL, z)) this.cm[k] = v;
+          if ((high ? (this.tall.get(k) ?? 0) : this.cm[k]) >= v) continue;
+          if (inTriangle(p, area.minX + (i + 0.5) * CELL, z)) {
+            if (high) this.tall.set(k, v);
+            else this.cm[k] = v;
+            this.kinds[k] = kind;
+          }
         }
       }
     });
+  }
+
+  /** What the top surface at (x, z) is made of. */
+  kind(x: number, z: number): GroundKind {
+    const i = Math.floor((x - this.area.minX) / CELL);
+    const j = Math.floor((z - this.area.minZ) / CELL);
+    if (i < 0 || j < 0 || i >= this.cols || j >= this.rows) return 'earth';
+    return KINDS[this.kinds[j * this.cols + i]];
   }
 
   /** Height of the walkable surface at (x, z): the top flat layer, slab or floor there; 0 where none is drawn. */
@@ -149,7 +184,8 @@ export class GroundHeights {
     const i = Math.floor((x - this.area.minX) / CELL);
     const j = Math.floor((z - this.area.minZ) / CELL);
     if (i < 0 || j < 0 || i >= this.cols || j >= this.rows) return 0;
-    const v = this.cm[j * this.cols + i];
+    const k = j * this.cols + i;
+    const v = this.tall.get(k) ?? this.cm[k];
     return v === 0 ? 0 : Math.max(0, (v - 1) / 100 + LOWEST);
   }
 }

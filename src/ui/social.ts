@@ -3,7 +3,8 @@
  * hear them talking), the voice / emote / people buttons, the "Wave at ..." prompt when you face somebody, short
  * notices ("Kofi waved at you"), and the people panel (who's here, how far, wave at them, mute their voice).
  *
- * Keys: hold V to talk, G to wave at whoever you face, 1-6 for emotes, Tab for the people panel.
+ * Keys: hold V to talk, G to wave at whoever you face, 1-9 and 0 for emotes (7-0 move the whole body: dance, taunt,
+ * shadowbox, play dead), Tab for the people panel.
  * On a phone the same things are three thumb-sized buttons at the bottom right.
  */
 
@@ -54,10 +55,15 @@ export function greetTarget<T extends Nearby>(me: Facing, people: readonly T[]):
   return best;
 }
 
-/** The emote a number key sends (1 is the first), or null. */
+/** The emote a number key sends (1 is the first, 0 the tenth, as along the keyboard), or null. */
 export function emoteForKey(code: string): EmoteId | null {
-  const m = /^(?:Digit|Numpad)([1-9])$/.exec(code);
-  return m ? (EMOTE_IDS[Number(m[1]) - 1] ?? null) : null;
+  const m = /^(?:Digit|Numpad)([0-9])$/.exec(code);
+  return m ? (EMOTE_IDS[(Number(m[1]) + 9) % 10] ?? null) : null;
+}
+
+/** The key for the emote at `i` (0-based): 1-9, then 0. */
+function keyLabel(i: number): string {
+  return String((i + 1) % 10);
 }
 
 /** How big overhead things are drawn at a distance from the camera: full size to 8 m, then shrinking to 55%. */
@@ -255,6 +261,9 @@ export interface SocialUIOptions {
   onTalk(down: boolean): void;
   onOpenMic(on: boolean): void;
   onMute(id: string, muted: boolean): void;
+  /** Mobile Controls panel: the two actions that live outside this module. Optional so desktop/tests need nothing. */
+  onInteract?(): void;
+  onPhone?(): void;
 }
 
 export interface SocialUI {
@@ -279,20 +288,22 @@ export function createSocialUI(o: SocialUIOptions): SocialUI {
   // ---- the button column ----
   const stack = div('ho-stack');
   const micBtn = button('ho-btn ho-mic', '🎙', 'Voice chat');
-  const emoteBtn = button('ho-btn', '😀', 'Emotes (1-6)');
+  const emoteBtn = button('ho-btn', '😀', 'Emotes (1-9, 0)');
   const peopleBtn = button('ho-btn', '👥', 'People here (Tab)');
+  const controlsBtn = button('ho-btn ho-controls-btn', '🎮', 'Controls');
   const badge = document.createElement('span');
   badge.className = 'ho-badge';
   peopleBtn.appendChild(badge);
-  stack.append(peopleBtn, emoteBtn, micBtn);
+  stack.append(controlsBtn, peopleBtn, emoteBtn, micBtn);
+  if (!o.touch) controlsBtn.style.display = 'none';
 
   const tray = div('ho-tray');
   EMOTE_IDS.forEach((id, i) => {
-    const b = button('ho-tray-btn', EMOTES[id].emoji, `${EMOTES[id].label}${o.touch ? '' : ` (${i + 1})`}`);
+    const b = button('ho-tray-btn', EMOTES[id].emoji, `${EMOTES[id].label}${o.touch ? '' : ` (${keyLabel(i)})`}`);
     if (!o.touch) {
       const k = document.createElement('span');
       k.className = 'ho-key';
-      k.textContent = String(i + 1);
+      k.textContent = keyLabel(i);
       b.appendChild(k);
     }
     b.addEventListener('click', () => {
@@ -305,6 +316,25 @@ export function createSocialUI(o: SocialUIOptions): SocialUI {
   // ---- wave prompt and notices ----
   const greet = button('ho-greet', '', 'Wave');
   const toasts = div('ho-toasts');
+
+  // ---- mobile Controls panel: the actions that have no thumb button yet ----
+  const controls = div('ho-controls');
+  const controlsHead = div('ho-panel-head');
+  const controlsTitle = div('ho-panel-title');
+  controlsTitle.textContent = 'Controls';
+  const controlsClose = button('ho-x', '✕', 'Close');
+  controlsHead.append(controlsTitle, controlsClose);
+  const actGrid = div('ho-act-grid');
+  const interactBtn = button('ho-act', '🚶 Sit / Enter', 'Sit, stand or get in');
+  const phoneBtn = button('ho-act', '📱 Phone', 'Open the phone');
+  const talkBtn = button('ho-act', '🎙 Talk', 'Push to talk');
+  const waveBtn = button('ho-act', '👋 Wave', 'Wave at whoever is near');
+  const emoteOpenBtn = button('ho-act', '😀 Emote', 'Choose an emote');
+  actGrid.append(interactBtn, phoneBtn, talkBtn, waveBtn, emoteOpenBtn);
+  const controlsTip = div('ho-controls-tip');
+  controlsTip.textContent = 'Left stick: move · Right drag: look · SPRINT: run';
+  controls.append(controlsHead, actGrid, controlsTip);
+  if (!o.touch) controls.style.display = 'none';
 
   // ---- people panel ----
   const panel = div('ho-panel');
@@ -327,8 +357,29 @@ export function createSocialUI(o: SocialUIOptions): SocialUI {
   panel.append(head, voiceBox, list, empty);
   if (!o.touch) panel.append(keys);
 
-  root.append(stack, tray, greet, toasts, panel);
+  root.append(stack, tray, greet, toasts, panel, controls);
   document.body.appendChild(root);
+
+  // Controls panel: stop propagation so a tap on a button never becomes a camera drag on the canvas.
+  const toggleControls = (open?: boolean) => {
+    const show = open ?? !controls.classList.contains('open');
+    controls.classList.toggle('open', show);
+    if (show) tray.classList.remove('open');
+  };
+  controlsBtn.addEventListener('click', (e) => { e.stopPropagation(); toggleControls(); });
+  controlsClose.addEventListener('click', (e) => { e.stopPropagation(); toggleControls(false); });
+  const act = (b: HTMLButtonElement, fn: () => void) =>
+    b.addEventListener('click', (e) => { e.stopPropagation(); fn(); });
+  act(interactBtn, () => o.onInteract?.());
+  act(phoneBtn, () => o.onPhone?.());
+  let talkHeld = false;
+  act(talkBtn, () => {
+    talkHeld = !talkHeld;
+    o.onTalk(talkHeld);
+    talkBtn.classList.toggle('active', talkHeld);
+  });
+  act(waveBtn, () => o.onGreet());
+  act(emoteOpenBtn, () => { toggleControls(false); tray.classList.add('open'); });
 
   let voice: VoiceView = { state: 'off', online: false, transmitting: false, openMic: false, hasMic: false, speaking: false, problem: null, links: 0 };
   let greetShown: string | null = null;
@@ -582,12 +633,26 @@ function injectStyles(): void {
   border-radius: 9px; background: #2563eb; font: bold 11px/18px system-ui, sans-serif; text-align: center; }
 .ho-badge:empty { display: none; }
 
+.ho-controls {
+  position: fixed; z-index: 86; display: none; flex-direction: column; gap: 10px; box-sizing: border-box;
+  right: max(12px, env(safe-area-inset-right)); bottom: calc(max(14px, env(safe-area-inset-bottom)) + 250px);
+  width: min(280px, calc(100vw - 24px)); padding: 12px;
+  background: rgba(0,0,0,.78); border: 1px solid rgba(255,255,255,.2); border-radius: 16px; backdrop-filter: blur(6px);
+}
+.ho-controls.open { display: flex; }
+.ho-act-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+.ho-act { min-height: 44px; padding: 8px; border-radius: 10px; border: 0; cursor: pointer;
+  background: rgba(255,255,255,.1); font-size: 13px !important; }
+.ho-act.active { background: rgba(37,99,235,.85); }
+.ho-controls-tip { font-size: 11px; color: #9ca3af; line-height: 1.4; }
+
 .ho-tray {
-  position: fixed; z-index: 86; display: none; grid-template-columns: repeat(3, 48px); gap: 8px; padding: 10px;
+  position: fixed; z-index: 86; display: none; grid-template-columns: repeat(5, 48px); gap: 8px; padding: 10px;
   right: calc(max(12px, env(safe-area-inset-right)) + 66px); bottom: calc(max(14px, env(safe-area-inset-bottom)) + 62px);
   background: rgba(0,0,0,.72); border: 1px solid rgba(255,255,255,.2); border-radius: 16px; backdrop-filter: blur(6px);
 }
 .ho-tray.open { display: grid; }
+@media (max-width: 400px) { .ho-tray { grid-template-columns: repeat(4, 48px); } }
 .ho-tray-btn { position: relative; width: 48px; height: 48px; border-radius: 12px; font-size: 26px !important; line-height: 1;
   background: rgba(255,255,255,.1); border: 0; cursor: pointer; }
 .ho-tray-btn:hover { background: rgba(255,255,255,.22); }

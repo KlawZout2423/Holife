@@ -10,6 +10,7 @@ import { rng } from './crowd.ts';
 import { farePrice, FARES, RIDER_NAMES, type FareStop } from './fares.ts';
 import type { StorageLike } from './settings.ts';
 import type { Wallet } from './wallet.ts';
+import type { Departure } from './busLine.ts';
 
 /** [guess] unless marked. Real seconds unless it says hours (game hours, the day clock's). */
 export const LIFE = {
@@ -178,10 +179,13 @@ export interface Friend {
   female: boolean;
 }
 
-/** [ho] Friends from your year: Ewe names, as most students at HTU in Ho are. */
+/**
+ * [ho] Friends from your year you know already: Ewe names, as most students at HTU in Ho are. (The people you get to
+ * know, with stories of their own, are cast.ts; once they trust you they ask you out too.)
+ */
 export const FRIENDS: readonly Friend[] = [
   { name: 'Dzifa', female: true },
-  { name: 'Selorm', female: false },
+  { name: 'Edem', female: false },
   { name: 'Kekeli', female: true },
   { name: 'Elikem', female: false },
 ];
@@ -283,23 +287,27 @@ export class MeetupMission {
 export type Offer =
   | { id: number; kind: 'lecture'; lecture: Lecture }
   | { id: number; kind: 'meetup'; friend: Friend; place: Place }
-  | { id: number; kind: 'ride'; name: string; female: boolean; from: FareStop; to: FareStop; price: number };
+  | { id: number; kind: 'ride'; name: string; female: boolean; from: FareStop; to: FareStop; price: number }
+  | { id: number; kind: 'bus'; dep: Departure };
 
 /** Decides what the phone offers, and when: each lecture ahead of time, rides and meet-ups now and then. */
 export class Director {
   private readonly venues: readonly Venue[];
   private readonly hangouts: readonly Place[];
   private readonly stops: readonly FareStop[];
+  private readonly friends: () => readonly Friend[];
   private readonly rand: () => number;
   private readonly offered = new Set<string>();
   private rideTimer: number = LIFE.firstRide;
   private meetTimer: number = LIFE.firstMeet;
   private nextId = 1;
 
-  constructor(opts: { venues: readonly Venue[]; hangouts: readonly Place[]; stops: readonly FareStop[]; seed?: number }) {
+  /** `friends`: who may ask you out (FRIENDS, unless it says otherwise: castGame adds the cast who trust you). */
+  constructor(opts: { venues: readonly Venue[]; hangouts: readonly Place[]; stops: readonly FareStop[]; seed?: number; friends?: () => readonly Friend[] }) {
     this.venues = opts.venues;
     this.hangouts = opts.hangouts;
     this.stops = opts.stops;
+    this.friends = opts.friends ?? (() => FRIENDS);
     this.rand = rng(opts.seed ?? 1);
   }
 
@@ -328,7 +336,8 @@ export class Director {
     const h = hours % 24;
     if (this.meetTimer <= 0 && !busy.meetup && h >= LIFE.meetHours[0] && h < LIFE.meetHours[1] && this.hangouts.length) {
       this.meetTimer = this.between(LIFE.meetEvery);
-      return { id: this.nextId++, kind: 'meetup', friend: this.pick(FRIENDS)!, place: this.pick(this.hangouts)! };
+      const friend = this.pick(this.friends());
+      if (friend) return { id: this.nextId++, kind: 'meetup', friend, place: this.pick(this.hangouts)! };
     }
     return null;
   }

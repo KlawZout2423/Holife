@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { CLOCK, darknessAt, DayClock, formatTime, lightAt, parseTime } from '../src/scene/dayclock.ts';
+import { CLOCK, darknessAt, DayClock, dayNightToggle, formatTime, lightAt, parseTime } from '../src/scene/dayclock.ts';
 import { DAYLIGHT, MOMENT, skyTurn, solarPosition, sunDirection, type Daylight } from '../src/scene/sky.ts';
 import { GEO_ANCHOR } from '../src/scene/geo.ts';
 
@@ -98,4 +98,13 @@ test('the clock runs at its rate, stops at rate 0, and goes on into the next mor
   clock.rate = 0;
   clock.update(100);
   assert.equal(formatTime(clock.hours), '06:30');
+});
+
+test('the day / night button: by day it jumps to 9 pm that evening; by night on to 8 am the next morning', () => {
+  assert.equal(dayNightToggle(12), 21);
+  assert.equal(dayNightToggle(6.5), 21);
+  assert.equal(dayNightToggle(21), 32, 'evening: the next morning');
+  assert.equal(dayNightToggle(23.5), 32);
+  assert.equal(dayNightToggle(26), 32, 'small hours of a later day: that morning');
+  assert.equal(dayNightToggle(36), 45, 'midday on day two: that evening');
 });

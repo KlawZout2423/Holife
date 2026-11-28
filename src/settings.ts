@@ -26,9 +26,19 @@ export interface Settings {
 export const LOOK_SPEED_MIN = 0.3;
 export const LOOK_SPEED_MAX = 3;
 
-/** The defaults: a phone starts on medium quality (smaller screen, slower GPU), anything else on high. */
-export function defaultSettings(touch: boolean): Settings {
-  return { quality: touch ? 'medium' : 'high', volume: 0.8, voiceVolume: 1, lookSpeed: 1, invertLook: false, showFps: false };
+/** A phone with little memory or few cores will struggle on the medium profile; start that one on low. */
+export function detectLowEnd(touch: boolean): boolean {
+  if (!touch || typeof navigator === 'undefined') return false;
+  const nav = navigator as Navigator & { deviceMemory?: number };
+  const memory = nav.deviceMemory;
+  const cores = nav.hardwareConcurrency;
+  return (typeof memory === 'number' && memory > 0 && memory <= 4) ||
+    (typeof cores === 'number' && cores > 0 && cores <= 4);
+}
+
+/** The defaults: a phone starts on medium quality (low on weak hardware), anything else on high. */
+export function defaultSettings(touch: boolean, lowEnd = false): Settings {
+  return { quality: lowEnd ? 'low' : touch ? 'medium' : 'high', volume: 0.8, voiceVolume: 1, lookSpeed: 1, invertLook: false, showFps: false };
 }
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
@@ -55,14 +65,20 @@ export interface QualityProfile {
   grass: boolean;
   /** Real-time sun shadows (the lighting code decides how). */
   shadows: boolean;
+  /**
+   * How many of the lamps nearest the player are real three.js lights after dark (nightLights.ts). They are in the
+   * scene by day too (at nothing), so each one costs every lit pixel all day; and changing the number changes every
+   * material's shader, so it is set once, at start-up.
+   */
+  realLights: number;
 }
 
 /** What a quality level means on a screen with this many device pixels per CSS pixel. */
 export function qualityProfile(q: Quality, devicePixelRatio: number): QualityProfile {
   const dpr = devicePixelRatio > 0 ? devicePixelRatio : 1;
-  if (q === 'low') return { pixelRatio: Math.min(dpr, 1) * 0.8, grass: false, shadows: false };
-  if (q === 'medium') return { pixelRatio: Math.min(dpr, 1.25), grass: true, shadows: false };
-  return { pixelRatio: Math.min(dpr, 2), grass: true, shadows: true };
+  if (q === 'low') return { pixelRatio: Math.min(dpr, 1) * 0.8, grass: false, shadows: false, realLights: 1 };
+  if (q === 'medium') return { pixelRatio: Math.min(dpr, 1.25), grass: true, shadows: false, realLights: 1 };
+  return { pixelRatio: Math.min(dpr, 2), grass: true, shadows: true, realLights: 2 };
 }
 
 /** Reading and writing; localStorage in the browser, a stand-in in tests. */
@@ -93,9 +109,9 @@ export class SettingsStore {
   private readonly listeners: ((s: Settings) => void)[] = [];
   readonly defaults: Settings;
 
-  constructor(storage: StorageLike | null, touch: boolean) {
+  constructor(storage: StorageLike | null, touch: boolean, lowEnd = false) {
     this.storage = storage;
-    this.defaults = defaultSettings(touch);
+    this.defaults = defaultSettings(touch, lowEnd);
     let raw: unknown = null;
     try {
       const text = storage?.getItem(SETTINGS_KEY);
@@ -137,7 +153,7 @@ let store: SettingsStore | null = null;
 function theStore(): SettingsStore {
   if (!store) {
     const touch = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
-    store = new SettingsStore(browserStorage(), touch);
+    store = new SettingsStore(browserStorage(), touch, detectLowEnd(touch));
   }
   return store;
 }

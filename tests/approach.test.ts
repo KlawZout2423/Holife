@@ -8,6 +8,7 @@ import { moveWithCollision, overlapsAny, type Rect } from '../src/collision.ts';
 import { PLAYER_RADIUS } from '../src/player.ts';
 import { collidersFromScene } from '../src/colliders.ts';
 import { roadCentreX, sidewalkBand } from '../src/scene/approach.ts';
+import { SHOP_INTERIORS, SHOP_POSTS, SHOP_TRADE_PATCHES } from '../src/scene/shops.ts';
 import { toScene } from '../src/scene/geo.ts';
 import { APPROACH, STREET, type Point2 } from '../src/scene/layout.ts';
 
@@ -95,6 +96,35 @@ test('the walkway in front of the shops is clear', () => {
   const x = (z: number) => roadCentreX(z) - APPROACH.roadWidth / 2 - APPROACH.shoulder / 2;
   const { fromZ, toZ } = APPROACH.shopStrip;
   walkPath([{ x: x(fromZ), z: fromZ }, { x: x(toZ), z: toZ }], 'walkway in front of the shops');
+});
+
+test('three open shops have usable interiors and one indoor stand point each', () => {
+  assert.deepEqual(SHOP_INTERIORS.map((s) => s.bay), [1, 5, 7], 'unexpected staffed bays');
+  assert.equal(SHOP_POSTS.length, 3, 'one post per staffed shop');
+  assert.ok(SHOP_POSTS.every((p) => p.kind === 'shop'), 'no fruit-stall post');
+  const strip = APPROACH.shopStrip;
+  for (const shop of SHOP_INTERIORS) {
+    const inside = world.indoors(shop.stand.x, shop.stand.z);
+    assert.ok(inside, `shop ${shop.bay} stand point is not indoors`);
+    assert.ok(Math.abs(inside!.floor - shop.floor) < 1e-6, `shop ${shop.bay} floor height`);
+    assert.ok(Math.abs(world.ground(shop.stand.x, shop.stand.z) - shop.floor) < 1e-6, `shop ${shop.bay} has no walkable floor`);
+    assert.ok(!insideAny(shop.stand), `shop ${shop.bay} stand point is blocked`);
+    assert.ok(shop.z >= strip.fromZ && shop.z <= strip.toZ, `shop ${shop.bay} is outside the strip`);
+    assert.ok(SHOP_POSTS.some((p) => Math.hypot(p.x - shop.stand.x, p.z - shop.stand.z) < 1e-6), `shop ${shop.bay} has no post`);
+  }
+});
+
+test('the open counters offer kiosk, produce and food trade from outside the doorway', () => {
+  assert.deepEqual(SHOP_TRADE_PATCHES.map((p) => p.kind), ['kiosk', 'produce', 'food']);
+  for (const patch of SHOP_TRADE_PATCHES) {
+    const toPatch = Math.hypot(
+      Math.max(patch.minX - patch.approach.x, 0, patch.approach.x - patch.maxX),
+      Math.max(patch.minZ - patch.approach.z, 0, patch.approach.z - patch.maxZ),
+    );
+    assert.ok(toPatch <= 2, `${patch.kind} counter is ${toPatch.toFixed(2)} m from its customer spot`);
+    assert.ok(!insideAny(patch.approach), `${patch.kind} customer spot is blocked`);
+  }
+  assert.ok(!scene.getObjectByName('roadside fruit stall'), 'the old fruit stall is still built');
 });
 
 test('the spawn point is on Poly Road outside the gate, clear of everything', () => {

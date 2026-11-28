@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { greetTarget, emoteForKey, overheadScale, sayDuration, formatDistance, GREET_RANGE } from '../src/ui/social.ts';
 import { EMOTE_IDS, EMOTES, cleanEmote, cleanId, TokenBucket } from '../src/network/socialProtocol.ts';
+import { GESTURE_ORDER } from '../src/character.ts';
 
 const person = (id: string, x: number, z: number) => ({ id, x, z });
 
@@ -34,12 +35,13 @@ test('somebody standing right on you can be waved at whichever way you face', ()
   assert.equal(greetTarget({ x: 0, z: 0, yaw: 0 }, [person('close', 0.1, 0.2)])?.id, 'close');
 });
 
-test('number keys pick the emotes in order; other keys pick none', () => {
+test('number keys pick the emotes in order, 0 the tenth; other keys pick none', () => {
   assert.equal(emoteForKey('Digit1'), EMOTE_IDS[0]);
   assert.equal(emoteForKey('Numpad3'), EMOTE_IDS[2]);
-  assert.equal(emoteForKey(`Digit${EMOTE_IDS.length}`), EMOTE_IDS[EMOTE_IDS.length - 1]);
-  assert.equal(emoteForKey(`Digit${EMOTE_IDS.length + 1}`), null);
-  assert.equal(emoteForKey('Digit0'), null);
+  assert.equal(emoteForKey('Digit9'), EMOTE_IDS[8]);
+  assert.equal(emoteForKey('Digit0'), EMOTE_IDS[9]);
+  assert.equal(emoteForKey('Numpad0'), EMOTE_IDS[9]);
+  assert.ok(EMOTE_IDS.length <= 10, `every emote needs a key: ${EMOTE_IDS.length}`);
   assert.equal(emoteForKey('KeyW'), null);
 });
 
@@ -48,6 +50,17 @@ test('every emote has an emoji, a label and words for "X ___ you"', () => {
     const e = EMOTES[id];
     assert.ok(e.emoji && e.label && e.past, id);
   }
+});
+
+test('dance, taunt, shadowbox and play dead move the body: each names a clip in the Mixamo bundle', () => {
+  for (const id of ['dance', 'taunt', 'box', 'dead'] as const) {
+    const g = EMOTES[id].gesture;
+    assert.ok(g && (GESTURE_ORDER as readonly string[]).includes(g), `${id}: ${g}`);
+  }
+  assert.equal(EMOTES.dead.hold, true, 'play dead stays down until you move');
+  assert.equal(EMOTES.wave.move, 'Wave', "an avatar with its own wave uses it");
+  assert.equal(EMOTES.dance.move, 'Dance', 'and its own dance');
+  assert.equal(EMOTES.thumbs.gesture, undefined, 'the face emotes stay bubbles');
 });
 
 test('overhead things are full size up close and never vanish into a dot', () => {
@@ -71,7 +84,8 @@ test('distances read as whole metres', () => {
 
 test('only known emotes get through; prototype names do not', () => {
   assert.equal(cleanEmote('wave'), 'wave');
-  assert.equal(cleanEmote('dance'), null);
+  assert.equal(cleanEmote('dance'), 'dance');
+  assert.equal(cleanEmote('moonwalk'), null);
   assert.equal(cleanEmote('toString'), null);
   assert.equal(cleanEmote('__proto__'), null);
   assert.equal(cleanEmote(3), null);

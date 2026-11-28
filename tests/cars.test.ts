@@ -2,9 +2,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { buildCars, carParts, HATCH, MINIBUS, PARTS, SALOON, section, type CarKind, type CarSpec } from '../src/scene/cars.ts';
+import { buildCars, CAR_SIZE, carParts, HATCH, MINIBUS, PARTS, PICKUP, SALOON, section, SUV, type CarKind, type CarSpec } from '../src/scene/cars.ts';
 
-const KINDS: [CarKind, CarSpec][] = [['saloon', SALOON], ['hatch', HATCH], ['taxi', SALOON], ['trotro', MINIBUS]];
+const KINDS: [CarKind, CarSpec][] = [['saloon', SALOON], ['hatch', HATCH], ['taxi', SALOON], ['trotro', MINIBUS], ['suv', SUV], ['pickup', PICKUP]];
 const triangles = (g: THREE.BufferGeometry) => g.getAttribute('position').count / 3;
 
 test('every car is the size of its real model, stands on its tyres, and has glass, lamps, trim and wheels', () => {
@@ -82,4 +82,35 @@ test('buildCars puts each kind in one instanced mesh per material, each car its 
   assert.notDeepEqual(a.toArray(), b.toArray());
   const glass = meshes.find((m) => m.name === 'test cars saloon glass')!;
   assert.equal(glass.instanceColor, null, 'the glass takes the paint colour');
+});
+
+test('the SUV and the pickup are their real size; the pickup has a black-covered bed behind its cab', () => {
+  assert.deepEqual(CAR_SIZE.suv, { length: 4.6, width: 1.84 });
+  assert.ok(Math.abs(CAR_SIZE.pickup.length - 5.33) < 1e-9);
+  const bed = carParts('pickup').trim;
+  const pos = bed.getAttribute('position');
+  const col = bed.getAttribute('color');
+  let cover = 0;
+  for (let i = 0; i < pos.count; i++) if (pos.getZ(i) < -1.2 && pos.getY(i) > 1.2 && col.getX(i) < 0.1) cover++;
+  assert.ok(cover > 30, 'no cover over the bed');
+  const top = (kind: CarKind) => { const b = new THREE.Box3(); for (const p of PARTS) b.union(carParts(kind)[p].boundingBox!); return b.max.y; };
+  assert.ok(top('suv') > top('saloon') + 0.15, 'the SUV is no taller than the saloon');
+});
+
+test('current models have lit LED strips and two-tone alloys; the old trotro keeps its plain lamps', () => {
+  const white = (kind: CarKind) => {
+    const c = carParts(kind).lamp.getAttribute('color');
+    let n = 0;
+    for (let i = 0; i < c.count; i++) if (c.getX(i) > 0.99 && c.getY(i) > 0.99) n++;
+    return n;
+  };
+  for (const kind of ['saloon', 'hatch', 'suv', 'pickup'] as CarKind[]) assert.ok(white(kind) > 0, `${kind} has no LED strip`);
+  assert.equal(white('trotro'), 0);
+  const dark = (kind: CarKind) => {
+    const c = carParts(kind).metal.getAttribute('color');
+    let n = 0;
+    for (let i = 0; i < c.count; i++) if (c.getX(i) < 0.2) n++;
+    return n;
+  };
+  assert.ok(dark('suv') > 0 && dark('trotro') === 0);
 });

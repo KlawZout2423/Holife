@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { MAX_CHAT, type ClientMessage, type ServerMessage, type GaitType } from './protocol.ts';
+import { MAX_CHAT, type ClientMessage, type ServerMessage, type GaitType, type RideState } from './protocol.ts';
 import { RemotePlayer } from './remotePlayer.ts';
 import type { PlayerProfile } from './identity.ts';
 import type { SocialClientMessage, SocialServerMessage } from './socialProtocol.ts';
@@ -74,7 +74,7 @@ export class NetworkClient {
       this.warnedOffline = false;
       console.log(`[NetworkClient] connected to ${this.url}`);
       if (this.profile && this.ws && this.ws.readyState === WebSocket.OPEN) {
-        this.ws.send(JSON.stringify({ type: 'join', name: this.profile.name, modelIndex: this.profile.avatarIndex }));
+        this.ws.send(JSON.stringify({ type: 'join', name: this.profile.name, modelIndex: this.profile.avatarIndex, look: this.profile.look }));
       }
     };
 
@@ -155,7 +155,7 @@ export class NetworkClient {
   setProfile(profile: PlayerProfile): void {
     this.profile = profile;
     if (this.connected && this.ws && this.ws.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify({ type: 'join', name: profile.name, modelIndex: profile.avatarIndex }));
+      this.ws.send(JSON.stringify({ type: 'join', name: profile.name, modelIndex: profile.avatarIndex, look: profile.look }));
     }
   }
 
@@ -182,7 +182,7 @@ export class NetworkClient {
   /**
    * Called each game tick to send the local player's updated state.
    */
-  sendState(x: number, y: number, z: number, yaw: number, speed: number, gait: GaitType, seated = false): void {
+  sendState(x: number, y: number, z: number, yaw: number, speed: number, gait: GaitType, seated = false, ride: RideState | null = null): void {
     if (!this.connected || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
 
     const now = performance.now();
@@ -197,6 +197,17 @@ export class NetworkClient {
         speed: Math.round(speed * 100) / 100,
         gait,
         seated,
+        ride: ride && {
+          ...ride,
+          x: Math.round(ride.x * 1000) / 1000,
+          y: Math.round(ride.y * 1000) / 1000,
+          z: Math.round(ride.z * 1000) / 1000,
+          yaw: Math.round(ride.yaw * 1000) / 1000,
+          pitch: Math.round(ride.pitch * 1000) / 1000,
+          roll: Math.round(ride.roll * 1000) / 1000,
+          speed: Math.round(ride.speed * 100) / 100,
+          steer: Math.round(ride.steer * 1000) / 1000,
+        },
       };
       this.ws.send(JSON.stringify(msg));
     }

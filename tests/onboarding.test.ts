@@ -2,7 +2,8 @@
 // thing is done, the way to the nearest seat, and remembering it all for next time.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Tutorial, tutorialSteps, titleChoices, readOnboard, writeOnboard, ONBOARD_KEY, nearestSeat, arrowTo, type Signals } from '../src/onboarding.ts';
+import { Tutorial, tutorialSteps, titleChoices, readOnboard, writeOnboard, ONBOARD_KEY, nearestSeat, arrowTo, stagesFor, CREATOR_AVATARS, type Signals } from '../src/onboarding.ts';
+import { AVATAR_OPTIONS } from '../src/network/identity.ts';
 import type { StorageLike } from '../src/settings.ts';
 
 function memory(initial: Record<string, string> = {}): StorageLike & { data: Record<string, string> } {
@@ -94,4 +95,29 @@ test('the nearest seat, and an arrow pointing at it as the camera looks', () => 
   assert.equal(arrowTo(-10, -10, 0), '↖');
   // turned half round (yaw π: the camera on -Z looking towards +Z), +Z is ahead
   assert.equal(arrowTo(0, 10, Math.PI), '↑');
+});
+
+test('what each title choice leads to: Start and New game make a character; the tutorial only until it is done', () => {
+  const fresh = { created: false, tutorial: 'todo' as const };
+  assert.deepEqual(stagesFor('start', fresh), ['create', 'welcome', 'tutorial']);
+  assert.deepEqual(stagesFor('continue', { created: true, tutorial: 'done' }), []);
+  assert.deepEqual(stagesFor('continue', { created: true, tutorial: 'skipped' }), []);
+  assert.deepEqual(stagesFor('continue', { created: true, tutorial: 'todo' }), ['tutorial'], 'left mid-tutorial: carry on with it');
+  assert.deepEqual(stagesFor('new', { created: true, tutorial: 'done' }), ['create', 'welcome']);
+  assert.deepEqual(stagesFor('new', { created: true, tutorial: 'todo' }), ['create', 'welcome', 'tutorial']);
+});
+
+test('the character creator offers students, men and women, every one a real avatar', () => {
+  assert.ok(CREATOR_AVATARS.length >= 6);
+  assert.equal(new Set(CREATOR_AVATARS).size, CREATOR_AVATARS.length, 'no repeats');
+  for (const i of CREATOR_AVATARS) assert.ok(AVATAR_OPTIONS[i], `avatar ${i}`);
+  const women = CREATOR_AVATARS.filter((i) => AVATAR_OPTIONS[i].female);
+  assert.ok(women.length >= 3, `${women.length} women`);
+  assert.ok(CREATOR_AVATARS.length - women.length >= 3, 'and men');
+  assert.ok(CREATOR_AVATARS.every((i) => /student|athlete/i.test(AVATAR_OPTIONS[i].name)), 'students only');
+});
+
+test('the map step says what the map really does', () => {
+  assert.match(tutorialSteps(false).find((s) => s.id === 'map')!.how, /click/i);
+  assert.match(tutorialSteps(true).find((s) => s.id === 'map')!.how, /tap/i);
 });

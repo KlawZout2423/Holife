@@ -51,10 +51,17 @@ export class SocialHub {
   private readonly me: Me = { x: 0, y: 0, z: 0, yaw: 0 };
 
   private readonly net: SocialNet | null;
+  /** Acts an emote out on a body (main.ts): `who` is SELF for us, else the player's id. */
+  private readonly onAct: ((who: string, emote: EmoteId) => void) | null;
 
-  constructor(net: SocialNet | null, touch: boolean) {
+  constructor(
+    net: SocialNet | null,
+    touch: boolean,
+    actions: { onInteract?: () => void; onPhone?: () => void; onAct?: (who: string, emote: EmoteId) => void } = {},
+  ) {
     this.net = net;
     this.touch = touch;
+    this.onAct = actions.onAct ?? null;
     this.voice =
       net && VoiceChat.supported
         ? new VoiceChat({
@@ -76,6 +83,8 @@ export class SocialHub {
       onTalk: (down) => this.talk(down),
       onOpenMic: (on) => this.voice?.setOpenMic(on),
       onMute: (id, muted) => this.voice?.setMuted(id, muted),
+      onInteract: actions.onInteract,
+      onPhone: actions.onPhone,
     });
     if (net) net.onSocial = (msg) => this.receive(msg);
   }
@@ -148,12 +157,14 @@ export class SocialHub {
     if (this.net) this.net.onSocial = null;
   }
 
-  // ---- actions ----
-
-  private emote(emote: EmoteId, target?: string): void {
+  /** Shows an emote over our head, acts it out on our body, and sends it to the others (`target`: aimed at them). */
+  emote(emote: EmoteId, target?: string): void {
     this.overheads.emote(SELF, emote);
+    this.onAct?.(SELF, emote);
     this.net?.sendSocial(target ? { type: 'emote', emote, target } : { type: 'emote', emote });
   }
+
+  // ---- actions ----
 
   /** G or the prompt: wave at whoever the prompt names, or just wave if nobody's there. */
   private greet(): void {
@@ -194,6 +205,7 @@ export class SocialHub {
       return;
     }
     this.overheads.emote(msg.id, msg.emote);
+    this.onAct?.(msg.id, msg.emote);
     if (msg.target && msg.target === this.net?.myId) {
       const name = this.net.remotePlayers.get(msg.id)?.name ?? 'Somebody';
       const e = EMOTES[msg.emote];

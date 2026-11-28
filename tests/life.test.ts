@@ -195,3 +195,18 @@ test('the first mission: the next lecture that can still be made, offered at onc
     assert.ok(!(x && x.kind === 'lecture' && x.lecture.id === second.id), 'not offered twice');
   }
 });
+
+test('who asks you out can change: the friends the Director is given (castGame adds the cast who trust you)', () => {
+  const stops: FareStop[] = Array.from({ length: 8 }, (_, i) => ({ name: `S${i}`, x: i * 120, z: 0, wait: { x: i * 120, z: 3 } }));
+  let pool = [{ name: 'Kofi', female: false }];
+  const d = new Director({ venues: [], hangouts: [{ name: 'A', x: 0, z: 0 }], stops, seed: 4, friends: () => pool });
+  const asked = new Set<string>();
+  for (let s = 0; s < 3000; s++) {
+    const o = d.update(1, 12, { x: 0, z: 0 }, { lecture: true, meetup: false, ride: true });
+    if (o?.kind === 'meetup') asked.add(o.friend.name);
+    if (s === 1500) pool = [{ name: 'Esi', female: true }];
+  }
+  assert.deepEqual([...asked].sort(), ['Esi', 'Kofi']);
+  pool = [];
+  for (let s = 0; s < 1500; s++) assert.notEqual(d.update(1, 12, { x: 0, z: 0 }, { lecture: true, meetup: false, ride: true })?.kind, 'meetup', 'nobody to ask: no invitation');
+});

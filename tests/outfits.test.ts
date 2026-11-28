@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { boneZone, skinness, pickLook, addZones, TOPS, BOTTOMS, SKINS } from '../src/outfits.ts';
+import { boneZone, skinness, pickLook, addZones, TOPS, BOTTOMS, SKINS, encodeLook, decodeLook, lookOf, randomPlayerLook, type PlayerLook } from '../src/outfits.ts';
 
 const rgb = (hex: string): [number, number, number] => {
   const n = parseInt(hex.slice(1), 16);
@@ -80,4 +80,33 @@ test('zones follow the skin weights: a vertex half on the spine and half on the 
   assert.deepEqual(at(3), [0, 0]);
   addZones(mesh); // a second wearer of the same geometry changes nothing
   assert.equal(g.getAttribute('zone'), z);
+});
+
+test("a player's own look (skin, top, bottom, own clothes or dyed) is kept as a short code and read back", () => {
+  const look: PlayerLook = { skin: 2, top: 5, bottom: 1, dye: true };
+  assert.deepEqual(decodeLook(encodeLook(look)), look);
+  const own: PlayerLook = { skin: 0, top: 0, bottom: 7, dye: false };
+  assert.deepEqual(decodeLook(encodeLook(own)), own);
+  assert.ok(encodeLook(look).length <= 16, 'short enough to send to the other players');
+  for (const bad of [null, '', 'junk', '1.2', '9.0.0.1', '0.99.0.1', '0.0.-1.1', '0.0.0.2', '1.5.2.1.4', 7, {}]) {
+    assert.equal(decodeLook(bad), null, String(bad));
+  }
+});
+
+test("a player's look becomes the colours the outfit shader wears", () => {
+  const l = lookOf({ skin: 3, top: 8, bottom: 2, dye: true });
+  assert.equal(l.skin.getHexString(), new THREE.Color(SKINS[3]).getHexString());
+  assert.equal(l.top.getHexString(), new THREE.Color(TOPS[8]).getHexString());
+  assert.equal(l.bottom.getHexString(), new THREE.Color(BOTTOMS[2]).getHexString());
+  assert.equal(l.dye, 1);
+  assert.equal(lookOf({ skin: 3, top: 8, bottom: 2, dye: false }).dye, 0, 'own clothes: not dyed');
+});
+
+test('a random player look is always a valid one', () => {
+  let s = 7;
+  const r = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
+  for (let i = 0; i < 200; i++) {
+    const l = randomPlayerLook(r);
+    assert.deepEqual(decodeLook(encodeLook(l)), l);
+  }
 });

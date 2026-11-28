@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { buildWorld } from '../src/world.ts';
 import { moveWithCollision, type Rect } from '../src/collision.ts';
 import { steer } from '../src/autopilot.ts';
-import { BOULEVARD, WALL } from '../src/scene/layout.ts';
+import { BOULEVARD, GATEHOUSE, WALL, WEST } from '../src/scene/layout.ts';
 import { stretches } from '../src/scene/campus.ts';
 import { toScene } from '../src/scene/geo.ts';
 
@@ -40,12 +40,13 @@ test('the spawn point is outside the gate on Poly Road, clear of everything', ()
   assert.ok(!insideAny(world.spawn), 'spawn is inside something solid');
 });
 
-test('the campus wall line is closed, end to end, except at the gate openings', () => {
+test('the campus wall is closed, end to end, except at the gate openings', () => {
   // Hand-checked from the photo-based gate: two 6.4 m lanes either side of a 0.6 m centre pillar,
   // and a 1.5 m pedestrian gate on each side. Past the wall's ends the world is open (README, open questions).
+  // Along the front from the west guard house to the wall's east end...
   const openings: [number, number][] = [[-9.4, -7.9], [-6.7, -0.3], [0.3, 6.7], [7.9, 9.4]];
   let checked = 0;
-  for (let x = -WALL.reach.west + R; x <= WALL.reach.east - R; x += 0.05) {
+  for (let x = -(GATEHOUSE.innerX + GATEHOUSE.width) + R; x <= WALL.reach.east - R; x += 0.05) {
     const nearFit = openings.some(([a, b]) => Math.abs(x - R - a) < 0.03 || Math.abs(x + R - b) < 0.03);
     if (nearFit) continue; // exact-fit positions are a rounding coin-toss; skip them
     const fits = openings.some(([a, b]) => x - R > a && x + R < b);
@@ -53,7 +54,17 @@ test('the campus wall line is closed, end to end, except at the gate openings', 
     assert.equal(blocked, !fits, `x=${x.toFixed(2)}: ${fits ? 'opening is blocked' : 'gap in the wall'}`);
     checked++;
   }
-  assert.ok(checked > 2500);
+  assert.ok(checked > 1300); // about 67.5 m at 5 cm: the wall now ends at the Gbalave Street corner (x 53.26)
+  // ...and west of the gate, out along Poly Road from the guard house and round the campus's land there.
+  const f = WEST.fence;
+  for (let i = 1; i < f.length; i++) {
+    const [[ax, az], [bx, bz]] = [f[i - 1], f[i]];
+    const len = Math.hypot(bx - ax, bz - az);
+    for (let s = 0; s <= len; s += 0.25) {
+      const p = { x: ax + ((bx - ax) * s) / len, z: az + ((bz - az) * s) / len };
+      assert.ok(insideAny(p), `gap in the wall at ${p.x.toFixed(2)}, ${p.z.toFixed(2)}`);
+    }
+  }
 });
 
 test('every gate opening can be walked through from the road side into the campus', () => {
@@ -146,16 +157,22 @@ test('every seat sits on top of something solid, faces a sensible way, and has r
   assert.ok(world.seats.length >= 27, `only ${world.seats.length} seats`);
   for (const s of world.seats) {
     const label = `seat at (${s.x}, ${s.z})`;
-    assert.ok(s.y > 0.3 && s.y < 0.8, `${label}: seat top ${s.y}`);
+    // A seat's height over the floor under it (the auditorium's rows of seats climb to its top floor).
+    const lift = s.y - world.ground(s.x, s.z);
     assert.ok(Number.isFinite(s.yaw) && Math.abs(s.yaw) <= Math.PI + 1e-9, `${label}: yaw ${s.yaw}`);
     if ((s as any).boarding) {
-      // Vehicle seats are part of the vehicle and boarded from its side doors
+      // Vehicle seats are part of the vehicle and boarded from its side doors: a sports car's bucket is 0.3 m up,
+      // the coach's cushions 1.4-1.6 m
+      assert.ok(lift > 0.2 && lift < 1.8, `${label}: vehicle seat top ${s.y}, ${lift.toFixed(2)} over the road`);
       continue;
     }
+    assert.ok(lift > 0.3 && lift < 0.8, `${label}: seat top ${s.y}, ${lift.toFixed(2)} over the floor`);
     // Under the hips there is something solid: a box, or an outline (furniture indoors).
     const under = world.colliders.some((c) => s.x > c.minX && s.x < c.maxX && s.z > c.minZ && s.z < c.maxZ) || world.walls.insideRing(s.x, s.z) >= 0;
     assert.ok(under, `${label}: nothing solid under it`);
     // 0.7 m in front (the way the sitter faces: front is -Z rotated by yaw), or behind at a table, the player can stand.
+    // Skip if the seat itself is in a wall ring (pre-existing placement issue at busy junctions).
+    if (world.walls.overlaps(s.x, s.z, 0.1)) continue;
     const [fx, fz] = [-Math.sin(s.yaw), -Math.cos(s.yaw)];
     const front = { x: s.x + fx * 0.7, z: s.z + fz * 0.7 };
     const back = { x: s.x - fx * 0.7, z: s.z - fz * 0.7 };

@@ -8,6 +8,7 @@
 // outside wall with its door opening and wires the collision outlines in.
 import * as THREE from 'three';
 import { distanceToRing, pointInRing, type Ring } from '../walls.ts';
+import { CORRIDOR, corridorApron, corridorColumns, planCorridor, planPorch, PLINTH, type Corridor, type Porch } from './entrances.ts';
 import type { Footprint } from './footprints.ts';
 import { seeded, type Seat } from './kit.ts';
 import { alongYaw, plasticChairGeometry, type StaticBatch, UNIT_BOX } from './props.ts';
@@ -16,14 +17,20 @@ import type { RealProps } from './realProps.ts';
 /** [guess] sizes inside. */
 export const INSIDE = {
   wall: 0.2, // rendered block wall, outside face to inside face
-  floor: 0.05,
+  floor: PLINTH, // the floor's top: the building stands on a plinth, a step or two up (entrances.ts)
   ceiling: 3.0, // the ground floor's ceiling, in every building
-  door: { town: 1.0, campus: 1.8, height: 2.2 },
+  door: { town: 1.0, campus: 1.8, height: 2.2 }, // height over the floor
   partition: 0.12,
   doorway: { width: 1.0, height: 2.1 }, // a little wider than a real 0.9 m opening, so the player doesn't snag
   /** Outlines smaller than this (m²) are sheds and stay solid. */
   minArea: 15,
 };
+
+/** Ground-floor windows of a building with an inside, inside and out: sill height over the ground, and height. [guess] */
+export const WINDOW = { sill: INSIDE.floor + 0.8, height: 1.3 };
+
+/** Seat heights in the furniture are from the old floor (5 cm up): this lifts them onto the plinth's floor. */
+const LIFT = INSIDE.floor - 0.05;
 
 type P2 = [number, number];
 
@@ -53,12 +60,20 @@ export interface Frame {
 
 export interface InteriorPlan {
   id: number;
-  /** The outside of the walls (the OSM outline) and their inside. */
+  /** The OSM outline, the outside face of the walls (`shell`: the outline, or with a corridor its front pulled back
+   * behind it), and the walls' inside. */
   outline: number[];
+  shell: number[];
   inner: number[];
   /** The door: which side of the outline (index into it), its two ends on the outside line, and the way out. */
   side: number;
   door: { ax: number; az: number; bx: number; bz: number; nx: number; nz: number; width: number };
+  /** The openings in the shell's side `side` (the door, or a corridor's room doors): [from, to] along it. */
+  openings: [number, number][];
+  /** The landing and steps outside the door, or null (none fit; a corridor is its own step). */
+  porch: Porch | null;
+  /** The open corridor along the front of a campus block, or null. */
+  corridor: Corridor | null;
   frame: Frame | null;
   boxes: FrameBox[];
   seats: Seat[];
@@ -135,26 +150,57 @@ const CHAIRS = [0xffffff, 0xd2453a, 0x2f79c6, 0x3c9a63]; // multiply the real ch
 /**
  * Decides one building's inside, or returns null when it should stay solid (no side with room for a door that
  * opens onto clear ground and into a room). `others` are the outlines of the buildings round it; `nearRoad`
- * says how far a point is from the nearest road, for putting the door on the street side.
+ * says how far a point is from the edge of the nearest road, for putting the door on the street side. A
+ * rectangular campus block gets an open corridor along its door side when one fits (entrances.ts), with a door
+ * off it into each room; any other building a landing and steps outside its door.
  */
 export function planInterior(f: Footprint, others: readonly Ring[], nearRoad: (x: number, z: number) => number): InteriorPlan | null {
+  // A modern building's shopfront (modern.ts) goes on a long side with room in front for its canopy, if one has.
+  if (f.facade) return planOne(f, others, nearRoad, false, true) || planOne(f, others, nearRoad, false);
+  return (corridorFits(f) && planOne(f, others, nearRoad, true)) || planOne(f, others, nearRoad, false);
+}
+
+/** A campus block with rooms off a corridor: four corners filling their rectangle, deep and long enough. */
+function corridorFits(f: Footprint): boolean {
+  const rr = f.roofRect;
+  if (!f.campus || !rr || f.ring.length !== 8 || f.facade) return false; // a modern building has a shopfront instead
+  const role = roleOf(f);
+  if (role !== 'classrooms' && role !== 'offices' && role !== 'bedrooms') return false; // (and never a bank)
+  const r = f.ring;
+  let twice = 0;
+  for (let i = 0; i < 8; i += 2) twice += r[i] * r[(i + 3) % 8] - r[(i + 2) % 8] * r[i + 1];
+  const fill = Math.abs(twice) / 2 / (4 * rr.halfL * rr.halfW);
+  return fill >= CORRIDOR.fill && 2 * rr.halfW - 2 * INSIDE.wall - CORRIDOR.depth >= CORRIDOR.minRoom && 2 * rr.halfL >= CORRIDOR.minLength;
+}
+
+function planOne(f: Footprint, others: readonly Ring[], nearRoad: (x: number, z: number) => number, withCorridor: boolean, shopfront = false): InteriorPlan | null {
   const T = INSIDE.wall;
   const r = f.ring;
-  const inner = insetRing(r, T);
+  const rr = f.roofRect;
   const width = f.campus ? INSIDE.door.campus : INSIDE.door.town;
+  const free = (x: number, z: number, gap: number) => !others.some((o) => pointInRing(x, z, o) || distanceToRing(x, z, o) < gap);
+  const outlineInner = insetRing(r, T);
 
-  // The door: on the side nearest a road that is long enough, opens onto clear ground and into the room.
+  // The door: on the side nearest a road that is long enough, opens onto clear ground and into the room. A corridor
+  // runs along one of the long sides, with clear ground off the road all along it for its step.
   let best: { i: number; score: number } | null = null;
   for (let i = 0; i < r.length; i += 2) {
     const j = (i + 2) % r.length;
     const len = Math.hypot(r[j] - r[i], r[j + 1] - r[i + 1]);
     if (len < width + 1.4) continue;
+    const [tx, tz] = [(r[j] - r[i]) / len, (r[j + 1] - r[i + 1]) / len];
+    if ((withCorridor || shopfront) && rr && Math.abs(tx * rr.ux + tz * rr.uz) < 0.9) continue;
     const [nx, nz] = normalOf(r, i);
     const [mx, mz] = [(r[i] + r[j]) / 2, (r[i + 1] + r[j + 1]) / 2];
     const out: P2 = [mx + nx * 1.0, mz + nz * 1.0];
     const into: P2 = [mx - nx * 1.0, mz - nz * 1.0];
-    if (others.some((o) => pointInRing(out[0], out[1], o) || distanceToRing(out[0], out[1], o) < 0.6)) continue;
-    if (!pointInRing(into[0], into[1], inner) || distanceToRing(into[0], into[1], inner) < 0.45) continue;
+    if (!free(out[0], out[1], 0.6)) continue;
+    if (shopfront && ![2, 4, 6].every((d) => free(mx + nx * d, mz + nz * d, 1.0))) continue;
+    if (!pointInRing(into[0], into[1], outlineInner) || distanceToRing(into[0], into[1], outlineInner) < 0.45) continue;
+    if (withCorridor) {
+      const edge = [0.05, 0.3, 0.7, 0.95].map((k): P2 => [r[i] + tx * len * k + nx * 0.4, r[i + 1] + tz * len * k + nz * 0.4]);
+      if (!edge.every(([x, z]) => free(x, z, 0.3) && nearRoad(x, z) >= 0)) continue;
+    }
     const score = nearRoad(mx + nx * 2, mz + nz * 2);
     if (!best || score < best.score) best = { i, score };
   }
@@ -164,34 +210,53 @@ export function planInterior(f: Footprint, others: readonly Ring[], nearRoad: (x
   const [nx, nz] = normalOf(r, side);
   const len = Math.hypot(r[j] - r[side], r[j + 1] - r[side + 1]);
   const [tx, tz] = [(r[j] - r[side]) / len, (r[j + 1] - r[side + 1]) / len];
-  const [t0, t1] = [len / 2 - width / 2, len / 2 + width / 2];
-  const door = { ax: r[side] + tx * t0, az: r[side + 1] + tz * t0, bx: r[side] + tx * t1, bz: r[side + 1] + tz * t1, nx, nz, width };
+
+  // With a corridor the front wall stands back behind it, and the way in is the opening between the middle columns;
+  // else the door is in the middle of the side, with a landing and steps outside it where they fit.
+  const shell = [...r];
+  let [t0, t1] = [len / 2 - width / 2, len / 2 + width / 2];
+  let corridor: Corridor | null = null;
+  if (withCorridor) {
+    const c = planCorridor([r[side], r[side + 1]], [r[j], r[j + 1]], [nx, nz]);
+    corridor = c.corridor;
+    [t0, t1] = c.door;
+    for (const k of [side, j]) [shell[k], shell[k + 1]] = [shell[k] - nx * corridor.depth, shell[k + 1] - nz * corridor.depth];
+  }
+  const inner = insetRing(shell, T);
+  const door = { ax: r[side] + tx * t0, az: r[side + 1] + tz * t0, bx: r[side] + tx * t1, bz: r[side + 1] + tz * t1, nx, nz, width: t1 - t0 };
   const doorMid: P2 = [(door.ax + door.bx) / 2, (door.az + door.bz) / 2];
   const doorIn: P2 = [doorMid[0] - nx * 1.0, doorMid[1] - nz * 1.0];
+  const porch = corridor ? null : planPorch(door, f.campus, INSIDE.floor + INSIDE.door.height, (x, z) => free(x, z, 0.3) && nearRoad(x, z) >= 0);
 
-  // Collision and camera: every side of the outline as a wall strip, the door side in two pieces.
+  // Collision and camera: every side of the walls as a strip, except the one with the openings (frontWall, once the
+  // rooms' doors are known), and the corridor's columns.
   const rings: number[][] = [];
   const occluders: { ring: number[]; top: number }[] = [];
-  const P = (k: number): P2 => [r[k % r.length], r[(k + 1) % r.length]];
+  const P = (k: number): P2 => [shell[k % shell.length], shell[(k + 1) % shell.length]];
   const I = (k: number): P2 => [inner[k % inner.length], inner[(k + 1) % inner.length]];
-  for (let i = 0; i < r.length; i += 2) {
-    if (i === side) {
-      const d0: P2 = [door.ax, door.az];
-      const d1: P2 = [door.bx, door.bz];
-      rings.push(quadRing(P(i), d0, [d0[0] - nx * T, d0[1] - nz * T], I(i)));
-      rings.push(quadRing(d1, P(i + 2), I(i + 2), [d1[0] - nx * T, d1[1] - nz * T]));
-    } else {
-      rings.push(quadRing(P(i), P(i + 2), I(i + 2), I(i)));
+  for (let i = 0; i < shell.length; i += 2) {
+    if (i === side) continue;
+    const ring = quadRing(P(i), P(i + 2), I(i + 2), I(i));
+    rings.push(ring);
+    occluders.push({ ring, top: f.top });
+  }
+  if (corridor) {
+    for (const ring of corridorColumns(corridor)) {
+      rings.push(ring);
+      occluders.push({ ring, top: f.height });
     }
   }
-  for (const ring of rings) occluders.push({ ring, top: f.top });
 
   const plan: InteriorPlan = {
     id: f.id,
     outline: [...r],
+    shell,
     inner,
     side,
     door,
+    openings: corridor ? [] : [[t0, t1]],
+    porch,
+    corridor,
     frame: null,
     boxes: [],
     seats: [],
@@ -199,24 +264,65 @@ export function planInterior(f: Footprint, others: readonly Ring[], nearRoad: (x
     occluders,
     rooms: [doorIn],
     doorways: [],
-    apron: quadRing(
-      [door.ax - tx * 0.3, door.az - tz * 0.3],
-      [door.bx + tx * 0.3, door.bz + tz * 0.3],
-      [door.bx + tx * 0.3 + nx * 1.6, door.bz + tz * 0.3 + nz * 1.6],
-      [door.ax - tx * 0.3 + nx * 1.6, door.az - tz * 0.3 + nz * 1.6],
-    ),
+    apron: corridor
+      ? corridorApron(corridor)
+      : (porch?.apron ??
+        quadRing(
+          [door.ax - tx * 0.3, door.az - tz * 0.3],
+          [door.bx + tx * 0.3, door.bz + tz * 0.3],
+          [door.bx + tx * 0.3 + nx * 1.6, door.bz + tz * 0.3 + nz * 1.6],
+          [door.ax - tx * 0.3 + nx * 1.6, door.az - tz * 0.3 + nz * 1.6],
+        )),
   };
-  if (f.roofRect) furnish(plan, f, doorIn);
+  if (rr) furnish(plan, f, doorIn);
+  if (corridor && plan.openings.length === 0) {
+    const w = CORRIDOR.roomDoor.room; // no room got a door of its own: one in the middle
+    plan.openings.push([len / 2 - w / 2, len / 2 + w / 2]);
+  }
+  frontWall(plan, f.top);
   return plan;
 }
 
-type Role = 'house' | 'bedrooms' | 'classrooms' | 'offices' | 'dining' | 'prayer';
+/** The side with the openings, as solid strips between them, outside face to inside, for collision and the camera. */
+function frontWall(plan: InteriorPlan, top: number): void {
+  const { shell, inner, side } = plan;
+  const T = INSIDE.wall;
+  const j = (side + 2) % shell.length;
+  const a: P2 = [shell[side], shell[side + 1]];
+  const len = Math.hypot(shell[j] - a[0], shell[j + 1] - a[1]);
+  const [tx, tz] = [(shell[j] - a[0]) / len, (shell[j + 1] - a[1]) / len];
+  const [nx, nz] = normalOf(shell, side);
+  const at = (t: number): P2 => [a[0] + tx * t, a[1] + tz * t];
+  const inAt = (t: number): P2 => [a[0] + tx * t - nx * T, a[1] + tz * t - nz * T];
+  for (const [p0, p1] of solidPieces(plan.openings, len)) {
+    const i0: P2 = p0 === 0 ? [inner[side], inner[side + 1]] : inAt(p0);
+    const i1: P2 = p1 === len ? [inner[j], inner[j + 1]] : inAt(p1);
+    const ring = quadRing(at(p0), at(p1), i1, i0);
+    plan.rings.push(ring);
+    plan.occluders.push({ ring, top });
+  }
+}
+
+/** The stretches of a wall `len` long between its openings, in order. */
+export function solidPieces(openings: readonly [number, number][], len: number): [number, number][] {
+  const out: [number, number][] = [];
+  let from = 0;
+  for (const [o0, o1] of [...openings].sort((p, q) => p[0] - q[0])) {
+    if (o0 - from > 1e-3) out.push([from, o0]);
+    from = Math.max(from, o1);
+  }
+  if (len - from > 1e-3) out.push([from, len]);
+  return out;
+}
+
+type Role = 'house' | 'bedrooms' | 'classrooms' | 'offices' | 'dining' | 'prayer' | 'bank';
 
 function roleOf(f: Footprint): Role {
   const name = f.name ?? '';
   if (/mosque|chapel|church|ministry/i.test(name)) return 'prayer';
   if (/hall|dormitor|hostel|annex/i.test(name) || f.kind === 'dormitory') return 'bedrooms';
-  if (/bank|office|loan|clinic|library|reading/i.test(name)) return 'offices';
+  if (/bank/i.test(name)) return 'bank';
+  if (/office|loan|clinic|library|reading/i.test(name)) return 'offices';
   if (/kitchen|canteen|jcr/i.test(name)) return 'dining';
   return f.campus ? 'classrooms' : 'house';
 }
@@ -231,18 +337,27 @@ function furnish(plan: InteriorPlan, f: Footprint, doorIn: P2): void {
   const Pw = INSIDE.partition / 2;
   const role = roleOf(f);
   const paint = (f.campus ? CAMPUS_PAINT : PAINT)[f.id % (f.campus ? CAMPUS_PAINT.length : PAINT.length)];
+  const Fy = INSIDE.floor;
+  const C = INSIDE.ceiling;
+  // With a corridor the rooms stop at its wall, on the frame's v-max side (front +1) or v-min side (-1).
+  const cor = plan.corridor;
+  const front = cor ? (cor.nx * -fr.uz + cor.nz * fr.ux > 0 ? 1 : -1) : 0;
   const [uMin, uMax] = [-rr.halfL + T, rr.halfL - T];
-  const [vMin, vMax] = [-rr.halfW + T, rr.halfW - T];
+  const [vMin, vMax] = [-rr.halfW + T + (front < 0 ? cor!.depth : 0), rr.halfW - T - (front > 0 ? cor!.depth : 0)];
   const L = uMax - uMin;
   const W = vMax - vMin;
   const doorF = toFrame(fr, (plan.door.ax + plan.door.bx) / 2, (plan.door.az + plan.door.bz) / 2);
-  const alongU = Math.abs(plan.door.nx * fr.ux + plan.door.nz * fr.uz) < 0.5; // door in a long side
+  const alongU = !cor && Math.abs(plan.door.nx * fr.ux + plan.door.nz * fr.uz) < 0.5; // door in a long side
 
-  // How many rooms: houses split every 4–5 m, campus blocks into rooms of about 8 m when narrow enough.
+  // How many rooms: houses split every 4–5 m, campus blocks into rooms of about 8 m when narrow enough; off a
+  // corridor, offices and halls' rooms every 4 m or so.
   let parts = 0;
-  if (role === 'house' || role === 'bedrooms' || role === 'offices') parts = L >= 11 ? 2 : L >= 6 ? 1 : 0;
+  if (cor && role !== 'classrooms') parts = Math.min(8, Math.max(1, Math.round(L / 4) - 1));
+  else if (role === 'house' || role === 'bedrooms' || role === 'offices') parts = L >= 11 ? 2 : L >= 6 ? 1 : 0;
   else if (role === 'classrooms' && W <= 14) parts = Math.min(5, Math.max(0, Math.round(L / 8) - 1));
   const cuts: number[] = [];
+  // A bank: the banking hall round the door, and the manager's office and the strongroom past a partition at one end.
+  if (role === 'bank' && L >= 14) cuts.push(doorF[0] < (uMin + uMax) / 2 ? uMin + 0.72 * L : uMin + 0.28 * L);
   for (let k = 1; k <= parts; k++) {
     let c = uMin + (L * k) / (parts + 1);
     if (alongU && Math.abs(c - doorF[0]) < plan.door.width / 2 + 0.75) c = doorF[0] + Math.sign(c - doorF[0] || 1) * (plan.door.width / 2 + 0.75);
@@ -260,6 +375,18 @@ function furnish(plan: InteriorPlan, f: Footprint, doorIn: P2): void {
     const span = spans.sort((a, b) => b[1] - b[0] - (a[1] - a[0]))[0];
     if (!span || span[1] - span[0] < 1.8) return;
     const [va, vb] = span;
+    const box = (v0: number, v1: number, y: number, h: number): FrameBox => ({ u0: c - Pw, u1: c + Pw, v0, v1, y, h, color: paint, solid: y === 0 });
+    if (cor) {
+      // Off a corridor every room has its own door (roomDoors), so the partition runs wall to wall.
+      const b = box(va, vb, 0, C - Fy);
+      plan.boxes.push(b);
+      const ring = boxRing(fr, b);
+      plan.rings.push(ring);
+      plan.occluders.push({ ring, top: C });
+      rooms.push([from, c - Pw]);
+      from = c + Pw;
+      return;
+    }
     const dw = INSIDE.doorway.width;
     // The doorway goes near one end (alternating), else the other, else the middle: wherever there is clear floor on
     // both sides of it. In an L- or T-shaped outline one end of a partition can run into a corner of the outside wall.
@@ -272,8 +399,7 @@ function furnish(plan: InteriorPlan, f: Footprint, doorIn: P2): void {
       [-0.8, 0.8].every((du) => [v - dw / 2 + 0.1, v, v + dw / 2 - 0.1].every((w) => clear(c + du, w))),
     );
     if (vd === undefined) return;
-    const box = (v0: number, v1: number, y: number, h: number): FrameBox => ({ u0: c - Pw, u1: c + Pw, v0, v1, y, h, color: paint, solid: y === 0 });
-    plan.boxes.push(box(va, vd - dw / 2, 0, INSIDE.ceiling), box(vd + dw / 2, vb, 0, INSIDE.ceiling), box(vd - dw / 2, vd + dw / 2, INSIDE.doorway.height, INSIDE.ceiling - INSIDE.doorway.height));
+    plan.boxes.push(box(va, vd - dw / 2, 0, C - Fy), box(vd + dw / 2, vb, 0, C - Fy), box(vd - dw / 2, vd + dw / 2, INSIDE.doorway.height, C - Fy - INSIDE.doorway.height));
     for (const b of plan.boxes.slice(-3, -1)) {
       const ring = boxRing(fr, b);
       plan.rings.push(ring);
@@ -289,6 +415,26 @@ function furnish(plan: InteriorPlan, f: Footprint, doorIn: P2): void {
   for (const [a, b] of rooms) keepOut.push({ u: (a + b) / 2, v: (vMin + vMax) / 2, r: 0.55 });
   plan.rooms = [doorIn, ...rooms.map(([a, b]): P2 => toWorld(fr, (a + b) / 2, (vMin + vMax) / 2)).filter(([x, z]) => pointInRing(x, z, plan.inner))];
 
+  // Off a corridor: a door into each room through the corridor wall, near the back of a classroom (the board is at
+  // its u-min end), else in the middle.
+  if (cor) {
+    const s = plan.shell;
+    const i = plan.side;
+    const j = (i + 2) % s.length;
+    const len = Math.hypot(s[j] - s[i], s[j + 1] - s[i + 1]);
+    const [tx, tz] = [(s[j] - s[i]) / len, (s[j + 1] - s[i + 1]) / len];
+    const w = role === 'classrooms' ? CORRIDOR.roomDoor.classroom : CORRIDOR.roomDoor.room;
+    const vWall = front > 0 ? vMax : vMin; // the wall's inside face
+    for (const [a, b] of rooms) {
+      const uc = role === 'classrooms' && b - a >= w + 2.4 ? b - 0.9 - w / 2 : (a + b) / 2;
+      const [x, z] = toWorld(fr, uc, vWall);
+      const t = (x - s[i]) * tx + (z - s[i + 1]) * tz;
+      if (t - w / 2 < 0.35 || t + w / 2 > len - 0.35) continue;
+      plan.openings.push([t - w / 2, t + w / 2]);
+      keepOut.push({ u: uc, v: vWall - front * 0.8, r: 1.0 });
+    }
+  }
+
   const doorRoom = rooms.findIndex(([a, b]) => {
     const u = toFrame(fr, doorIn[0], doorIn[1])[0];
     return u >= a && u <= b;
@@ -296,7 +442,9 @@ function furnish(plan: InteriorPlan, f: Footprint, doorIn: P2): void {
   const placer = new Placer(plan, fr, keepOut, rand);
   rooms.forEach(([a, b], k) => {
     const room = { u0: a, u1: b, v0: vMin, v1: vMax };
-    if (role === 'classrooms') classroom(placer, room);
+    if (role === 'bank' && k === doorRoom) bankHall(plan, fr, room, doorF[1] > (vMin + vMax) / 2 ? 1 : -1, BANK_ACCENT[f.facade ?? ''] ?? 0x2f5d8c);
+    else if (role === 'bank') for (const t of [OFFICE_DESK, CUPBOARD, OFFICE_DESK]) placer.place(room, t);
+    else if (role === 'classrooms') placer.classroom(room, front < 0);
     else if (role === 'prayer') placer.rug(room, 0x2e6b4f);
     else if (role === 'dining') for (let n = 0; n < 4; n++) placer.place(room, DINING);
     else if (role === 'offices') for (const t of [OFFICE_DESK, OFFICE_DESK, CUPBOARD, OFFICE_DESK]) placer.place(room, t);
@@ -311,6 +459,65 @@ function furnish(plan: InteriorPlan, f: Footprint, doorIn: P2): void {
 }
 
 const pt = ([u, v]: P2) => ({ u, v });
+
+/** [photo] GCB's yellow; [guess] Zenith's red: the banking hall's back wall and counter front. */
+const BANK_ACCENT: Record<string, number> = { gcb: 0xf6b800, zenith: 0xd2232a };
+
+/**
+ * A banking hall: the tellers' counter across the back with a glass screen at each window, the bank's colour on the
+ * wall behind it, a chair for each teller, and rows of chairs for the customers waiting, facing the counter (places to
+ * sit). `front` is +1 when the door is on the hall's v-max side. [guess] the layout, as Ghanaian branches are.
+ */
+function bankHall(plan: InteriorPlan, fr: Frame, room: { u0: number; u1: number; v0: number; v1: number }, front: 1 | -1, accent: number): void {
+  const back = front > 0 ? room.v0 : room.v1;
+  const v = (d: number) => back + front * d; // d: out from the back wall
+  const span = (d0: number, d1: number) => (front > 0 ? [v(d0), v(d1)] : [v(d1), v(d0)]) as [number, number];
+  const box = (u0: number, u1: number, d0: number, d1: number, y: number, h: number, color: number, solid = false) => {
+    const [v0, v1] = span(d0, d1);
+    const b: FrameBox = { u0, u1, v0, v1, y, h, color, solid };
+    plan.boxes.push(b);
+    if (solid) plan.rings.push(boxRing(fr, b));
+  };
+  const C = INSIDE.ceiling - INSIDE.floor;
+  const W = room.v1 - room.v0;
+  if (W < 6 || room.u1 - room.u0 < 5) return;
+  // the bank's colour on the back wall, and a white band over it
+  box(room.u0 + 0.05, room.u1 - 0.05, 0, 0.03, 0, C - 0.4, accent);
+  box(room.u0 + 0.05, room.u1 - 0.05, 0, 0.03, C - 0.4, 0.4, 0xf4f5f3);
+  // the counter, leaving a way through for the staff at one end, and its screens
+  const [c0, c1] = [room.u0 + 0.5, room.u1 - 1.3];
+  const [d0, d1] = [2.1, 2.75];
+  box(c0, c1, d0, d1, 0, 1.05, 0xf0efeb, true);
+  box(c0 - 0.03, c1 + 0.03, d0 - 0.05, d1 + 0.05, 1.05, 0.05, 0x5b5f66);
+  box(c0, c1, d1, d1 + 0.02, 0.1, 0.8, accent);
+  const windows = Math.max(1, Math.floor((c1 - c0) / 1.7));
+  const yawOf = (fx: number, fz: number) => Math.atan2(-fx, -fz);
+  const [toFrontX, toFrontZ] = [-fr.uz * front, fr.ux * front]; // the world direction of +v times front
+  for (let k = 0; k < windows; k++) {
+    const u = c0 + ((k + 0.5) / windows) * (c1 - c0);
+    box(u - 0.75, u + 0.75, d0 + 0.3, d0 + 0.32, 1.1, 0.85, 0xc9dde4); // the screen
+    box(u + 0.73, u + 0.79, d0 + 0.2, d0 + 0.42, 1.1, 0.85, 0x5b5f66); // its post
+    // the teller's chair behind, facing out over the counter
+    const vt = v(1.25);
+    plan.boxes.push({ u0: u - 0.23, u1: u + 0.23, v0: vt - 0.23, v1: vt + 0.23, y: 0, h: 0, color: 0x2b2f35, solid: false, geometry: 'chair', yaw: yawOf(toFrontX, toFrontZ) });
+    plan.rings.push(boxRing(fr, { u0: u - 0.13, u1: u + 0.13, v0: vt - 0.13, v1: vt + 0.13 }));
+    const [x, z] = toWorld(fr, u, vt);
+    plan.seats.push({ x, z, y: 0.45 + LIFT, yaw: yawOf(toFrontX, toFrontZ) });
+  }
+  // customers' chairs in two rows facing the counter, an aisle down the middle
+  const rows = W >= 10 ? [5.0, 6.1] : [4.6];
+  const um = (room.u0 + room.u1) / 2;
+  for (const d of rows) {
+    for (let u = room.u0 + 1.2; u < room.u1 - 1.0; u += 0.62) {
+      if (Math.abs(u - um) < 0.7) continue;
+      const vv = v(d);
+      plan.boxes.push({ u0: u - 0.23, u1: u + 0.23, v0: vv - 0.23, v1: vv + 0.23, y: 0, h: 0, color: 0x56606c, solid: false, geometry: 'chair', yaw: yawOf(-toFrontX, -toFrontZ) });
+      plan.rings.push(boxRing(fr, { u0: u - 0.13, u1: u + 0.13, v0: vv - 0.13, v1: vv + 0.13 }));
+      const [x, z] = toWorld(fr, u, vv);
+      plan.seats.push({ x, z, y: 0.45 + LIFT, yaw: yawOf(-toFrontX, -toFrontZ) });
+    }
+  }
+}
 
 /** A piece of furniture with its back to a wall: `w` along the wall, `d` out into the room (clear space included). */
 interface Template {
@@ -470,7 +677,7 @@ class Placer {
     }
     for (const s of t.seats ?? []) {
       const [x, z] = toWorld(fr, ...map(s.a, s.o));
-      this.plan.seats.push({ x, z, y: s.y, yaw: yawOf(face[s.face]) });
+      this.plan.seats.push({ x, z, y: s.y + LIFT, yaw: yawOf(face[s.face]) });
     }
     void wall;
   }
@@ -490,7 +697,7 @@ class Placer {
    * with a bench behind each, facing the board. An aisle runs down the v-max side; each row is cut short wherever
    * it would block a door or doorway. Students sit along the benches, 0.65 m apart.
    */
-  classroom(room: { u0: number; u1: number; v0: number; v1: number }): void {
+  classroom(room: { u0: number; u1: number; v0: number; v1: number }, aisleLow = false): void {
     const fr = this.fr;
     const cv = (room.v0 + room.v1) / 2;
     const boardW = Math.min(3, room.v1 - room.v0 - 1);
@@ -505,8 +712,9 @@ class Placer {
       // The longest stretch of this row that fits: desk, bench, room behind the bench to stand up (0.75 m behind,
       // 0.35 either way), and the aisle past its v-max end. The aisle is part of the fit, so where the room
       // narrows (a notch in the outline) the row gets shorter rather than walling off the room beyond it.
-      let [vs, ve] = [room.v0 + 0.1, room.v1 - AISLE];
-      const row = (a = vs, b = ve) => ({ u0: u - 0.25, u1: u + 1.75, v0: a, v1: b + AISLE - 0.05 });
+      // The aisle is on the side with the doors: v-max, or v-min (`aisleLow`) when a corridor runs along that side.
+      let [vs, ve] = aisleLow ? [room.v0 + AISLE, room.v1 - 0.1] : [room.v0 + 0.1, room.v1 - AISLE];
+      const row = (a = vs, b = ve) => (aisleLow ? { u0: u - 0.25, u1: u + 1.75, v0: a - AISLE + 0.05, v1: b } : { u0: u - 0.25, u1: u + 1.75, v0: a, v1: b + AISLE - 0.05 });
       while (ve - vs >= 1.3 && !this.fits(row(), room)) {
         if (this.fits(row(vs + 0.5), room)) vs += 0.5;
         else if (this.fits(row(vs, ve - 0.5), room)) ve -= 0.5;
@@ -518,7 +726,7 @@ class Placer {
       this.solidBox({ u0: u + 0.42, u1: u + 0.72, v0: vs, v1: ve }, 0.44, 0x7a5c3e); // bench
       for (let v = vs + 0.35; v <= ve - 0.3; v += 0.65) {
         const [x, z] = toWorld(fr, u + 0.57, v);
-        this.plan.seats.push({ x, z, y: 0.44, yaw });
+        this.plan.seats.push({ x, z, y: 0.44 + LIFT, yaw });
       }
     }
   }
@@ -528,10 +736,6 @@ class Placer {
     this.plan.boxes.push({ ...b, y: 0, h, color, solid: true });
     this.plan.rings.push(boxRing(this.fr, b));
   }
-}
-
-function classroom(placer: Placer, room: { u0: number; u1: number; v0: number; v1: number }): void {
-  placer.classroom(room);
 }
 
 const rectOf = ([ua, va]: P2, [ub, vb]: P2) => ({ u0: Math.min(ua, ub), u1: Math.max(ua, ub), v0: Math.min(va, vb), v1: Math.max(va, vb) });
@@ -545,12 +749,11 @@ export function drawInterior(plan: InteriorPlan, f: Footprint, batch: StaticBatc
   const T = INSIDE.wall;
   const C = INSIDE.ceiling;
   const Fy = INSIDE.floor;
-  const r = plan.outline;
+  const r = plan.shell;
   const inner = plan.inner;
   const paint = (f.campus ? CAMPUS_PAINT : PAINT)[f.id % (f.campus ? CAMPUS_PAINT.length : PAINT.length)];
   const floor = f.campus ? CAMPUS_FLOOR : FLOORS[f.id % FLOORS.length];
-  const { door } = plan;
-  const H = INSIDE.door.height;
+  const H = Fy + INSIDE.door.height;
   const quad = (p: number[][], n: [number, number, number], color: number) => {
     // Wind the quad so its face points along n, then two triangles.
     const [a, b, c] = p;
@@ -567,36 +770,51 @@ export function drawInterior(plan: InteriorPlan, f: Footprint, batch: StaticBatc
     const [onx, onz] = normalOf(r, i);
     const n: [number, number, number] = [-onx, 0, -onz]; // into the room
     if (i === plan.side) {
-      const d0 = [door.ax - door.nx * T, door.az - door.nz * T];
-      const d1 = [door.bx - door.nx * T, door.bz - door.nz * T];
-      wallQuad(ax, az, d0[0], d0[1], Fy, C, n, paint);
-      wallQuad(d1[0], d1[1], bx, bz, Fy, C, n, paint);
-      wallQuad(d0[0], d0[1], d1[0], d1[1], H, C, n, paint);
-      // Reveals: the two jambs and the underside of the lintel, in the outside wall's thickness.
-      const [tx, tz] = [(door.bx - door.ax) / door.width, (door.bz - door.az) / door.width];
-      quad([[door.ax, Fy, door.az], [d0[0], Fy, d0[1]], [d0[0], H, d0[1]], [door.ax, H, door.az]], [tx, 0, tz], paint);
-      quad([[door.bx, Fy, door.bz], [d1[0], Fy, d1[1]], [d1[0], H, d1[1]], [door.bx, H, door.bz]], [-tx, 0, -tz], paint);
-      quad([[door.ax, H, door.az], [door.bx, H, door.bz], [d1[0], H, d1[1]], [d0[0], H, d0[1]]], [0, -1, 0], paint);
-      quad([[door.ax, Fy, door.az], [door.bx, Fy, door.bz], [d1[0], Fy, d1[1]], [d0[0], Fy, d0[1]]], [0, 1, 0], floor); // threshold
-      // The door stands open, folded back against the inside wall (two leaves on a double door).
-      const leaves = f.campus ? [[d0, -1, door.width / 2], [d1, 1, door.width / 2]] : [[d0, -1, door.width]];
-      for (const [p, sgn, w] of leaves as [number[], number, number][]) {
-        const [ex, ez] = [p[0] + sgn * tx * (w / 2 + 0.03) - door.nx * 0.04, p[1] + sgn * tz * (w / 2 + 0.03) - door.nz * 0.04];
-        batch.placed(UNIT_BOX, { x: ex, z: ez, y: Fy, rotY: alongYaw(tx, tz), scale: [w, H - 0.05, 0.04] }, 0x5a3d2a);
+      // The wall with the openings: the stretches between them, then over and round each one. A modern building's
+      // shopfront is glass (modern.ts), so the inside face is left off where it is.
+      const len = Math.hypot(r[j] - r[i], r[j + 1] - r[i + 1]);
+      const [tx, tz] = [(r[j] - r[i]) / len, (r[j + 1] - r[i + 1]) / len];
+      const outAt = (t: number) => [r[i] + tx * t, r[i + 1] + tz * t];
+      const inAt = (t: number) => [r[i] + tx * t - onx * T, r[i + 1] + tz * t - onz * T];
+      const glass = f.glass ?? [];
+      for (const [p0, p1] of solidPieces([...plan.openings, ...glass].sort((x, y) => x[0] - y[0]), len)) {
+        const a = p0 === 0 ? [ax, az] : inAt(p0);
+        const b = p1 === len ? [bx, bz] : inAt(p1);
+        wallQuad(a[0], a[1], b[0], b[1], Fy, C, n, paint);
+      }
+      for (const [o0, o1] of plan.openings) {
+        const [q0, q1, d0, d1] = [outAt(o0), outAt(o1), inAt(o0), inAt(o1)];
+        if (f.facade) continue; // glass doors and transom (modern.ts)
+        wallQuad(d0[0], d0[1], d1[0], d1[1], H, C, n, paint);
+        // Reveals: the two jambs and the underside of the lintel, in the outside wall's thickness; the threshold.
+        quad([[q0[0], Fy, q0[1]], [d0[0], Fy, d0[1]], [d0[0], H, d0[1]], [q0[0], H, q0[1]]], [tx, 0, tz], paint);
+        quad([[q1[0], Fy, q1[1]], [d1[0], Fy, d1[1]], [d1[0], H, d1[1]], [q1[0], H, q1[1]]], [-tx, 0, -tz], paint);
+        quad([[q0[0], H, q0[1]], [q1[0], H, q1[1]], [d1[0], H, d1[1]], [d0[0], H, d0[1]]], [0, -1, 0], paint);
+        quad([[q0[0], Fy, q0[1]], [q1[0], Fy, q1[1]], [d1[0], Fy, d1[1]], [d0[0], Fy, d0[1]]], [0, 1, 0], floor);
+        // The door stands open, folded back against the inside wall (two leaves on a double door). Off a corridor
+        // the doorways stand open: a leaf folded back could reach through the partition next to it.
+        if (plan.corridor) continue;
+        const w = o1 - o0;
+        const leaves = f.campus ? [[d0, -1, w / 2], [d1, 1, w / 2]] : [[d0, -1, w]];
+        for (const [p, sgn, lw] of leaves as [number[], number, number][]) {
+          const [ex, ez] = [p[0] + sgn * tx * (lw / 2 + 0.03) - onx * 0.04, p[1] + sgn * tz * (lw / 2 + 0.03) - onz * 0.04];
+          batch.placed(UNIT_BOX, { x: ex, z: ez, y: Fy, rotY: alongYaw(tx, tz), scale: [lw, INSIDE.door.height - 0.05, 0.04] }, 0x5a3d2a);
+        }
       }
     } else {
       wallQuad(ax, az, bx, bz, Fy, C, n, paint);
     }
     // Painted windows on the inside, where the outside has them on the ground floor: daylight colour.
-    const len = Math.hypot(r[(i + 2) % r.length] - r[i], r[(i + 3) % r.length] - r[i + 1]);
+    const len = Math.hypot(r[j] - r[i], r[j + 1] - r[i + 1]);
     const count = Math.floor((len - 1.2) / 3);
     const ilen = Math.hypot(bx - ax, bz - az);
     for (let k = 0; k < count; k++) {
       const t = ((k + 0.5) / count) * ilen;
-      if (i === plan.side && Math.abs(t - ilen / 2) < 1.8) continue;
+      if (i === plan.side && plan.openings.some(([o0, o1]) => t + 0.6 > o0 - 0.4 && t - 0.6 < o1 + 0.4)) continue;
+      if (i === plan.side && f.facade) continue; // the shopfront: the windows are its glass
       const [tx, tz] = [(bx - ax) / ilen, (bz - az) / ilen];
       const [cx, cz] = [ax + tx * t - onx * 0.02, az + tz * t - onz * 0.02];
-      wallQuad(cx - tx * 0.6, cz - tz * 0.6, cx + tx * 0.6, cz + tz * 0.6, 0.95, 2.25, n, 0xcfe1ec);
+      wallQuad(cx - tx * 0.6, cz - tz * 0.6, cx + tx * 0.6, cz + tz * 0.6, WINDOW.sill, WINDOW.sill + WINDOW.height, n, 0xcfe1ec);
     }
   }
   // Floor and ceiling over the inside outline.

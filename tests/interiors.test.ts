@@ -7,6 +7,8 @@ import { buildWorld } from '../src/world.ts';
 import { moveWithCollision } from '../src/collision.ts';
 import { pointInRing } from '../src/walls.ts';
 import { INSIDE, type InteriorPlan } from '../src/scene/interiors.ts';
+import { SHOP_INTERIORS } from '../src/scene/shops.ts';
+import { CORRIDOR, PLINTH, PORCH } from '../src/scene/entrances.ts';
 import { GROWTH } from '../src/scene/grass.ts';
 
 const R = 0.35;
@@ -35,6 +37,26 @@ const doorPoints = (p: InteriorPlan) => {
 test('most buildings in the walkable world can be walked into', () => {
   assert.ok(plans.length >= 200, `only ${plans.length} buildings with an inside`);
   assert.ok(plans.filter((p) => p.door.width > 1.5).length >= 30, 'campus blocks have double doors');
+});
+
+test('each roadside shop can be walked in through its doorway to the counter and back out', () => {
+  assert.equal(SHOP_INTERIORS.length, 3, 'three staffed shop bays');
+  for (const shop of SHOP_INTERIORS) {
+    const doorZ = shop.door.z - shop.door.width * 0.35;
+    const outside: [number, number] = [shop.approach.x, doorZ];
+    const inside: [number, number] = [shop.front - 0.6, doorZ];
+    const aisle: [number, number] = [shop.stand.x, doorZ];
+    const counter: [number, number] = [shop.stand.x, shop.stand.z];
+    for (const p of [outside, inside, aisle, counter]) {
+      assert.ok(!blocked(...p), `shop ${shop.bay} route point ${p[0].toFixed(2)},${p[1].toFixed(2)} is blocked`);
+      assert.ok(world.indoors(p[0], p[1]) !== null || p === outside, `shop ${shop.bay} route leaves the indoors`);
+    }
+    for (const [from, to] of [[outside, inside], [inside, aisle], [aisle, counter], [counter, aisle], [aisle, inside], [inside, outside]] as const) {
+      assert.ok(walk(from, to), `shop ${shop.bay} cannot walk ${from.join(',')} → ${to.join(',')}`);
+    }
+    assert.ok(Math.hypot(shop.approach.x - shop.stand.x, shop.approach.z - shop.stand.z) < 5,
+      `shop ${shop.bay} counter is too far from its trade approach`);
+  }
 });
 
 test('every door can be walked through, from the street into the building', () => {
@@ -146,7 +168,49 @@ test('indoors() knows inside from out, with the ceiling height', () => {
 test('there are places to sit indoors: sofas, dining chairs, beds, desks and classroom benches', () => {
   const indoor = world.seats.filter((s) => world.indoors(s.x, s.z));
   assert.ok(indoor.length >= 300, `only ${indoor.length} seats indoors`);
-  for (const s of indoor) assert.ok(s.y < INSIDE.ceiling - 1.5, `seat at (${s.x}, ${s.z}) is up at ${s.y}`);
+  // Under its own room's ceiling with room to sit up (the auditorium's rows climb to its top floor).
+  for (const s of indoor) assert.ok(s.y < (world.indoors(s.x, s.z)?.ceiling ?? INSIDE.ceiling) - 1.5, `seat at (${s.x}, ${s.z}) is up at ${s.y}`);
+});
+
+test('every building stands on a plinth: its floor, and the landing outside its door, a step or two up', () => {
+  const near = (y: number, want: number) => Math.abs(y - want) < 0.02;
+  let landings = 0;
+  let onLanding = 0;
+  let onStep = 0;
+  for (const p of plans) {
+    const { into } = doorPoints(p);
+    assert.ok(near(world.ground(...into), INSIDE.floor), `building ${p.id}: the floor inside the door is at ${world.ground(...into)}`);
+    if (!p.porch?.landing) continue;
+    landings++;
+    // The middles of the landing and of the step (the ground grid is in half-metre squares, so a sample near an
+    // edge can read the next height: most must read their own).
+    const deep = Math.hypot(p.porch.landing[6] - p.porch.landing[0], p.porch.landing[7] - p.porch.landing[1]);
+    const [mx, mz] = [(p.door.ax + p.door.bx) / 2, (p.door.az + p.door.bz) / 2];
+    if (near(world.ground(mx + p.door.nx * deep * 0.5, mz + p.door.nz * deep * 0.5), PLINTH)) onLanding++;
+    if (near(world.ground(mx + p.door.nx * (deep + PORCH.tread / 2), mz + p.door.nz * (deep + PORCH.tread / 2)), PORCH.riser)) onStep++;
+  }
+  assert.ok(landings >= 150, `only ${landings} doors have a landing`);
+  assert.ok(onLanding >= landings * 0.9, `${onLanding} of ${landings} landings stand at the plinth`);
+  assert.ok(onStep >= landings * 0.6, `${onStep} of ${landings} steps read under a foot`);
+});
+
+test('campus blocks have an open corridor along the front, on columns, with a door off it into every room', () => {
+  const blocks = plans.filter((p) => p.corridor);
+  assert.ok(blocks.length >= 10, `only ${blocks.length} blocks with a corridor`);
+  for (const p of blocks) {
+    const c = p.corridor!;
+    const len = Math.hypot(c.bx - c.ax, c.bz - c.az);
+    const [tx, tz] = [(c.bx - c.ax) / len, (c.bz - c.az) / len];
+    const at = (t: number, o: number): [number, number] => [c.ax + tx * t + c.nx * o, c.az + tz * t + c.nz * o];
+    // Along it from end to end, on its floor, past the columns.
+    const [a, b] = [at(0.6, -c.depth / 2), at(len - 0.6, -c.depth / 2)];
+    assert.ok(walk(a, b), `building ${p.id}: can't walk along the corridor`);
+    assert.ok(Math.abs(world.ground(...at(len / 2, -c.depth / 2)) - PLINTH) < 0.02, `building ${p.id}: the corridor floor isn't at the plinth`);
+    // In from either end, up its end steps.
+    assert.ok(walk(at(-1.0, -c.depth / 2), a), `building ${p.id}: can't walk into the corridor from its end`);
+    for (const k of [0, c.columns.length - 1]) assert.ok(blocked(...at(c.columns[k], -CORRIDOR.column / 2)), `building ${p.id}: column ${k} isn't solid`);
+    assert.ok(p.openings.length >= p.rooms.length - 1, `building ${p.id}: ${p.rooms.length - 1} rooms but ${p.openings.length} doors`);
+  }
 });
 
 test('no grass grows on the floors indoors, right up to the walls', () => {

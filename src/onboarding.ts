@@ -31,7 +31,7 @@ export function tutorialSteps(touch: boolean): Step[] {
         { id: 'look', title: 'Look around', how: 'Click the game, then move the mouse (or [Q] [E])' },
         { id: 'move', title: 'Walk', how: '[W] [A] [S] [D] to move' },
         { id: 'sprint', title: 'Sprint', how: 'Hold [Shift] while you move' },
-        { id: 'map', title: 'Check the map', how: '[M] opens and closes the map' },
+        { id: 'map', title: 'Check the map', how: 'Click the map (top left) to make it bigger; [M] hides it' },
         { id: 'wave', title: 'Say hi', how: '[G] waves, [1]–[6] are emotes' },
         { id: 'sit', title: 'Take a seat', how: 'Walk up to a bench or chair and press [F]' },
       ];
@@ -182,6 +182,25 @@ export function writeOnboard(storage: StorageLike | null, state: OnboardState): 
 export function titleChoices(save: SaveData | null, state: OnboardState): ('start' | 'continue' | 'new')[] {
   return save && state.created ? ['continue', 'new'] : ['start'];
 }
+
+// ---- what each choice leads to -------------------------------------------------------------------------------------
+
+export type Stage = 'create' | 'welcome' | 'tutorial';
+
+/**
+ * The screens after the title: Start and New game make a character and say welcome; the controls tutorial runs
+ * until it has been done (or skipped) once. Continue goes straight back in, into the tutorial if they left mid-way.
+ */
+export function stagesFor(choice: 'start' | 'continue' | 'new', state: OnboardState): Stage[] {
+  const tutorial: Stage[] = state.tutorial === 'todo' ? ['tutorial'] : [];
+  return choice === 'continue' ? tutorial : ['create', 'welcome', ...tutorial];
+}
+
+/**
+ * The bodies the character creator offers (network/identity.ts AVATAR_OPTIONS indices), women and men in turn: the
+ * students. The staff and trades looks stay in the profile panel (N).
+ */
+export const CREATOR_AVATARS: readonly number[] = [9, 0, 10, 7, 11, 1, 8, 3, 12];
 
 // ---- the way to a seat ---------------------------------------------------------------------------------------------
 
