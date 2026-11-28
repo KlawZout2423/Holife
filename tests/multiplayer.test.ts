@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { WebSocket } from 'ws';
 import { createMultiplayerServer } from '../server/server.ts';
 import { cleanName, cleanState, cleanText, cleanModelIndex, cleanLook, MAX_MESSAGE_BYTES, MAX_NAME, type ServerMessage } from '../src/network/protocol.ts';
+import { resolveServerUrl, DEFAULT_PRODUCTION_SERVER } from '../src/network/client.ts';
 
 /**
  * A test client that records every message from the moment it is created, so nothing sent before a test starts
@@ -212,4 +213,15 @@ test("a player's look (outfits.ts code) passes the server only in its own short 
   for (const bad of [null, 7, '', 'red', '1.2.3', '1.2.3.4', '100.1.1.1', '1.1.1.1<script>', ' 1.1.1.1', {}]) {
     assert.equal(cleanLook(bad), null, String(bad));
   }
+});
+
+test('server URL selection priority: explicit url, env var, or production fallback', () => {
+  // Explicit URL takes highest precedence
+  assert.equal(resolveServerUrl('ws://my-custom-server:8080/ws'), 'ws://my-custom-server:8080/ws');
+  assert.equal(resolveServerUrl('wss://custom.domain.com/ws'), 'wss://custom.domain.com/ws');
+
+  // Without explicit URL or env, falls back to default Render production URL in non-dev environment
+  assert.equal(DEFAULT_PRODUCTION_SERVER, 'wss://holife.onrender.com/ws');
+  assert.equal(resolveServerUrl(), 'wss://holife.onrender.com/ws');
+  assert.equal(resolveServerUrl(undefined), 'wss://holife.onrender.com/ws');
 });

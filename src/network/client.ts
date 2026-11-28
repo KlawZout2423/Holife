@@ -4,6 +4,32 @@ import { RemotePlayer } from './remotePlayer.ts';
 import type { PlayerProfile } from './identity.ts';
 import type { SocialClientMessage, SocialServerMessage } from './socialProtocol.ts';
 
+export const DEFAULT_PRODUCTION_SERVER = 'wss://holife.onrender.com/ws';
+
+/**
+ * Resolves the WebSocket URL for multiplayer:
+ * 1. Explicit `?server=...` URL or options.url, when supplied.
+ * 2. `import.meta.env.VITE_MULTIPLAYER_URL`, when configured.
+ * 3. Local development server (/ws), when running under Vite dev mode.
+ * 4. Default production fallback: `wss://holife.onrender.com/ws`.
+ */
+export function resolveServerUrl(explicitUrl?: string): string {
+  if (explicitUrl) return explicitUrl;
+
+  const envUrl = typeof import.meta !== 'undefined' ? import.meta.env?.VITE_MULTIPLAYER_URL : undefined;
+  if (envUrl) return envUrl;
+
+  const isDev = typeof import.meta !== 'undefined' ? Boolean(import.meta.env?.DEV) : false;
+  if (isDev) {
+    const isHttps = typeof window !== 'undefined' && window.location.protocol === 'https:';
+    const proto = isHttps ? 'wss:' : 'ws:';
+    const host = typeof window !== 'undefined' ? window.location.host : 'localhost:5173';
+    return `${proto}//${host}/ws`;
+  }
+
+  return DEFAULT_PRODUCTION_SERVER;
+}
+
 export interface NetworkClientOptions {
   scene: THREE.Scene;
   profile?: PlayerProfile;
@@ -45,14 +71,7 @@ export class NetworkClient {
     this.onChat = options.onChat;
 
     // Default URL calculation
-    if (options.url) {
-      this.url = options.url;
-    } else {
-      const isHttps = typeof window !== 'undefined' && window.location.protocol === 'https:';
-      const proto = isHttps ? 'wss:' : 'ws:';
-      const host = typeof window !== 'undefined' ? window.location.host : 'localhost:5173';
-      this.url = `${proto}//${host}/ws`;
-    }
+    this.url = resolveServerUrl(options.url);
 
     this.connect();
   }
