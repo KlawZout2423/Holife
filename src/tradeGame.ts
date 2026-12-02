@@ -1,5 +1,5 @@
-// Buying from the roadside vendors (trade.ts): on foot by an open stall, B opens what it sells; 1-9 (or a tap) buys,
-// B or Escape closes. Each stall keeps its own stock through the day. What you buy goes in your bag (for now kept
+// Buying from the roadside vendors (trade.ts): on foot by an open stall, B (or a tap on the box) opens what it sells;
+// 1-9 (or a tap) buys, B, Escape or another tap on the box closes. Each stall keeps its own stock through the day. What you buy goes in your bag (for now kept
 // only while you play).
 import type { Stall } from './scene/market.ts';
 import { GOODS, isOpen, Stock } from './trade.ts';
@@ -34,8 +34,16 @@ export function createTrade(o: { stalls: readonly Stall[]; wallet: { spend(p: nu
   let prev = -1;
   let open: Stall | null = null;
   const box = document.createElement('div');
-  box.style.cssText = 'position:fixed;left:50%;bottom:120px;transform:translateX(-50%);max-width:92vw;padding:10px 14px;border-radius:10px;background:rgba(20,20,24,.85);color:#fff;font:15px system-ui;z-index:29;display:none';
+  box.id = 'ho-stall';
+  box.style.cssText = 'position:fixed;left:50%;bottom:120px;transform:translateX(-50%);max-width:92vw;max-height:70vh;overflow-y:auto;padding:10px 14px;border-radius:10px;background:rgba(20,20,24,.85);color:#fff;font:15px system-ui;z-index:29;display:none;cursor:pointer';
   document.body.appendChild(box);
+  // A phone has no B key: the box itself opens and closes the list (its goods are buttons of their own).
+  const touch = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
+  let nearNow: Stall | null = null;
+  box.addEventListener('click', (e) => {
+    if ((e.target as HTMLElement).closest('button') || !nearNow || !isOpen(nearNow.kind, hoursNow)) return;
+    open = open ? null : nearNow;
+  });
   let shown = '';
   let hoursNow = 0;
   const stockOf = (s: Stall) => {
@@ -98,12 +106,14 @@ export function createTrade(o: { stalls: readonly Stall[]; wallet: { spend(p: nu
           if (d < best) [best, near] = [d, s];
         }
       }
+      nearNow = near;
       if (open && open !== near) open = null;
       if (near && wasPressed('KeyB')) open = open ? null : near;
       if (!near) return draw('', null);
       const title = STALL_NAMES[near.kind];
       if (!isOpen(near.kind, hours)) return draw(`The ${title} is closed now.`, null);
-      draw(open ? `<b>${title}</b> · <kbd>1</kbd>-<kbd>9</kbd> buy · <kbd>B</kbd> close<span data-menu></span>` : `<kbd>B</kbd> buy at the ${title}`, near);
+      if (touch) draw(open ? `<b>${title}</b> · tap to buy · tap here to close<span data-menu></span>` : `🛒 Tap to buy at the ${title}`, near);
+      else draw(open ? `<b>${title}</b> · <kbd>1</kbd>-<kbd>9</kbd> buy · <kbd>B</kbd> close<span data-menu></span>` : `<kbd>B</kbd> buy at the ${title}`, near);
     },
   };
 }

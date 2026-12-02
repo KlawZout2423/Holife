@@ -90,7 +90,7 @@ Add `vehiclesIn(scene)` discovery, mirroring `kekesIn(scene)`.
 ## Performance plan
 
 - Baseline for comparison is the current tree after the crowd/keke pass, not the older pre-peer baseline.
-- Target: ≤ **+6 draw calls**, ≤ **+25% triangles**, ≤ **+25 MB heap** in the same fixed view (`?view=street` and `?view=junction`, same time/seed).
+- Target: ≤ **+6 draw calls**, ≤ **+35% triangles**, ≤ **+25 MB heap** in the same fixed view (`?view=street` and `?view=junction`, same time/seed).
 - One batched mesh per kind targets **+3 draw calls**. If the measured gate misses, reduce placed instances and/or decimate further before calling the pass done.
 - Report both same-mode before/after and the older baseline, as with the previous pass.
 

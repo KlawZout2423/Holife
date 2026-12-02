@@ -116,7 +116,7 @@ PLAN = {
         # its doors are cut from the one mesh along the real shut lines: behind the front wheel arch (z 0.78) to the
         # carbon side blade (-0.36), sill (0.2) to the frameless window's top (1.08); glass only where it faces out
         door_region=dict(outer=0.55, z=(-0.36, 0.78), y=(0.2, 1.08), sides=(1, -1)),  # glTF z: the part of the body that is solid from inside too (cabin_inside)
-        budget=dict(body=36000, cabin=4000, wheel=2000, door=2000),
+        budget=dict(body=45000, cabin=5000, wheel=2500, door=2500),
     ),
     "gt500": dict(
         source="upload.fbx", scale=1.0, wheelbase=2.72,
@@ -149,7 +149,7 @@ PLAN = {
         lens_below=0.82,
         lens_ends=0.45,
         cabin_box=(-1.0, 0.95),
-        budget=dict(body=40000, cabin=6000, wheel=3000, door=2500),
+        budget=dict(body=50000, cabin=7500, wheel=3750, door=3125),
     ),
     "bus": dict(
         source="bus_byjoao3DModels.fbx", scale=1.0,
@@ -196,14 +196,14 @@ PLAN = {
 # measured on 2026-11-27 from the models' upward cushion faces and steering wheels (the "cushion" lines in the log;
 # tools/.cache/cars/ has the probe). All three are left-hand drive, as cars in Ghana are: the steering wheels are on
 # the left (+x). The R8 is a two-seater (its engine is behind the seats). The bus is a high-floor coach: its aisle
-# floor is 1.30 m up, the passenger cushions 1.60 m, the driver's 1.40 m.
+# floor is 1.30 m up, the passenger cushions 1.60 m, the driver's seat marker 1.48 m (set with the eye and grips).
 SEATS = {
     # the sports cars' cushions are deep buckets: the measured faces include the bolsters, so the seat is set into the
     # bucket, low enough that an upright sitter's head stays under the roof (the body ducks the rest, character.ts)
     "r8": [("seat_driver", 0.35, 0.3, -0.02), ("seat_passenger_0", -0.35, 0.3, -0.02)],
     "gt500": [("seat_driver", 0.41, 0.36, 0.06), ("seat_passenger_0", -0.41, 0.36, 0.06),
               ("seat_passenger_1", 0.33, 0.57, -0.55), ("seat_passenger_2", -0.33, 0.57, -0.55)],
-    "bus": [("seat_driver", 0.62, 1.4, 3.3)] +
+    "bus": [("seat_driver", 0.62, 1.48, 3.38)] +
            [(f"seat_passenger_{i}", x, 1.6, z)
             for i, (x, z) in enumerate((x, z) for z in (2.4, 1.4, 0.4, -0.6) for x in (0.6, -0.6))],
 }

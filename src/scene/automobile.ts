@@ -31,10 +31,11 @@ import { shadeFill } from './buildings.ts';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { OPENING_CELLS, openingsMaterial, type DoorKind, type WindowKind } from './openings.ts';
 import { DRUM, plasticChairGeometry, StaticBatch, UNIT_BOX } from './props.ts';
+import { RealProps } from './realProps.ts';
 import { buildCars, CAR_SIZE, type CarSpot } from './cars.ts';
 
 /** [osm] The quarter's frame: the outlines' long sides run this far (radians) off the scene's z axis. */
-const PHI = 0.047;
+export const PHI = 0.047;
 const ORIGIN = { x: -30, z: -240 };
 const COS = Math.cos(PHI);
 const SIN = Math.sin(PHI);
@@ -848,6 +849,22 @@ function workshops(scene: THREE.Scene, q: Quarter): void {
   q.post(3.9, -22.6, 0.7, 1.0);
 }
 
+/**
+ * The user's 27–28 November workshop models: a covered car in the yard, a chain-link bay at its far end, and the rim,
+ * airduct and rat in the sheds where those things belong. All are visual baked props: no outline, collider, gate or
+ * road changes. Positions are in the quarter's own frame (`quarterToWorld`), away from the gate and the mapped roads.
+ */
+function addNewAutoProps(scene: THREE.Scene): void {
+  const p = new RealProps();
+  const at = (lx: number, lz: number) => quarterToWorld(lx, lz);
+  p.add('coveredCar', { ...at(4, -30), y: 0, rotY: NOSE.road });
+  p.add('fence', { ...at(6, -21), y: 0, rotY: NOSE.road + Math.PI / 2 });
+  p.add('rim', { ...at(-17.2, -6.5), y: 0, rotY: NOSE.west });
+  p.add('airduct', { ...at(4.6, -10.5), y: 0, rotY: NOSE.road });
+  p.add('rat', { ...at(-18.8, -34.4), y: 0.02, rotY: NOSE.road });
+  p.addTo(scene, 'automobile quarter props', 110, 'workshop');
+}
+
 /** Builds the quarter into the scene (world.ts, after the campus and before the OSM buildings). */
 export function buildAutoQuarter(scene: THREE.Scene): void {
   const q = new Quarter();
@@ -860,6 +877,7 @@ export function buildAutoQuarter(scene: THREE.Scene): void {
   taxiRank(q);
   westWall(scene, q);
   workshops(scene, q);
+  addNewAutoProps(scene);
   buildOctagon(scene); // octagon.ts: the Octagon across the road, rebuilt from its photos
   scene.add(q.walls.mesh('automobile quarter', plasterMaterial(0xffffff, 1, true)));
   const soffitMat = lambert({ color: 0xe6e1d6 });

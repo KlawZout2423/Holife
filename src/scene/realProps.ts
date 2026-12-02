@@ -1,20 +1,26 @@
 // Real props from Poly Haven (CC0), each one a thing really there in Ho (tools/fetch_models.py says what and why):
 // plastic chairs, yellow water gallons, enamel pots, gas cylinders, drinks crates, wooden stools, and baskets
-// and basins of onions, sweet potatoes, citrus and avocados. Things no library has are made in Blender
-// (tools/blender/ghana_models.py): the coal pot, the polytank, tomatoes, scotch bonnets, garden eggs and yam. tools/blender/build_props.py
-// cuts them down (60 to 900 triangles each) and gives them one colour atlas, so however many there are they bake
-// into a few chunked meshes: one draw call per 48 m square near the camera, nothing from further off.
+// and basins of onions, sweet potatoes, citrus and avocados. The user's 27–28 November downloads join them as the
+// second crate, shop shutter, exercise books, wheel rim, covered car, airduct, rat, magazines and cushions. Things
+// no library has are made in Blender (tools/blender/ghana_models.py): the coal pot, the polytank, tomatoes, scotch
+// bonnets, garden eggs and yam. tools/blender/build_props.py cuts them down (60 to 900 triangles each) and gives
+// them one colour atlas, so however many there are they bake into a few chunked meshes: one draw call per 48 m
+// square near the camera, nothing from further off.
 // Builders say where things go while the town is built; the models arrive later and are baked in then. Collision
 // and seats stay with the builders (invisible boxes), so the Node tests and a slow download change nothing.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { lambert } from './kit.ts';
+import { registerScopedEnvironment, type ScopedEnvironment } from './scopedEnvironments.ts';
 import { ChunkedBatch } from './props.ts';
 
 export type PropName =
   | 'chair' | 'gallon' | 'pot' | 'gas' | 'crate' | 'stool' | 'basket'
   | 'onion' | 'sweetPotato' | 'citrus' | 'avocado'
-  | 'coalPot' | 'polytank' | 'tomato' | 'pepper' | 'gardenEgg' | 'yam';
+  | 'coalPot' | 'polytank' | 'tomato' | 'pepper' | 'gardenEgg' | 'yam'
+  // The user's 27–28 November downloads; sizes are build_props.py's measured report, not guesses.
+  | 'crate2' | 'shutter' | 'binder' | 'rim' | 'coveredCar' | 'airduct'
+  | 'rat' | 'bookHardcover' | 'bookSoftcover' | 'magazine' | 'pillows' | 'fence';
 
 /**
  * Each prop's mesh in props.glb, its real size (x across, y up, z deep, metres) and the turn that makes it face
@@ -39,9 +45,28 @@ export const PROP_MODELS: Record<PropName, { mesh: string; size: [number, number
   pepper: { mesh: 'pepper', size: [0.049, 0.047, 0.046] }, // yellow-orange scotch bonnet; tint red for red ones
   gardenEgg: { mesh: 'garden_egg', size: [0.052, 0.062, 0.049] },
   yam: { mesh: 'yam', size: [0.42, 0.114, 0.119] }, // lying along x
+  // [measured] tools/.cache/polyhaven_27_28/props-report.json. The fence carries the atlas's only cut-out alpha.
+  crate2: { mesh: 'crate2', size: [0.505, 0.2528, 0.405] },
+  shutter: { mesh: 'shutter', size: [2.1, 1.8507, 0.3001] },
+  binder: { mesh: 'binder', size: [0.3656, 0.0181, 0.199] },
+  rim: { mesh: 'rim', size: [0.3355, 0.3362, 0.118] },
+  coveredCar: { mesh: 'coveredCar', size: [1.7736, 1.4296, 4.356] },
+  airduct: { mesh: 'airduct', size: [1.851, 0.7555, 0.8509] },
+  rat: { mesh: 'rat', size: [0.0314, 0.0337, 0.1485] },
+  bookHardcover: { mesh: 'bookHardcover', size: [0.0419, 0.2276, 0.1538] },
+  bookSoftcover: { mesh: 'bookSoftcover', size: [0.0372, 0.2232, 0.1485] },
+  magazine: { mesh: 'magazine', size: [0.0079, 0.2699, 0.2105] },
+  pillows: { mesh: 'pillows', size: [0.9374, 0.4541, 0.4514] },
+  fence: { mesh: 'fence', size: [4.0384, 2.5208, 1.1007] },
 };
 
-const MODELS = { url: 'models/props.glb', atlas: 'models/props-atlas.jpg' };
+/** The 12 models from the user's 27–28 November downloads, for the asset ledger and its tests. */
+export const NEW_27_28_PROPS = [
+  'crate2', 'shutter', 'binder', 'rim', 'coveredCar', 'airduct',
+  'rat', 'bookHardcover', 'bookSoftcover', 'magazine', 'pillows', 'fence',
+] as const satisfies readonly PropName[];
+
+const MODELS = { url: 'models/props.glb', atlas: 'models/props-atlas.png' };
 
 export interface PropPlacement {
   x: number;
@@ -75,7 +100,7 @@ export class RealProps {
   }
 
   /** Loads the models and the atlas, then adds the props to the scene in chunks hidden beyond `hideBeyond` m. */
-  addTo(scene: THREE.Scene, name: string, hideBeyond = 110): void {
+  addTo(scene: THREE.Scene, name: string, hideBeyond = 110, env?: ScopedEnvironment): void {
     // The placements ride on an empty object, so the tests can see them without the models.
     const holder = new THREE.Object3D();
     holder.name = `${name} (placements)`;
@@ -86,7 +111,11 @@ export class RealProps {
     atlas.colorSpace = THREE.SRGBColorSpace;
     atlas.flipY = false; // glTF UVs
     atlas.anisotropy = 4;
-    const material = lambert({ vertexColors: true, map: atlas });
+    // The PNG keeps the chain-link's cut-out alpha; every other atlas cell is opaque. Groups in the workshop or
+    // garden courtyards take their own small HDRI instead of the global sky; everything else stays cheap Lambert.
+    const material = env
+      ? registerScopedEnvironment(new THREE.MeshStandardMaterial({ vertexColors: true, map: atlas, alphaTest: 0.5, roughness: 0.82, metalness: 0.06, envMapIntensity: 0.35 }), env)
+      : lambert({ vertexColors: true, map: atlas, alphaTest: 0.5 });
     new GLTFLoader().load(
       MODELS.url,
       (gltf) => {

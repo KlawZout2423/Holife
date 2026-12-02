@@ -199,15 +199,15 @@ export function drawBlock(sink: QuadSink, r: readonly number[], y0: number, y1: 
 export const ENTRANCE_COLORS = { landing: 0xb7b1a5, step: 0xa59f93, terrazzo: 0xbdb6a8, soffit: 0xe9e5dc };
 
 /** The landing, step, canopy and columns outside one door. `wall` is the building's paint. */
-export function drawPorch(sink: QuadSink, p: Porch, wall: number): void {
+export function drawPorch(sink: QuadSink, p: Porch, wall: number, padY = 0, baseY = 0, floorSink: QuadSink = sink): void {
   const C = ENTRANCE_COLORS;
   // strip() rings start along the wall line, so side 0 is the one against the wall.
-  if (p.landing) drawBlock(sink, p.landing, 0, PLINTH, C.landing, { top: C.landing, skip: 0 });
-  drawBlock(sink, p.step, 0, PORCH.riser, C.step, { top: C.step, skip: 0 });
-  if (p.canopy) drawBlock(sink, p.canopy, p.canopyY, p.canopyY + PORCH.canopy.thick, wall, { top: C.landing, bottom: C.soffit, skip: 0 });
+  if (p.landing) drawBlock(floorSink, p.landing, baseY, padY + PLINTH, C.landing, { top: C.landing, skip: 0 });
+  drawBlock(floorSink, p.step, baseY, padY + PORCH.riser, C.step, { top: C.step, skip: 0 });
+  if (p.canopy) drawBlock(sink, p.canopy, padY + p.canopyY, padY + p.canopyY + PORCH.canopy.thick, wall, { top: C.landing, bottom: C.soffit, skip: 0 });
   const t: P2 = p.landing ? [p.landing[2] - p.landing[0], p.landing[3] - p.landing[1]] : [1, 0];
   const tl = Math.hypot(t[0], t[1]) || 1;
-  for (const [x, z] of p.columns) drawBlock(sink, squareAt(x, z, [t[0] / tl, t[1] / tl], PORCH.column), PLINTH, p.canopyY, wall);
+  for (const [x, z] of p.columns) drawBlock(sink, squareAt(x, z, [t[0] / tl, t[1] / tl], PORCH.column), padY + PLINTH, padY + p.canopyY, wall);
 }
 
 /**
@@ -239,14 +239,14 @@ export function drawCorridor(sink: QuadSink, c: Corridor, levels: number, height
 }
 
 /** A darker band round the foot of the walls, the height of the plinth: ring `r`, `wall` the paint. */
-export function drawPlinthBand(sink: QuadSink, r: readonly number[], wall: number, normalOf: (i: number) => [number, number]): void {
+export function drawPlinthBand(sink: QuadSink, r: readonly number[], wall: number, normalOf: (i: number) => [number, number], baseY = 0, topY = PLINTH): void {
   const dark = shade(wall, 0.7);
   const out = 0.02;
   for (let i = 0; i < r.length; i += 2) {
     const j = (i + 2) % r.length;
     const [nx, nz] = normalOf(i);
     const [ax, az, bx, bz] = [r[i] + nx * out, r[i + 1] + nz * out, r[j] + nx * out, r[j + 1] + nz * out];
-    sink.quad([ax, 0, az, bx, 0, bz, bx, PLINTH, bz, ax, PLINTH, az], [nx, 0, nz], dark);
+    sink.quad([ax, baseY, az, bx, baseY, bz, bx, topY, bz, ax, topY, az], [nx, 0, nz], dark);
   }
 }
 

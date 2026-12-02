@@ -11,7 +11,9 @@ const CSS = `
 body.ho-onb-busy #ho-minimap-container, body.ho-onb-busy #clock, body.ho-onb-busy #help, body.ho-onb-busy #hint,
 body.ho-onb-busy #profile-badge, body.ho-onb-busy #ho-hud-col, body.ho-onb-busy #prompt, body.ho-onb-busy .ho-stack,
 body.ho-onb-busy #ho-top-col, body.ho-onb-busy #touch-joystick-ring, body.ho-onb-busy #touch-joystick-thumb,
-body.ho-onb-busy #touch-joystick-home, body.ho-onb-busy #touch-sprint { visibility: hidden !important; }
+body.ho-onb-busy #touch-joystick-home, body.ho-onb-busy #touch-sprint, body.ho-onb-busy .ho-round, body.ho-onb-busy .ho-greet,
+body.ho-onb-busy #ho-talk-prompt, body.ho-onb-busy .ho-toasts, body.ho-onb-busy #drive, body.ho-onb-busy #gait,
+body.ho-onb-busy #ho-stall, body.ho-onb-busy #ho-robbery { visibility: hidden !important; }
 #ho-onb { position: fixed; inset: 0; z-index: 150; font: 15px/1.45 system-ui, -apple-system, sans-serif; color: #fff;
   pointer-events: none; }
 #ho-onb > * { pointer-events: auto; }
@@ -58,6 +60,10 @@ body.ho-onb-busy #touch-joystick-home, body.ho-onb-busy #touch-sprint { visibili
 #ho-onb .welcome h2 { margin: 0 0 2px; font-size: 26px; font-weight: 800; }
 #ho-onb .welcome .ewe { font-size: 12px; color: rgba(255, 255, 255, .5); margin-bottom: 12px; }
 #ho-onb .welcome p { margin: 8px 0; color: rgba(255, 255, 255, .85); }
+/* A phone has no N key: there you tap your name. */
+#ho-onb .tap-way { display: none; }
+body.ho-touch #ho-onb .key-way { display: none; }
+body.ho-touch #ho-onb .tap-way { display: inline; }
 #ho-onb .link { background: none !important; padding: 10px 0 0; font-size: 13px !important; color: rgba(255, 255, 255, .55) !important;
   text-decoration: underline; display: block; margin: 0 auto; }
 
@@ -194,7 +200,7 @@ export class OnboardingView {
   creator(draft: CreatorDraft, o: CreatorOptions, change: (d: CreatorDraft) => void, done: (d: CreatorDraft) => void, random: () => CreatorDraft): void {
     this.clear();
     const d = { ...draft };
-    const panel = el('div', 'panel', `<h2>Who are you?</h2><p class="sub">First year at HTU. Pick a name and a look; you can change it later with <kbd>N</kbd>.</p>`);
+    const panel = el('div', 'panel', `<h2>Who are you?</h2><p class="sub">First year at HTU. Pick a name and a look; you can change it later <span class="key-way">with <kbd>N</kbd></span><span class="tap-way">by tapping your name, top right</span>.</p>`);
     panel.appendChild(el('label', '', 'Name'));
     const name = el('input');
     name.maxLength = o.maxName;

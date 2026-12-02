@@ -6,7 +6,7 @@ import type { Motion } from '../driving.ts';
 import type { Carrier } from '../seating.ts';
 import type { RideState } from './protocol.ts';
 
-/** A fleet as rides need it (keke.ts KekeFleet, vehicleFleets.ts VehicleFleet). */
+/** A fleet as rides need it (KekeFleet, VehicleFleet, BikeFleet). */
 export interface RideFleet {
   readonly spots: readonly Carrier[];
   readonly motions: readonly Motion[];
@@ -47,7 +47,7 @@ const EASE = 16;
  */
 export function followRides(
   rides: Iterable<RideState>,
-  fleets: { keke: RideFleet | null; car: RideFleet | null },
+  fleets: { keke: RideFleet | null; car: RideFleet | null; bike: RideFleet | null },
   tyre: (fleet: RideState['fleet'], i: number) => number,
   dt: number,
 ): void {

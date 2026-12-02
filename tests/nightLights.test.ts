@@ -111,3 +111,18 @@ test('a world built for one real night light has just that one, by day and at ni
 test('a lamp of each kind lights as far as it should', () => {
   assert.ok(LAMP_KINDS.street.reach > LAMP_KINDS.shop.reach && LAMP_KINDS.shop.reach > LAMP_KINDS.porch.reach);
 });
+
+test('street lamps come on before the shops, with warm amber light', () => {
+  assert.ok(LAMP_KINDS.street.on[1] <= 0.36, `street lamps finish by ${LAMP_KINDS.street.on[1]} darkness`);
+  assert.ok(LAMP_KINDS.campus.on[1] <= 0.36, `campus lamps finish by ${LAMP_KINDS.campus.on[1]} darkness`);
+  assert.ok(LAMP_KINDS.shop.on[0] > LAMP_KINDS.street.on[1], 'shops follow the street lamps');
+  const c = new THREE.Color(LAMP_KINDS.street.colors[0]);
+  assert.ok(c.r > c.b * 1.3, `street bulbs are amber (r=${c.r.toFixed(3)}, b=${c.b.toFixed(3)})`);
+  assert.ok(
+    LAMP_KINDS.street.on[1] < LAMP_KINDS.shop.on[0] &&
+      LAMP_KINDS.shop.on[0] < LAMP_KINDS.stall.on[0] &&
+      LAMP_KINDS.stall.on[0] < LAMP_KINDS.globe.on[0] &&
+      LAMP_KINDS.globe.on[0] < LAMP_KINDS.porch.on[0],
+    'street, shops, stalls, globes and porches come on one after the other',
+  );
+});

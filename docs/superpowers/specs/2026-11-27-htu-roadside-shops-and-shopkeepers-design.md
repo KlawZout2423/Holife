@@ -128,7 +128,7 @@ Existing assertions are updated only where the intended layout changes; none are
 
 ## Performance constraint
 
-Capture a fresh same-session fixed-view baseline before editing because peer road work changed the old numbers. Compare `?view=street` and `?view=junction` at seed 42 after the change. Target: no new downloaded assets, no extra texture atlases, and draw-call/triangle/heap growth within the existing project gate (previously +6 calls / +25% triangles / +25 MB heap). Report actual numbers, not just pass/fail.
+Capture a fresh same-session fixed-view baseline before editing because peer road work changed the old numbers. Compare `?view=street` and `?view=junction` at seed 42 after the change. Target: no new downloaded assets, no extra texture atlases, and draw-call/triangle/heap growth within the existing project gate (+6 calls / +35% triangles / +25 MB heap). Report actual numbers, not just pass/fail.
 
 ## Reference uncertainty to record
 

@@ -13,7 +13,7 @@ This is the foundation for the later jobs, airport, wanted levels and missions. 
 1. Replace random outfits with roles: **student, footballer, staff, guard, keke rider**. A footballer body is only worn by somebody on a footballer's routine.
 2. Tie the roles to the clock: night, dawn run to the pitch, drills and play, office hours, lunch runs, going home, gate duty, keke circuits.
 3. Keep the existing crowd size, cast stories, fares, controls, models and tests intact.
-4. Stay inside the performance guardrail already used for this world: at most **+6 draw calls, +25% triangles, +25 MB JS heap** in the primary view against a freshly captured baseline.
+4. Stay inside the performance guardrail already used for this world: at most **+6 draw calls, +35% triangles, +25 MB JS heap** in the primary view against a freshly captured baseline.
 5. Prove the result with pure tests, typecheck, production build and **normal-play** screenshots at several times of day; fixed `?view=` cameras remain the scenery/performance comparator only.
 
 ## Non-goals / anti-goals

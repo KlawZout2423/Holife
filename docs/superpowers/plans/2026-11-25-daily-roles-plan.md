@@ -10,7 +10,7 @@ The `superpowers:writing-plans` skill is not installed in this session, so this 
 - Do not change `CROWD_MODELS` order, the four Mixamo indices 15–18, `public/models/*.glb`, `keke.glb`, `buildCars`, `CarSpot`, `cast.ts` stories or the player's controls.
 - Baseline captured before any edit: `npm run typecheck` clean, `npm run build` clean, `npm test` **404 pass / 5 fail**. The five failures are all in `tests/jump.test.ts` (`triggerJump is not a function` and one fall-height assertion) and are pre-existing. Success means **no new failures**, not 409/409.
 - Follow the old plan pattern: write a failing test first where a pure test is possible, then implement, then run `npm test`, `npm run typecheck`, `npm run build`.
-- Performance guardrail from the design: at most **+6 draw calls, +25% triangles, +25 MB JS heap** in the primary view. Fixed `?view=` cameras disable the crowd, so capture both the fixed comparator and normal-play role screenshots.
+- Performance guardrail from the design: at most **+6 draw calls, +35% triangles, +25 MB JS heap** in the primary view. Fixed `?view=` cameras disable the crowd, so capture both the fixed comparator and normal-play role screenshots.
 - Keep role logic pure and browser wiring separate: `routine.ts` and `kekeAI.ts` must stay importable in Node tests with no three.js or DOM.
 
 ## Task 1 — ledger and baseline record

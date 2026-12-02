@@ -125,12 +125,15 @@ export function createLife(opts: {
   cast?: CastGame | null;
   /** The HTU bus line (busLineGame.ts): its runs are offered on the phone, and shown on the missions card. */
   bus?: BusLineGame | null;
+  /** Chapter 01 opening story (firstDayGame.ts): contributes its active objective to the missions card. */
+  firstDay?: { missionRow(): MissionRow | null; onPhoneOpened(): void } | null;
   seed?: number;
   ready?: () => boolean;
 }): LifeGame | null {
   const { scene, world, crowd, minimap, fares } = opts;
   const cast = opts.cast ?? null;
   const bus = opts.bus ?? null;
+  const firstDay = opts.firstDay ?? null;
   let busOffers = 0;
   if (!crowd) return null;
   const venues = lifeVenues(world);
@@ -254,7 +257,10 @@ export function createLife(opts: {
 
   const togglePhone = () => {
     phoneOpen = !phoneOpen;
-    if (phoneOpen && typeof document !== 'undefined' && document.pointerLockElement) document.exitPointerLock();
+    if (phoneOpen) {
+      firstDay?.onPhoneOpened();
+      if (typeof document !== 'undefined' && document.pointerLockElement) document.exitPointerLock();
+    }
   };
 
   view.onAccept = accept;
@@ -504,6 +510,8 @@ export function createLife(opts: {
         rows.push(...c.rows);
         marks.push(...c.marks);
       }
+      const fdRow = firstDay?.missionRow();
+      if (fdRow) rows.unshift(fdRow);
       view.missions(rows, ready ? 'Your phone will buzz with lectures, friends and ride requests. People with 💬 over them want to talk (T).' : 'Your phone is quiet for now.');
       view.phone(phoneOpen, phoneOpen ? phoneSections() : []);
       minimap?.setMarkers(marks, 'life');

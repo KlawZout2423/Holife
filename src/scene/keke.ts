@@ -373,7 +373,7 @@ export class KekeFleet {
     Object.assign(g.right, steered(KEKE.grips.right, m.steer));
     for (const seat of this.seats[i]) followCarrier(seat);
     this.view?.place(i, s, m);
-    this.lights?.place(i, s, this.lamps[i] * (0.55 + 0.45 * this.darkness));
+    this.lights?.place(i, s, this.lamps[i] * (0.55 + 0.45 * this.darkness), m.braking ? 1 : 0);
     if (this.shadows) {
       this.shadows.setMatrixAt(i, shadowMatrix(this.matrix, s));
       this.shadows.instanceMatrix.needsUpdate = true;
@@ -737,27 +737,29 @@ class KekeLights {
     }
   }
 
-  /** Keke i's lamps at `level` (0 off), where it is now. */
-  place(i: number, s: Carrier, level: number): void {
+  /** Keke i's lamps at `level` (0 off) and `brake` (1 when braking, day or night). */
+  place(i: number, s: Carrier, level: number, brake = 0): void {
+    const tailLevel = Math.max(level, brake);
     const was = this.level[i];
-    this.level[i] = level;
-    if (level <= 0 && was <= 0) return;
-    const on = level > 0;
+    this.level[i] = Math.max(level, tailLevel);
+    if (this.level[i] <= 0 && was <= 0) return;
+    const headOn = level > 0;
+    const tailOn = tailLevel > 0;
     // the pool lies on the road ahead, turned only with the keke (it doesn't lean)
     this.m.makeRotationY(s.yaw).setPosition(s.x, Math.max(s.y ?? 0, LAYER.lines) + 0.012, s.z);
-    this.pools.setMatrixAt(i, on ? this.m : this.off);
+    this.pools.setMatrixAt(i, headOn ? this.m : this.off);
     this.pools.setColorAt(i, this.c.copy(POOL.color).multiplyScalar(level));
     // the glows over the lenses: the headlamp's facing forward, the tail lamps' back
     const k = carrierMatrix(this.k, s);
     const { head, tail } = KEKE.lamps;
-    const disc = (j: number, x: number, y: number, z: number, back: boolean, g: { size: number; color: THREE.Color }) => {
+    const disc = (j: number, x: number, y: number, z: number, back: boolean, on: boolean, amt: number, g: { size: number; color: THREE.Color }) => {
       this.t.makeRotationY(back ? Math.PI : 0).scale(this.size.setScalar(g.size)).setPosition(x, y, z);
       this.glows.setMatrixAt(j, on ? this.m.multiplyMatrices(k, this.t) : this.off);
-      this.glows.setColorAt(j, this.c.copy(g.color).multiplyScalar(level));
+      this.glows.setColorAt(j, this.c.copy(g.color).multiplyScalar(amt));
     };
-    disc(i * 3, head.x, head.y, head.z + 0.01, false, GLOW.head);
-    disc(i * 3 + 1, tail.x, tail.y, tail.z - 0.01, true, GLOW.tail);
-    disc(i * 3 + 2, -tail.x, tail.y, tail.z - 0.01, true, GLOW.tail);
+    disc(i * 3, head.x, head.y, head.z + 0.01, false, headOn, level, GLOW.head);
+    disc(i * 3 + 1, tail.x, tail.y, tail.z - 0.01, true, tailOn, tailLevel, GLOW.tail);
+    disc(i * 3 + 2, -tail.x, tail.y, tail.z - 0.01, true, tailOn, tailLevel, GLOW.tail);
     for (const mesh of [this.pools, this.glows]) {
       mesh.instanceMatrix.needsUpdate = true;
       mesh.instanceColor!.needsUpdate = true;

@@ -30,8 +30,10 @@ export function createRobbery(o: { crowd: Crowd; wallet: Purse; ready: () => boo
   let minute = -1;
   let chase = 0;
   const box = document.createElement('div');
+  box.id = 'ho-robbery';
   box.style.cssText = 'position:fixed;left:50%;bottom:120px;transform:translateX(-50%);max-width:92vw;padding:10px 14px;border-radius:10px;background:rgba(20,20,24,.85);color:#fff;font:15px system-ui;z-index:30;display:none;text-align:center';
   document.body.appendChild(box);
+  const touch = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
   let shown = '';
   const show = (html: string, buttons: [string, () => void][] = []) => {
     if (html === shown) return;
@@ -119,8 +121,9 @@ export function createRobbery(o: { crowd: Crowd; wallet: Purse; ready: () => boo
         else if (res === 'lost') toast('🛡️ Security took your report, but nobody saw where he went. They will keep an eye out.');
       };
       if (atPost && open && wasPressed('KeyR')) report();
-      if (rules.phase === 'demand') show('A young man blocks your way: "Give me your money."<br><kbd>H</kbd> hand it over · <kbd>K</kbd> push him off · or run', [['Hand it over', () => answer('comply')], ['Push him off', () => answer('push')]]);
-      else if (atPost && open) show('Campus security post. <kbd>R</kbd> report the robbery', [['Report', report]]);
+      // (A phone has no keys: its buttons say it.)
+      if (rules.phase === 'demand') show(touch ? 'A young man blocks your way: "Give me your money." Or run.' : 'A young man blocks your way: "Give me your money."<br><kbd>H</kbd> hand it over · <kbd>K</kbd> push him off · or run', [['Hand it over', () => answer('comply')], ['Push him off', () => answer('push')]]);
+      else if (atPost && open) show(touch ? 'Campus security post.' : 'Campus security post. <kbd>R</kbd> report the robbery', [['Report', report]]);
       else show('');
     },
   };

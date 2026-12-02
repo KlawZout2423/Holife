@@ -2,14 +2,26 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Ho Life — Prototype 007</title>
   <style>
-    html, body { margin: 0; height: 100%; overflow: hidden; background: #000; }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #000; -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
     /* touch-action: the joystick and camera drags would otherwise pan, pinch-zoom or pull-to-refresh the page. */
     canvas { display: block; touch-action: none; }
     /* Keyboard and mouse hints mean nothing on a phone (and are wider than its screen). */
+    /* Belt-and-suspenders CSS fallback; JS also adds body.ho-touch for robust detection. */
     @media (pointer: coarse) { #help, #hint { display: none; } }
+    /* JS-controlled touch class: hides all desktop-only chrome reliably on any browser/device mode. */
+    body.ho-touch #help,
+    body.ho-touch #hint,
+    body.ho-touch #gait { display: none !important; }
+    /* Hide keyboard badge decorations on touch — prompts become plain text, phone/talk buttons show just labels. */
+    body.ho-touch kbd { display: none; }
+    /* Tap-friendly interaction prompt label. */
+    .ho-tap-label { font-size: 15px; }
+    /* While driving, suppress unrelated NPC talk/greet prompts so driving controls & boarding prompts stay clear. */
+    body.ho-driving .ho-greet,
+    body.ho-driving #ho-talk-prompt { display: none !important; }
     #hud {
       position: fixed; top: 8px; left: 8px;
       font: 12px/1.5 Consolas, "Courier New", monospace; color: #fff;
@@ -17,33 +29,79 @@
       white-space: pre; pointer-events: none;
     }
     #help {
-      position: fixed; bottom: 10px; left: 50%; transform: translateX(-50%);
-      font: 12px/1.5 system-ui, -apple-system, sans-serif; color: rgba(255,255,255,0.85);
-      background: rgba(0, 0, 0, .55); padding: 5px 12px; border-radius: 4px;
-      pointer-events: none; white-space: normal; width: max-content; max-width: min(92vw, 980px); text-align: center;
+      position: fixed; bottom: max(10px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%);
+      display: inline-flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: center;
+      font: 12px/1.4 system-ui, -apple-system, sans-serif; color: rgba(255,255,255,0.88);
+      background: rgba(12, 16, 24, .82); border: 1px solid rgba(255,255,255,.14);
+      padding: 6px 12px; border-radius: 999px; pointer-events: auto;
+      max-width: min(92vw, 720px); box-shadow: 0 4px 14px rgba(0,0,0,.35); z-index: 40;
     }
+    #help .ho-help-btn {
+      font: 600 11px/1 system-ui, sans-serif; color: #fff; background: rgba(255,255,255,.14);
+      border: 0; border-radius: 999px; padding: 4px 9px; cursor: pointer;
+    }
+    #help .ho-help-btn:hover { background: rgba(255,255,255,.24); }
+    #ho-controls-modal {
+      position: fixed; inset: 0; z-index: 160; display: none; align-items: center; justify-content: center;
+      background: rgba(5, 8, 14, .65); padding: 16px;
+    }
+    #ho-controls-modal.open { display: flex; }
+    #ho-controls-card {
+      width: min(520px, 92vw); max-height: 82vh; overflow-y: auto;
+      background: rgba(12, 16, 24, .96); color: #fff; border: 1px solid rgba(255,255,255,.16);
+      border-radius: 16px; padding: 16px 18px; box-shadow: 0 18px 48px rgba(0,0,0,.6);
+      font: 13px/1.45 system-ui, -apple-system, sans-serif;
+    }
+    #ho-controls-card .ho-ctrl-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+    #ho-controls-card h2 { margin: 0; font-size: 16px; font-weight: 700; }
+    #ho-controls-card .ho-ctrl-close {
+      font: 600 12px system-ui, sans-serif; background: rgba(255,255,255,.12); color: #fff;
+      border: 0; border-radius: 8px; padding: 5px 10px; cursor: pointer;
+    }
+    #ho-controls-card .ho-ctrl-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+    #ho-controls-card h3 { margin: 0 0 6px; font-size: 10px; letter-spacing: .8px; text-transform: uppercase; color: rgba(255,255,255,.48); }
+    #ho-controls-card .ho-ctrl-row { display: flex; justify-content: space-between; gap: 8px; padding: 3px 0; font-size: 12px; color: rgba(255,255,255,.86); }
     #hint, #prompt, #gait {
       position: fixed; left: 50%; transform: translateX(-50%);
-      font: 14px/1.4 system-ui, sans-serif; color: #fff;
-      background: rgba(0, 0, 0, .55); padding: 6px 12px; border-radius: 6px;
-      pointer-events: none; white-space: nowrap;
+      font: 13px/1.4 system-ui, sans-serif; color: #fff;
+      background: rgba(12, 16, 24, .82); border: 1px solid rgba(255,255,255,.14);
+      padding: 6px 12px; border-radius: 999px; pointer-events: none; white-space: nowrap;
     }
-    #hint { top: 12px; }
-    #prompt { bottom: 22%; font-size: 16px; }
-    #gait { bottom: 8px; font-size: 12px; }
+    #hint { top: max(12px, env(safe-area-inset-top)); pointer-events: auto; cursor: pointer; z-index: 86; }
+    #prompt { bottom: 22%; font-size: 15px; border-radius: 10px; }
+    #gait { bottom: 44px; font-size: 12px; }
     #drive {
-      position: fixed; left: 50%; bottom: 10px; transform: translateX(-50%); text-align: center;
-      font: 14px/1.6 system-ui, sans-serif; color: #fff;
-      background: rgba(0, 0, 0, .55); padding: 6px 14px; border-radius: 6px;
-      pointer-events: none; white-space: nowrap;
+      position: fixed; left: 50%; bottom: 10px; transform: translateX(-50%);
+      display: none; align-items: center; gap: 10px;
+      background: rgba(10,12,20,.82); border: 1px solid rgba(255,255,255,.12);
+      padding: 6px 16px; border-radius: 999px;
+      pointer-events: none; white-space: nowrap; z-index: 15;
+      font: 13px/1.4 system-ui, sans-serif; color: #fff;
     }
+    /* Show #drive as flex when it has content */
+    #drive:not(:empty) { display: flex; }
+    .ho-drive-name { font-size: 12px; color: rgba(255,255,255,.72); text-transform: capitalize; }
+    .ho-speedo { display: flex; flex-direction: column; align-items: center; min-width: 40px; }
+    .ho-kmh { font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; }
+    .ho-unit { font-size: 11px; color: rgba(255,255,255,.55); letter-spacing: .3px; margin-top: 1px; }
+    .ho-gear { font: 700 14px/1 'Courier New', monospace; background: rgba(255,255,255,.12); border-radius: 6px; padding: 4px 8px; letter-spacing: 1px; }
+    .ho-gear-r { color: #f87171; }
+    .ho-cond { font-size: 12px; color: rgba(255,255,255,.75); display: flex; align-items: center; gap: 6px; }
+    .ho-cond-fill { height: 4px; border-radius: 2px; background: #f87171; }
+    .ho-cond-ok { font-size: 12px; color: rgba(255,255,255,.55); }
+    .ho-drive-keys { font-size: 11px; color: rgba(255,255,255,.65); }
+    /* Driving action buttons (gas / reverse) — touch only, centered above #drive */
+    .ho-drive-btn { display: none; align-items: center; justify-content: center; }
     #clock {
       position: fixed; top: 12px; left: 162px; /* beside the minimap (top left), clear of the panels on the right */
-      font: 13px/1.4 system-ui, sans-serif; color: #fff; font-variant-numeric: tabular-nums;
-      background: rgba(0, 0, 0, .45); padding: 2px 8px; border-radius: 4px; pointer-events: none;
+      display: inline-flex; align-items: center; gap: 6px;
+      font: 600 12px/1.2 system-ui, sans-serif; color: #fff; font-variant-numeric: tabular-nums;
+      background: rgba(10, 14, 24, .76); border: 1px solid rgba(255, 255, 255, .12);
+      padding: 5px 10px; border-radius: 999px; pointer-events: none;
     }
-    #drive b { font-size: 22px; font-variant-numeric: tabular-nums; }
-    #drive .keys { font-size: 12px; opacity: .85; }
+    #clock:empty { display: none; }
+    #clock .ho-zone { color: #34d399; font-weight: 600; }
+    /* Driving speedometer sub-elements handled by .ho-speedo, .ho-gear, .ho-cond etc. in #drive CSS above. */
     kbd {
       display: inline-block; min-width: 1.2em; padding: 0 5px; margin-right: 6px; text-align: center;
       font: bold 13px/1.6 system-ui, sans-serif; color: #111; background: #f2f2f2; border-radius: 4px;
@@ -51,34 +109,100 @@
     }
     /* Phone layout: keep the minimap, clock, notices and bottom HUD out of each other's way.
        Last in the sheet so it wins over the base rules above when a phone viewport matches. */
+    /* Where things finally sit on a phone is measured each frame by src/ui/phoneLayout.ts (the column at the top, the
+       prompts at the bottom, how far the cards on the right reach); these are the sizes and the starting places. */
     @media (pointer: coarse), (max-width: 600px) {
       #hud.ho-hud-game { top: calc(max(8px, env(safe-area-inset-top)) + 152px); max-width: calc(100vw - 16px); overflow: hidden; }
       /* body-prefixed selectors outrank the UI modules' own injected styles, which land later in <head>. */
       body #ho-minimap-container { top: max(12px, env(safe-area-inset-top)) !important; left: max(12px, env(safe-area-inset-left)) !important; }
-      #clock { top: calc(max(12px, env(safe-area-inset-top)) + 160px); left: max(12px, env(safe-area-inset-left)); }
-      body #ho-top-col, body .ho-toasts { top: calc(max(12px, env(safe-area-inset-top)) + 190px); width: min(92vw, 420px); }
-      body #ho-hud-col { top: calc(max(12px, env(safe-area-inset-top)) + 190px); width: min(46vw, 220px); }
+      /* The clock tucks under the minimap, so the column at the top can start just below the two. */
+      #clock { top: calc(max(12px, env(safe-area-inset-top)) + 126px); left: max(12px, env(safe-area-inset-left)); }
+      /* Over the cards, and over the open phone: an alert's Accept / Skip is never under anything. */
+      body #ho-top-col, body .ho-toasts { top: calc(max(12px, env(safe-area-inset-top)) + 150px); width: min(92vw, 420px); z-index: 97; }
+      /* The cards: under your name badge, and only what you need on a small screen. The standing tips (where kekes
+         wait, what the phone will do) and the keke's payment line go; at most two rows a card. */
+      body #ho-hud-col { top: calc(max(8px, env(safe-area-inset-top)) + 38px); width: min(46vw, 210px); }
+      #ho-fares .owe, #ho-mission > .tip { display: none; }
+      body #ho-fares .job:has(> .tip) { display: none !important; }
+      #ho-hud-col .card > .row:nth-child(n+3 of .row) { display: none; }
       #prompt { bottom: 28%; max-width: 88vw; white-space: normal; text-align: center; }
       #gait { bottom: calc(max(8px, env(safe-area-inset-bottom)) + 4px); }
-      #drive { bottom: calc(max(10px, env(safe-area-inset-bottom)) + 4px); max-width: 92vw; }
+      #drive { bottom: calc(max(10px, env(safe-area-inset-bottom)) + 72px); max-width: 92vw; padding: 5px 14px; gap: 8px; }
+      .ho-drive-btn { display: flex !important; }
+      /* Driving: no sprinting. */
+      body.ho-driving #touch-sprint { display: none !important; }
     }
     @media (max-height: 480px) {
       body #ho-minimap-container { transform: scale(.75); transform-origin: top left; }
-      #clock { top: calc(max(12px, env(safe-area-inset-top)) + 122px); }
-      body #ho-top-col, body .ho-toasts { top: calc(max(12px, env(safe-area-inset-top)) + 156px); }
+      #clock { top: calc(max(12px, env(safe-area-inset-top)) + 95px); }
+      body #ho-top-col, body .ho-toasts { top: max(12px, env(safe-area-inset-top)); }
+      body #ho-hud-col { width: min(30vw, 220px); }
       #hud, #gait { display: none !important; }
       #prompt { bottom: 34%; }
+      /* No height for a column of round buttons beside the social ones: a row along the bottom, right to left. */
+      body.ho-touch .ho-round { bottom: max(14px, env(safe-area-inset-bottom)) !important; width: 52px !important; height: 52px !important;
+        right: calc(max(12px, env(safe-area-inset-right)) + 66px + var(--slot, 0) * 60px) !important; }
+      /* The phone opens under your name badge, not over it. */
+      body #ho-phone { top: calc(max(8px, env(safe-area-inset-top)) + 38px); transform: none; max-height: calc(100vh - 54px); box-sizing: border-box; }
     }
   </style>
 </head>
 <body>
   <div id="hud">loading…</div>
-  <div id="hint">Click to look around with the mouse · scroll to zoom</div>
+  <div id="hint" title="Click to dismiss">Click to look around · scroll to zoom · ×</div>
   <div id="prompt" style="display: none"></div>
   <div id="gait" style="display: none">Walking (Caps Lock)</div>
   <div id="drive" style="display: none"></div>
   <div id="clock" title="Time in Ho"></div>
-  <div id="help">WASD / Right-click: move · Shift: sprint · Caps Lock: walk · Space: jump / climb · H: shake hands · Mouse: look · Wheel: zoom · F: sit / stand / get in · V: talk · G: wave · 1–9, 0: emotes (7 dance, 8 taunt, 9 box, 0 play dead) · Tab: people · P: phone (Y accept, X skip) · B: buy at a stall · R: report a robbery at the gate · L: day / night</div>
+  <div id="help">
+    <span><kbd>WASD</kbd> Move</span>
+    <span><kbd>Shift</kbd> Sprint</span>
+    <span><kbd>F</kbd> Interact</span>
+    <span><kbd>P</kbd> Phone</span>
+    <button type="button" class="ho-help-btn" id="ho-help-open" title="All keyboard controls (?)">? Controls</button>
+  </div>
+  <div id="ho-controls-modal" role="dialog" aria-modal="true" aria-label="Keyboard controls">
+    <div id="ho-controls-card">
+      <div class="ho-ctrl-head">
+        <h2>Keyboard Controls</h2>
+        <button type="button" class="ho-ctrl-close" id="ho-help-close">Esc</button>
+      </div>
+      <div class="ho-ctrl-grid">
+        <div>
+          <h3>On Foot</h3>
+          <div class="ho-ctrl-row"><span>Move</span><span><kbd>WASD</kbd> / Right-drag</span></div>
+          <div class="ho-ctrl-row"><span>Sprint / Walk</span><span><kbd>Shift</kbd> / <kbd>Caps</kbd></span></div>
+          <div class="ho-ctrl-row"><span>Jump / Climb</span><span><kbd>Space</kbd></span></div>
+          <div class="ho-ctrl-row"><span>Look / Zoom</span><span>Mouse / Wheel</span></div>
+          <div class="ho-ctrl-row"><span>Sit / Board / Interact</span><span><kbd>F</kbd></span></div>
+        </div>
+        <div>
+          <h3>Driving</h3>
+          <div class="ho-ctrl-row"><span>Accelerate / Brake</span><span><kbd>W</kbd> / <kbd>S</kbd></span></div>
+          <div class="ho-ctrl-row"><span>Steer</span><span><kbd>A</kbd> <kbd>D</kbd></span></div>
+          <div class="ho-ctrl-row"><span>Handbrake</span><span><kbd>Space</kbd></span></div>
+          <div class="ho-ctrl-row"><span>Horn / Hail Keke</span><span><kbd>H</kbd></span></div>
+          <div class="ho-ctrl-row"><span>Driver View / Mend</span><span><kbd>C</kbd> / <kbd>R</kbd></span></div>
+        </div>
+        <div>
+          <h3>Campus &amp; Phone</h3>
+          <div class="ho-ctrl-row"><span>Open Phone</span><span><kbd>P</kbd></span></div>
+          <div class="ho-ctrl-row"><span>Accept / Skip Offer</span><span><kbd>Y</kbd> / <kbd>X</kbd></span></div>
+          <div class="ho-ctrl-row"><span>Buy at Stall / Talk</span><span><kbd>B</kbd> / <kbd>T</kbd></span></div>
+          <div class="ho-ctrl-row"><span>Report Robbery (Gate)</span><span><kbd>R</kbd></span></div>
+          <div class="ho-ctrl-row"><span>Minimap / Day-Night</span><span><kbd>M</kbd> / <kbd>L</kbd></span></div>
+        </div>
+        <div>
+          <h3>Social &amp; Emotes</h3>
+          <div class="ho-ctrl-row"><span>People / Voice</span><span><kbd>Tab</kbd> / <kbd>V</kbd></span></div>
+          <div class="ho-ctrl-row"><span>Wave / Handshake</span><span><kbd>G</kbd> / <kbd>H</kbd></span></div>
+          <div class="ho-ctrl-row"><span>Emotes</span><span><kbd>1</kbd>–<kbd>6</kbd></span></div>
+          <div class="ho-ctrl-row"><span>Dance / Taunt / Box / Dead</span><span><kbd>7</kbd> <kbd>8</kbd> <kbd>9</kbd> <kbd>0</kbd></span></div>
+          <div class="ho-ctrl-row"><span>This Reference</span><span><kbd>?</kbd></span></div>
+        </div>
+      </div>
+    </div>
+  </div>
   <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

@@ -87,23 +87,23 @@ export function vehicleSeats(spec: CarSpec, s: VehicleSpot): VehicleSeat[] {
     const entrance = spec.doors.find((d) => d.any);
     const ways: Way[] = entrance
       ? [
-          {
-            door: { x: entrance.side * (spec.width / 2 + 0.45), z: (entrance.z + entrance.rear) / 2 },
-            feet: { x: at.x, z: at.z + 0.3 },
-            via: { x: entrance.side * 0.4, z: (entrance.z + entrance.rear) / 2 - 0.2 },
-          },
-        ]
+        {
+          door: { x: entrance.side * (spec.width / 2 + 0.45), z: (entrance.z + entrance.rear) / 2 },
+          feet: { x: at.x, z: at.z + 0.3 },
+          via: { x: entrance.side * 0.4, z: (entrance.z + entrance.rear) / 2 - 0.2 },
+        },
+      ]
       : sides.map((side) => {
-          const x = side * (spec.width / 2 + 0.45);
-          const door = spec.doors.find((d) => d.side === side);
-          if (!door) return { door: { x, z: at.z }, feet: { x: at.x, z: at.z + 0.3 } };
-          // out of the door's swing: further from its hinge than the door is long; a rear seat's spot further back
-          // still (a coupé's rear seats are reached through the front doors), so each seat has its own place to stand
-          const reach = door.z - door.rear + 0.15;
-          const clear = door.z - Math.sqrt(Math.max(0, reach * reach - (x - door.x) ** 2));
-          const z = at.z > door.rear ? clear : Math.min(at.z - 0.3, clear - 0.5);
-          return { door: { x, z }, feet: { x: at.x, z: at.z + 0.3 } };
-        });
+        const x = side * (spec.width / 2 + 0.45);
+        const door = spec.doors.find((d) => d.side === side);
+        if (!door) return { door: { x, z: at.z }, feet: { x: at.x, z: at.z + 0.3 } };
+        // out of the door's swing: further from its hinge than the door is long; a rear seat's spot further back
+        // still (a coupé's rear seats are reached through the front doors), so each seat has its own place to stand
+        const reach = door.z - door.rear + 0.15;
+        const clear = door.z - Math.sqrt(Math.max(0, reach * reach - (x - door.x) ** 2));
+        const z = at.z > door.rear ? clear : Math.min(at.z - 0.3, clear - 0.5);
+        return { door: { x, z }, feet: { x: at.x, z: at.z + 0.3 } };
+      });
     const p = onCarrier3(s, at.x, at.y, at.z);
     const boarding: Boarding = {
       carrier: s,
@@ -120,9 +120,11 @@ export function vehicleSeats(spec: CarSpec, s: VehicleSpot): VehicleSeat[] {
   });
 }
 
-/** Outlines of the solid body, as world rings [x0, z0, ...] for walls.ts. */
-export function vehicleOutlines(spec: CarSpec, s: Carrier): number[][] {
-  return spec.solid.map((r) =>
+/** Outlines of the solid body, as world rings [x0, z0, ...] for walls.ts. `doors` ([left, right], 0 shut to 1 open)
+ *  adds the leaf of any car door that is fully open, so nobody walks through it; the coach's one door is left out
+ *  because its leaf swings over the place passengers stand to get on. */
+export function vehicleOutlines(spec: CarSpec, s: Carrier, doors: readonly number[] = []): number[][] {
+  const rings = spec.solid.map((r) =>
     [
       [r.minX, r.minZ],
       [r.maxX, r.minZ],
@@ -133,6 +135,36 @@ export function vehicleOutlines(spec: CarSpec, s: Carrier): number[][] {
       return [p.x, p.z];
     }),
   );
+  for (const d of spec.doors) {
+    if (d.any) continue;
+    const open = doors[d.side > 0 ? 0 : 1] ?? 0;
+    if (open >= DOOR_SOLID) rings.push(doorLeafRing(d, open, s));
+  }
+  return rings;
+}
+
+/** [guess] A car door's leaf, as a thin rectangle on the ground, when it is this far open or more. Before that it is
+ *  still swinging past the stand spot by the door, and colliding it would shove the person waiting to get in. */
+const DOOR_SOLID = 0.75;
+const DOOR_THICK = 0.07;
+
+/** The leaf of door `d`, swung `open` (0..1) about its hinge, in the world. */
+function doorLeafRing(d: CarSpec['doors'][number], open: number, s: Carrier): number[] {
+  const th = -d.side * open * d.swing;
+  const rearZ = d.rear - d.z;
+  const rear = [d.x + Math.sin(th) * rearZ, d.z + Math.cos(th) * rearZ];
+  const [dx, dz] = [rear[0] - d.x, rear[1] - d.z];
+  const len = Math.hypot(dx, dz) || 1;
+  const [nx, nz] = [(dz / len) * (DOOR_THICK / 2), (-dx / len) * (DOOR_THICK / 2)];
+  return [
+    [d.x + nx, d.z + nz],
+    [rear[0] + nx, rear[1] + nz],
+    [rear[0] - nx, rear[1] - nz],
+    [d.x - nx, d.z - nz],
+  ].flatMap(([x, z]) => {
+    const p = vehicleToWorld(s, x, z);
+    return [p.x, p.z];
+  });
 }
 
 /** The driver's eyes in the first-person view: over the seat, under the roof, leant with the car. */
@@ -246,25 +278,32 @@ export class VehicleFleet {
    * townspeople being walked into a seat), and lets the others swing shut. A car's door opens for somebody within
    * DOOR_REACH of the spot outside it; the coach's one door opens for anybody getting on or off anywhere on it.
    */
-  doors(at: readonly DoorPoint[], dt: number): void {
+  doors(at: readonly DoorPoint[], dt: number, onDoor?: (event: 'open' | 'close', bus: boolean, spot: Carrier) => void): void {
     this.spots.forEach((s, i) => {
       const spec = this.specs[i];
       if (!spec.doors.length) return;
       let changed = false;
       for (const d of spec.doors) {
         const slot = d.side > 0 ? 0 : 1;
+        const stopped = Math.abs(this.motions[i].speed) <= 0.35;
         const spot = vehicleToWorld(s, d.side * (spec.width / 2 + 0.4), (d.z + d.rear) / 2);
         const reach = d.any ? Math.max(spec.length, spec.width) / 2 + DOOR_REACH : DOOR_REACH;
         const near = d.any ? s : spot;
-        const want = at.some((p) => (p.carrier === undefined || p.carrier === s) && Math.hypot(p.x - near.x, p.z - near.z) < reach) ? 1 : 0;
+        const want = stopped && at.some((p) => (p.carrier === undefined || p.carrier === s) && Math.hypot(p.x - near.x, p.z - near.z) < reach) ? 1 : 0;
         const was = this.doorOpen[i][slot];
         const next = was + Math.max(-dt * DOOR_SPEED, Math.min(dt * DOOR_SPEED, want - was));
         if (next !== was) {
           this.doorOpen[i][slot] = next;
           changed = true;
+          if (was === 0 && next > 0) onDoor?.('open', s.key === 'bus', s);
+          else if (was > 0 && next === 0) onDoor?.('close', s.key === 'bus', s);
         }
       }
-      if (changed) this.view?.place(i, s, this.motions[i], this.doorOpen[i]);
+      if (changed) {
+        // The leaf is part of the car's solid outline once it is open, so follow it into the walls too.
+        this.walls?.setMoving(s, vehicleOutlines(spec, s, this.doorOpen[i]));
+        this.view?.place(i, s, this.motions[i], this.doorOpen[i]);
+      }
     });
   }
 
@@ -281,10 +320,10 @@ export class VehicleFleet {
   moved(i: number): void {
     const s = this.spots[i];
     const m = this.motions[i];
-    this.walls?.setMoving(s, vehicleOutlines(this.specs[i], s));
+    this.walls?.setMoving(s, vehicleOutlines(this.specs[i], s, this.doorOpen[i]));
     for (const seat of this.seats[i]) followCarrier(seat);
     this.view?.place(i, s, m, this.doorOpen[i]);
-    this.lights?.place(i, s, this.lamps[i] * (0.55 + 0.45 * this.darkness));
+    this.lights?.place(i, s, this.lamps[i] * (0.55 + 0.45 * this.darkness), m.braking ? 1 : 0);
     if (this.shadows) {
       this.shadows.setMatrixAt(i, shadowMatrix(this.matrix, s, this.specs[i]));
       this.shadows.instanceMatrix.needsUpdate = true;
@@ -389,6 +428,18 @@ class VehicleView {
   }
 }
 
+/**
+ * Adds every triangle of `g` again wound the other way, so a one-sided material draws it from either side too. Used
+ * only for the coach's door leaf, which is a single skin the player sees from the inside while getting on.
+ */
+export function withBackface(g: THREE.BufferGeometry): void {
+  if (!g.getIndex()) g.setIndex(Array.from({ length: g.getAttribute('position').count }, (_, i) => i));
+  const src = Array.from(g.getIndex()!.array);
+  const out = src.slice();
+  for (let i = 0; i + 2 < src.length; i += 3) out.push(src[i], src[i + 2], src[i + 1]);
+  g.setIndex(out);
+}
+
 /** Loads the three GLBs and batches each kind: one mesh per kind, body and four wheels per car. */
 async function loadView(spots: readonly VehicleSpot[]): Promise<VehicleView | null> {
   const models = await Promise.all(
@@ -440,6 +491,9 @@ async function loadView(spots: readonly VehicleSpot[]): Promise<VehicleView | nu
         pivots[key][p].copy(node.matrixWorld);
         g.applyMatrix4(node.matrixWorld.clone().invert().multiply(mesh.matrixWorld));
       }
+      // The coach's door is one skin seen from both sides as it swings open; with a one-sided material its far face
+      // is culled and the door looks transparent from inside. Add the same triangles wound the other way.
+      if (key === 'bus' && piece === 'door_r') withBackface(g);
       const had = geoms.get(piece);
       geoms.set(piece, had ? mergeGeometries([had, g])! : g);
     });
@@ -507,25 +561,25 @@ class VehicleLights {
   }
 
   /** Puts car i's front and rear lenses where the car is now. */
-  place(i: number, s: VehicleSpot, brightness: number): void {
+  place(i: number, s: VehicleSpot, brightness: number, brake = 0): void {
     const spec = CAR_SPECS[s.key];
     const before = this.spots.slice(0, i).reduce((total, spot) => {
       const p = CAR_SPECS[spot.key].lamps;
       return total + p.front.length + p.rear.length;
     }, 0);
     let at = before;
-    for (const [points, rgb] of [
-      [spec.lamps.front, 0xfff0c0],
-      [spec.lamps.rear, 0xff3030],
+    for (const [points, rgb, amt] of [
+      [spec.lamps.front, 0xfff0c0, brightness],
+      [spec.lamps.rear, brake > 0 ? 0xff1a1a : 0xff3030, Math.max(brightness, brake)],
     ] as const) {
       for (const lamp of points) {
         const p = onCarrier3(s, lamp.x, lamp.y, lamp.z);
         this.dummy.position.set(p.x, p.y, p.z);
         this.dummy.rotation.set(0, s.yaw, 0);
-        this.dummy.scale.setScalar(brightness > 0.02 ? 1 : 0); // by day the lamp lenses in the model are enough
+        this.dummy.scale.setScalar(amt > 0.02 ? 1 : 0); // by day the lamp lenses in the model are enough unless braking
         this.dummy.updateMatrix();
         this.mesh.setMatrixAt(at, this.dummy.matrix);
-        this.color.setHex(rgb).multiplyScalar(0.35 + 0.65 * brightness);
+        this.color.setHex(rgb).multiplyScalar(0.35 + 0.65 * amt);
         this.mesh.setColorAt(at, this.color);
         at++;
       }

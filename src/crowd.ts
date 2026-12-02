@@ -599,6 +599,21 @@ export class Crowd {
   }
 
   /**
+   * A seated clerk can talk or nod without getting up: crowdView.ts watches `acts` just as for a standing agent, and
+   * this adds a countdown for the seated state (the walking one above only counts `still` on foot).
+   */
+  performSeated(a: Agent, gesture: string, seconds: number, face?: { x: number; z: number }): boolean {
+    // `scripted` marks any settled sitter so locomotion doesn't read the seat glide as steps; it must not stop them
+    // answering with their existing sit/talk clips.
+    if (!a.seat || a.state !== 'seated') return false;
+    a.act = gesture;
+    a.acts++;
+    a.still = seconds;
+    a.face = face ? { x: face.x, z: face.z } : null;
+    return true;
+  }
+
+  /**
    * The townspeople near (x, z) answer a body emote done there (bodyEmotes.ts CROWD_REACTIONS): the nearest one
    * strolling about always, then others by chance, facing whoever did it. Nobody held (a fare, the cast, the robber)
    * or already acting answers. Returns who did.
@@ -1029,6 +1044,11 @@ export class Crowd {
       this.turnToFace(a, dt);
       if (a.still <= 0) a.face = null;
       return;
+    }
+    if (a.still > 0 && a.state === 'seated') {
+      a.still -= dt;
+      this.turnToFace(a, dt);
+      if (a.still <= 0) a.face = null;
     }
     switch (a.state) {
       case 'walk': {

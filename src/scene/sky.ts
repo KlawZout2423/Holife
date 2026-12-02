@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 import { bearingToScene, GEO_ANCHOR } from './geo.ts';
+import { loadScopedEnvironments } from './scopedEnvironments.ts';
 import { setStage1Environment } from './stage1Materials.ts';
 
 /** The moment the world shows. Ghana is on GMT, so this is also the clock time in Ho. */
@@ -104,6 +105,7 @@ export function addDaylight(scene: THREE.Scene): Daylight {
   scene.add(sun);
   scene.background = hazeColor();
   if (typeof window !== 'undefined') {
+    loadScopedEnvironments(); // the workshop and garden HDRIs: opt-in materials only, never scene.environment
     new HDRLoader().load(
       SKY_PHOTO.url,
       (tex) => {

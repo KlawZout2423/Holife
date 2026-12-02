@@ -191,6 +191,12 @@ test('protocol: cleaning names, avatar indices and states', () => {
   assert.deepEqual(cleanState({ x: 1, y: 0, z: 2, yaw: 0, speed: -3, gait: 'walk', seated: 'yes' }), {
     x: 1, y: 0, z: 2, yaw: 0, speed: 0, gait: 'walk', seated: false, ride: null,
   });
+
+  // The lifestyle tag is optional: valid values pass, bad ones are dropped without adding a key.
+  assert.equal(cleanState({ x: 0, y: 0, z: 0, yaw: 0, lifestyle: 'luxury' })?.lifestyle, 'luxury');
+  assert.equal(cleanState({ x: 0, y: 0, z: 0, yaw: 0, lifestyle: 'royal' })?.lifestyle, undefined);
+  assert.equal('lifestyle' in cleanState({ x: 0, y: 0, z: 0, yaw: 0, lifestyle: 'royal' })!, false);
+  assert.equal('lifestyle' in cleanState({ x: 0, y: 0, z: 0, yaw: 0 })!, false);
 });
 
 test('a ride (the vehicle somebody drives) is checked like a position, and anything malformed is dropped', () => {
@@ -202,6 +208,13 @@ test('a ride (the vehicle somebody drives) is checked like a position, and anyth
   assert.equal(clean.pitch, 0.5, 'tilts clamped');
   assert.equal(clean.speed, 80, 'speed clamped');
   assert.equal(clean.horn, true);
+
+  const bike = cleanState({ x: 5, y: 0, z: 40, yaw: 0, ride: { ...ride, fleet: 'bike', index: 0, speed: -999, roll: -2 } })!.ride!;
+  assert.equal(bike.fleet, 'bike', 'a motor ride passes the same validation');
+  assert.equal(bike.index, 0);
+  assert.equal(bike.speed, -80, 'still clamped');
+  assert.equal(bike.roll, -0.5, 'still clamped');
+
   for (const bad of [{ ...ride, fleet: 'tank' }, { ...ride, index: -1 }, { ...ride, index: 1.5 }, { ...ride, index: 999 }, { ...ride, x: NaN }, { ...ride, z: 1e7 }, 'car', null]) {
     assert.equal(cleanState({ x: 5, y: 0, z: 40, yaw: 0, ride: bad })!.ride, null, JSON.stringify(bad));
   }

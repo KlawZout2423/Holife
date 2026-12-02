@@ -7,6 +7,9 @@ import { FollowCamera, type IndoorsAt } from '../src/camera.ts';
 import { Occluders } from '../src/occluders.ts';
 import { buildWorld } from '../src/world.ts';
 import { moveWithCollision } from '../src/collision.ts';
+import { vehicleSeats, type VehicleSpot } from '../src/scene/vehicleFleets.ts';
+import { CAR_SPECS } from '../src/scene/vehicleSpecs.ts';
+import { onCarrier, vehicleExitRoom, vehicleRoom } from '../src/seating.ts';
 
 const R = 0.35;
 const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
@@ -76,8 +79,16 @@ test('after passing a wall the camera eases back out instead of jumping', () => 
   follow.update(player, 1 / 60);
   const next = cam.position.distanceTo(v(0, 1.6, -6));
   assert.ok(next < tight + 0.2, `one frame later it is still close (${next.toFixed(2)} m)`);
-  for (let i = 0; i < 180; i++) follow.update(player, 1 / 60);
-  assert.ok(cam.position.distanceTo(v(0, 1.6, -6)) > 3.3, 'and after 3 s it is back out');
+  let last = next;
+  let biggest = 0;
+  for (let i = 0; i < 180; i++) {
+    follow.update(player, 1 / 60);
+    const now = cam.position.distanceTo(v(0, 1.6, -6));
+    biggest = Math.max(biggest, Math.abs(now - last));
+    last = now;
+  }
+  assert.ok(biggest < 0.2, `the boom eased out in steps no bigger than ${biggest.toFixed(3)} m`);
+  assert.ok(last > 3.3, 'and after 3 s it is back out');
 });
 
 test('all over the campus, whichever way the camera faces, it never sees the player through a building', () => {
@@ -143,6 +154,100 @@ test('indoors the camera stays inside the room and under the ceiling, whichever 
       }
     }
   }
+});
+
+test("a seated coach passenger's camera stays inside the vehicle, not above its roof", () => {
+  const bus: VehicleSpot = { key: 'bus', x: 401.5, z: 105, yaw: Math.PI, color: 0 };
+  const seat = vehicleSeats(CAR_SPECS.bus, bus)[1]; // the front passenger seat on the kerb side
+  const coach: IndoorsAt = (x, z) => vehicleRoom(seat, x, z);
+  const spot = v(seat.x, 1.1, seat.z); // where the sitter's feet are once settled
+
+  // Left alone, the boom ends up above the 2.7 m roof: that is the view this checks against.
+  const loose = new THREE.PerspectiveCamera(60, 16 / 9, 0.3, 1500);
+  new FollowCamera(loose).snapTo(spot);
+  assert.ok(loose.position.y > 2.7 || !coach(loose.position.x, loose.position.z), 'the old boom leaves the coach');
+
+  const cam = new THREE.PerspectiveCamera(60, 16 / 9, 0.3, 1500);
+  const follow = new FollowCamera(cam, null, coach);
+  for (const yaw of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
+    follow.yaw = yaw;
+    follow.snapTo(spot);
+    for (let k = 0; k < 20; k++) follow.update(spot, 1 / 48);
+    const inside = coach(cam.position.x, cam.position.z);
+    assert.ok(inside, `camera left the coach at yaw ${yaw.toFixed(2)}`);
+    assert.ok(cam.position.y <= inside!.ceiling - 0.3, `camera through the roof at yaw ${yaw.toFixed(2)}`);
+  }
+});
+
+test('getting out of a car eases the boom up through the door instead of popping over the roof', () => {
+  const car: VehicleSpot = { key: 'r8', x: 0, z: 0, yaw: 0, color: 0 };
+  const seat = vehicleSeats(CAR_SPECS.r8, car)[1]; // the front passenger seat
+  const b = seat.boarding!;
+  const roof = vehicleRoom(seat, seat.x, seat.z)!.ceiling;
+  const from = { x: b.at.x, z: b.at.z + 0.3 }; // where he stands inside, before the slide out
+  const to = b.ways[0].door;
+  const smooth = (t: number) => {
+    const k = Math.max(0, Math.min(1, t));
+    return k * k * (3 - 2 * k);
+  };
+  // The same slide as player.ts: across to the door first, then up onto the road.
+  const along = (u: number) => {
+    const across = smooth(u / 0.6);
+    const up = smooth((u - 0.4) / 0.6);
+    const at = onCarrier(b.carrier, from.x + (to.x - from.x) * across, from.z + (to.z - from.z) * across);
+    return v(at.x, b.floor * (1 - up), at.z);
+  };
+
+  const cam = new THREE.PerspectiveCamera(60, 16 / 9, 0.3, 1500);
+  let progress = 0;
+  const follow = new FollowCamera(cam, null, (x, z) => vehicleExitRoom(seat, x, z, progress));
+  follow.snapTo(along(0));
+  assert.ok(cam.position.y <= roof - 0.3, 'the seated view starts under the roof');
+
+  let lastY = cam.position.y;
+  let biggestJump = 0;
+  for (let i = 1; i <= 66; i++) {
+    progress = i / 66;
+    follow.update(along(progress), 1 / 60);
+    if (progress <= 0.4) {
+      assert.ok(cam.position.y <= roof - 0.25, `still in the car at ${progress.toFixed(2)}, camera at ${cam.position.y.toFixed(2)} m`);
+    }
+    biggestJump = Math.max(biggestJump, Math.abs(cam.position.y - lastY));
+    lastY = cam.position.y;
+  }
+  assert.ok(biggestJump < 0.55, `the boom jumped ${biggestJump.toFixed(2)} m in one frame while getting out`);
+  assert.ok(cam.position.y > 1.8 && cam.position.y < 4.5, `the standing view ended at ${cam.position.y.toFixed(2)} m`);
+});
+
+test('a driver keeps the outdoor chase view on the way out instead of dropping under the roof', () => {
+  const car: VehicleSpot = { key: 'r8', x: 0, z: 0, yaw: 0, color: 0 };
+  const driver = vehicleSeats(CAR_SPECS.r8, car)[0];
+  const b = driver.boarding!;
+  assert.equal(vehicleRoom(driver, driver.x, driver.z), null, 'the driver is not a passenger in a room');
+  assert.equal(vehicleExitRoom(driver, driver.x, driver.z, 0.5), null, 'and there is no exit room to pop into');
+
+  const from = { x: b.at.x, z: b.at.z + 0.3 };
+  const to = b.ways[0].door;
+  const smooth = (t: number) => {
+    const k = Math.max(0, Math.min(1, t));
+    return k * k * (3 - 2 * k);
+  };
+  const along = (u: number) => {
+    const at = onCarrier(b.carrier, from.x + (to.x - from.x) * smooth(u / 0.6), from.z + (to.z - from.z) * smooth(u / 0.6));
+    return v(at.x, b.floor * (1 - smooth((u - 0.4) / 0.6)), at.z);
+  };
+
+  const cam = new THREE.PerspectiveCamera(60, 16 / 9, 0.3, 1500);
+  const follow = new FollowCamera(cam, null, null); // the driver's outdoor view throughout
+  follow.snapTo(along(0));
+  let lastY = cam.position.y;
+  let biggestJump = 0;
+  for (let i = 1; i <= 66; i++) {
+    follow.update(along(i / 66), 1 / 60);
+    biggestJump = Math.max(biggestJump, Math.abs(cam.position.y - lastY));
+    lastY = cam.position.y;
+  }
+  assert.ok(biggestJump < 0.55, `the driver's boom jumped ${biggestJump.toFixed(2)} m in one frame`);
 });
 
 test('standing outside the door, the camera never ends up inside the building behind it', () => {

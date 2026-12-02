@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { MAX_CHAT, type ClientMessage, type ServerMessage, type GaitType, type RideState } from './protocol.ts';
 import { RemotePlayer } from './remotePlayer.ts';
 import type { PlayerProfile } from './identity.ts';
+import type { Lifestyle } from '../lifestyle.ts';
 import type { SocialClientMessage, SocialServerMessage } from './socialProtocol.ts';
 
 export const DEFAULT_PRODUCTION_SERVER = 'wss://holife.onrender.com/ws';
@@ -201,7 +202,10 @@ export class NetworkClient {
   /**
    * Called each game tick to send the local player's updated state.
    */
-  sendState(x: number, y: number, z: number, yaw: number, speed: number, gait: GaitType, seated = false, ride: RideState | null = null): void {
+  sendState(
+    x: number, y: number, z: number, yaw: number, speed: number, gait: GaitType,
+    seated = false, ride: RideState | null = null, lifestyle?: Lifestyle,
+  ): void {
     if (!this.connected || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
 
     const now = performance.now();
@@ -228,6 +232,8 @@ export class NetworkClient {
           steer: Math.round(ride.steer * 1000) / 1000,
         },
       };
+      const safeLifestyle = lifestyle === 'plain' || lifestyle === 'comfortable' || lifestyle === 'luxury' ? lifestyle : null;
+      if (safeLifestyle) msg.lifestyle = safeLifestyle;
       this.ws.send(JSON.stringify(msg));
     }
 

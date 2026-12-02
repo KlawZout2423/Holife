@@ -206,10 +206,11 @@ const GROUND_SHADER = {
 };
 
 /**
- * [Poly Haven] red_laterite_soil_stones, 2 m: Ho's red laterite with its gravel and stones, laid over the painted
- * earth. Grass has no photo yet (its blades are grass.ts).
+ * [User's 28 Nov download] gravelly_sand, 2.48 m (measured from its .blend's one-metre plane): Ho's loose sandy earth
+ * with gravel, now the main bare ground. The older red_laterite_soil_stones stays on wall feet and red verges.
+ * Grass has no photo yet (its blades are grass.ts).
  */
-const EARTH_PHOTO = { folder: 'textures/red_laterite_soil_stones/', tile: 2, amount: 0.85, bump: 0.7 };
+const EARTH_PHOTO = { folder: 'textures/gravelly_sand/', tile: 2.48, amount: 0.85, bump: 0.7 };
 const earthPhoto = {
   photo: { value: null as THREE.Texture | null },
   bump: { value: null as THREE.Texture | null },
@@ -236,6 +237,26 @@ function earthPhotoUniforms(): typeof earthPhoto {
     });
   }
   return earthPhoto;
+}
+
+/** The old laterite photo, now used only for the red earth thrown up onto wall feet (not the main ground). */
+const LATERITE_PHOTO = { folder: 'textures/red_laterite_soil_stones/', tile: 2 };
+const lateritePhoto = {
+  photo: { value: null as THREE.Texture | null },
+  mean: { value: new THREE.Vector3(1, 1, 1) },
+};
+let lateritePhotoAsked = false;
+
+function lateritePhotoUniforms(): typeof lateritePhoto {
+  if (!lateritePhotoAsked && typeof document !== 'undefined') {
+    lateritePhotoAsked = true;
+    lateritePhoto.photo.value = solidTexture(0xffffff, THREE.SRGBColorSpace);
+    sharedPhoto(`${LATERITE_PHOTO.folder}diff.jpg`, true, (tex) => {
+      lateritePhoto.mean.value = averageLinear(tex.image as HTMLImageElement);
+      lateritePhoto.photo.value = tex;
+    });
+  }
+  return lateritePhoto;
 }
 
 /**
@@ -274,8 +295,8 @@ export function groundMaterial(kind: 'grass' | 'earth', tint = 0xffffff, brightn
 }
 
 /** Marks what ground a material is (ground.ts GroundKind: tyres grip by it). */
-function groundOf<M extends THREE.Material>(m: M, kind: 'asphalt' | 'concrete' | 'earth' | 'grass'): M {
-  m.userData.ground = kind;
+function groundOf<M extends THREE.Material>(m: M, kind: SurfaceKind | 'earth' | 'grass'): M {
+  m.userData.ground = kind === 'asphaltWorn' ? 'asphalt' : kind;
   return m;
 }
 
@@ -399,7 +420,7 @@ function plasterTexture(): THREE.CanvasTexture | null {
 // ---------------------------------------------------------------------------------------------------------
 // Photo textures for the hard surfaces (Poly Haven, CC0: see public/textures/CREDITS.md)
 
-type SurfaceKind = 'asphalt' | 'concrete' | 'plaster' | 'blocks' | 'container' | 'pavers';
+type SurfaceKind = 'asphalt' | 'asphaltWorn' | 'concrete' | 'plaster' | 'blocks' | 'container' | 'pavers';
 
 interface Photo {
   /** The painted texture: shown until the photo arrives, and the colour the photo is matched to. */
@@ -420,11 +441,14 @@ interface Photo {
 }
 
 /**
- * [Poly Haven] asphalt_01 2.08 m, concrete_floor_02 2 m, painted_plaster_wall 2 m (tools/fetch_textures.py says why
- * each). The plaster is near-white paint over cement render, so the paint colours chosen for the buildings hold.
+ * [User's 28 Nov download] asphalt_02, 3 m (measured from its .blend): the main tarmac. The earlier asphalt_01 is kept
+ * only as `asphaltWorn` for broken ramps and pothole rims, so both photos earn their place without a second road kit.
+ * [Poly Haven] concrete_floor_02 2 m, painted_plaster_wall 2 m (tools/fetch_textures.py says why each). The plaster is
+ * near-white paint over cement render, so the paint colours chosen for the buildings hold.
  */
 export const PHOTOS: Record<SurfaceKind, Photo> = {
-  asphalt: { painted: asphaltTexture, paintedTile: 6, folder: 'textures/asphalt_01/', tile: 2.08, contrast: 1.8, bump: 1.6 },
+  asphalt: { painted: asphaltTexture, paintedTile: 6, folder: 'textures/asphalt_02/', tile: 3, contrast: 1.8, bump: 1.6 },
+  asphaltWorn: { painted: asphaltTexture, paintedTile: 6, folder: 'textures/asphalt_01/', tile: 2.08, contrast: 1.8, bump: 1.6 },
   concrete: { painted: concreteTexture, paintedTile: 2, folder: 'textures/concrete_floor_02/', tile: 2, contrast: 0.6, bump: 0.8 },
   plaster: { painted: plasterTexture, paintedTile: 4, folder: 'textures/painted_plaster_wall/', tile: 2, contrast: 1.1, bump: 1.1, splash: 1 },
   // Bare sandcrete blocks and their mortar courses: how most compound walls in Ho are left.
@@ -452,6 +476,9 @@ interface Surface {
   bumpAmount: { value: number };
   macro: { value: THREE.Texture };
   splash: { value: number };
+  splashPhoto: { value: THREE.Texture | null };
+  splashMean: { value: THREE.Vector3 };
+  splashTile: { value: number };
 }
 
 const surfaces = new Map<SurfaceKind, Surface | null>();
@@ -462,6 +489,7 @@ function surface(kind: SurfaceKind): Surface | null {
   const photo = PHOTOS[kind];
   const painted = photo.painted();
   const macro = macroTexture();
+  const laterite = lateritePhotoUniforms();
   if (!painted || !macro) {
     surfaces.set(kind, null);
     return null;
@@ -481,6 +509,9 @@ function surface(kind: SurfaceKind): Surface | null {
     bumpAmount: { value: 0 },
     macro: { value: macro },
     splash: { value: photo.splash ?? 0 },
+    splashPhoto: laterite.photo,
+    splashMean: laterite.mean,
+    splashTile: { value: LATERITE_PHOTO.tile },
   };
   surfaces.set(kind, s);
   if (!photo.keepPainted) {
@@ -557,6 +588,7 @@ const SURFACE_SHADER = {
     uniform sampler2D surfDetail; uniform sampler2D surfBump; uniform sampler2D surfMacro;
     uniform float surfTile; uniform float surfBumpTile; uniform float surfContrast; uniform float surfBumpAmount;
     uniform vec3 surfMean; uniform vec3 surfTarget; uniform float surfSplash;
+    uniform sampler2D surfSplashPhoto; uniform vec3 surfSplashMean; uniform float surfSplashTile;
     vec2 surfPlane(vec3 p, vec3 n) {
       vec3 a = abs(n);
       return a.y >= max(a.x, a.z) ? p.xz : (a.x > a.z ? p.zy : p.xy);
@@ -575,7 +607,9 @@ const SURFACE_SHADER = {
     float surfSide = 1.0 - smoothstep(0.35, 0.7, abs(normalize(vSurfNormal).y));
     float surfReach = 0.2 + 0.55 * texture2D(surfMacro, vec2(surfPlane(vSurfPos, vSurfNormal).x / 6.0, 0.37)).r;
     float surfSplashed = surfSplash * surfSide * (1.0 - smoothstep(0.12 * surfReach, surfReach, vSurfPos.y));
-    diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.72, 0.47, 0.33), surfSplashed * 0.85);`,
+    vec2 surfSplashUv = surfPlane(vSurfPos, vSurfNormal) / surfSplashTile;
+    vec3 surfSplashedEarth = max(vec3(0.0), texture2D(surfSplashPhoto, surfSplashUv).rgb / surfSplashMean);
+    diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * surfSplashedEarth * 1.15, surfSplashed * 0.85);`,
   normal: `
     vec2 surfB = texture2D(surfBump, surfPlane(vSurfPos, vSurfNormal) / surfBumpTile).xy * 2.0 - 1.0;
     vec3 surfN = (vec4(normal, 0.0) * viewMatrix).xyz; // view to world: the view matrix is a rotation
@@ -598,6 +632,9 @@ function applySurfaceShader(m: THREE.MeshLambertMaterial | THREE.MeshStandardMat
       surfBumpAmount: s.bumpAmount,
       surfMacro: s.macro,
       surfSplash: s.splash,
+      surfSplashPhoto: s.splashPhoto,
+      surfSplashMean: s.splashMean,
+      surfSplashTile: s.splashTile,
     });
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\n${SURFACE_SHADER.vertexHead}`)
@@ -618,9 +655,9 @@ function surfaceMaterial(s: Surface, tint: number, brightness: number, vertexCol
 }
 
 /** Asphalt or concrete pavement, for flat ground. `tint` and `brightness` multiply it. */
-export function pavementMaterial(kind: 'asphalt' | 'concrete', tint = 0xffffff, brightness = 1, vertexColors = false): THREE.MeshLambertMaterial {
+export function pavementMaterial(kind: 'asphalt' | 'asphaltWorn' | 'concrete', tint = 0xffffff, brightness = 1, vertexColors = false): THREE.MeshLambertMaterial {
   const s = surface(kind);
-  if (!s) return groundOf(lambert({ color: kind === 'asphalt' ? multiply(0x3d3e40, tint) : multiply(0x8f8b84, tint), vertexColors }), kind);
+  if (!s) return groundOf(lambert({ color: kind === 'concrete' ? multiply(0x8f8b84, tint) : multiply(0x3d3e40, tint), vertexColors }), kind);
   return groundOf(surfaceMaterial(s, tint, brightness, vertexColors), kind);
 }
 

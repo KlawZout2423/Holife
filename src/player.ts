@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { isDown, wasPressed, walkToggled, mouseMovingForward } from './input.ts';
-import { moveWithCollision, overlapsAny } from './collision.ts';
+import { moveWithCollision, overlapsAny, type CollisionContact } from './collision.ts';
 import { stepLocomotion, angleTo, type Locomotion, type MoveIntent, type Gait } from './locomotion.ts';
 import {
   boardingOf,
@@ -42,7 +42,7 @@ import {
   type Ledge,
 } from './jump.ts';
 import type { Rect } from './collision.ts';
-import type { CharacterBody, Move } from './character.ts';
+import { GESTURE_FADE, type CharacterBody, type Move } from './character.ts';
 import type { WorldInfo } from './world.ts';
 
 /** Half-size of the player's collision square (body capsule radius is 0.32, so this leaves a small margin). */
@@ -142,6 +142,8 @@ export class PlayerController {
   private readonly carriers: { carrier: Carrier; floor: number; roof: Boarding['roof'] }[];
   private readonly gripL = new THREE.Vector3();
   private readonly gripR = new THREE.Vector3();
+  /** Reused contact buffer for the collision solve (no per-frame allocation). */
+  private readonly contacts: CollisionContact[] = [];
   /** Off the ground (jump.ts): going up (or down) at vy m/s. Null with the feet on something. */
   private air: { vy: number } | null = null;
   /** Seconds of the crouch left before take-off, or -1. */
@@ -155,6 +157,11 @@ export class PlayerController {
   people: () => readonly { x: number; z: number }[] = () => [];
   /** How fast a vehicle is going (m/s; main.ts reads the kekes'): nobody gets out of one that's moving. */
   carrierSpeed: (c: Carrier) => number = () => 0;
+  /**
+   * Which fleet a carrier belongs to, so the car clips never take over a motorbike's or keke's own pose. main.ts
+   * knows the fleets; the tests default to a car because that is the only fleet with these clips.
+   */
+  vehicleKind: (c: Carrier) => 'car' | 'keke' | 'bike' = () => 'car';
 
   constructor(group: THREE.Group, body: CharacterBody, world: WorldInfo) {
     this.group = group;
@@ -240,6 +247,15 @@ export class PlayerController {
   get atDoor(): { x: number; z: number } | null {
     if (this.state === 'free' || this.state === 'seated' || !this.seat || !boardingOf(this.seat)) return null;
     return { x: this.group.position.x, z: this.group.position.z };
+  }
+
+  /** While getting out of a vehicle: its seat and how far through the exit we are, for the camera's temporary room. */
+  get exitingVehicle(): { seat: Seat; progress: number } | null {
+    if (!this.seat || (this.state !== 'rising' && this.state !== 'alighting')) return null;
+    const b = boardingOf(this.seat);
+    if (!b) return null;
+    const span = this.state === 'rising' ? (b.slide ? SLIDE : SETTLE) : (this.plan?.duration ?? 1);
+    return { seat: this.seat, progress: span > 0 ? Math.max(0, Math.min(1, this.t / span)) : 1 };
   }
 
   /**
@@ -343,6 +359,7 @@ export class PlayerController {
       const way = chooseWay(b, seat.x, seat.z, (x, z) => this.isClear(x, z));
       if (!way) return; // every door blocked: stay put
       this.way = way;
+      if (this.vehicleKind(b.carrier) === 'car') this.body.stopGesture(GESTURE_FADE); // let go of a held Driving pose
       if (b.slide) {
         // swing out through the door at seat height, then stand up outside, facing away from the car
         const door = this.doorSpot(b, way);
@@ -381,6 +398,12 @@ export class PlayerController {
     return { x: f.x, y: (b.carrier.y ?? 0) + b.floor, z: f.z, yaw };
   }
 
+  /** Plays a car-state clip only for a car seat; `playGesture` itself refuses a body whose rig does not fit. */
+  private carGesture(name: 'Entering Car' | 'Exiting Car' | 'Driving', hold = false): void {
+    const b = this.seat && boardingOf(this.seat);
+    if (b && this.vehicleKind(b.carrier) === 'car') this.body.playGesture(name, { hold });
+  }
+
   /**
    * Starts stepping from where the player stands to `to`: into a vehicle (the back foot first, up over the sill)
    * or out of one (the front foot first, down to the ground), placing each foot (steps.ts).
@@ -407,6 +430,7 @@ export class PlayerController {
     // the feet are placed, so the walk clips stay out of it; the body stands (Idle) and ducks as it must
     this.body.scripted = true;
     this.body.seated = false;
+    if (state === 'boarding') this.carGesture('Entering Car');
     this.followSteps();
     this.body.feetAt = this.feet;
   }
@@ -443,10 +467,18 @@ export class PlayerController {
     const [dx, dz] = slideRound(p, m.dx, m.dz, PLAYER_RADIUS, this.people());
     // what blocks at the height of his feet: a kerb is stepped up onto, a table jumped over (jump.ts)
     const solid = blocking(w.colliders, p.y, this.air ? AIR_CLEAR : STEP_UP, this.solid);
-    const blocked = moveWithCollision(p, dx, dz, PLAYER_RADIUS, solid, w.bounds, w.walls);
+    this.contacts.length = 0;
+    const blocked = moveWithCollision(p, dx, dz, PLAYER_RADIUS, solid, w.bounds, w.walls, this.contacts);
     // Run straight into a wall and you stop: turn away and you build up speed again. (Sliding along one keeps it.)
     const moved = Math.hypot(p.x - x0, p.z - z0);
     if (blocked && dt > 0 && moved < 0.3 * Math.hypot(m.dx, m.dz)) this.loco.speed = moved / dt;
+    else if (dt > 0 && this.contacts.length) {
+      // A contact's outward normal tells us how much of the intended step was head-on. Cap the carried speed to
+      // what actually happened, so you don't keep "running" at full speed against a wall you are sliding along.
+      let into = 0;
+      for (const c of this.contacts) into = Math.max(into, -(m.dx * c.nx + m.dz * c.nz));
+      if (into > 0) this.loco.speed = Math.min(this.loco.speed, moved / dt);
+    }
     this.group.rotation.y = this.loco.heading;
     this.rise(dt);
     return blocked;
@@ -617,6 +649,7 @@ export class PlayerController {
     this.body.scripted = true;
     this.body.seated = state === 'sitting';
     const b = this.seat && boardingOf(this.seat);
+    if (b && this.vehicleKind(b.carrier) === 'car') this.carGesture(state === 'sitting' ? 'Entering Car' : 'Exiting Car');
     if (state === 'sitting' && b) {
       // the feet go onto the vehicle's floor and the hands onto its grips as the seated pose blends in
       this.body.floorY = (b.carrier.y ?? 0) + b.floor;
@@ -661,6 +694,11 @@ export class PlayerController {
     if (k < 1) return;
     if (this.state === 'sitting') {
       this.state = 'seated';
+      // Only a car's driver, seated on a seat with a wheel: the clip was baked to these very bones and grips.
+      if (b?.driver && b.grips) {
+        this.body.stopGesture(GESTURE_FADE); // the boarding clip hands over to the held wheel pose
+        this.carGesture('Driving', true);
+      }
     } else if (b && slide) {
       // out and standing on the road
       this.loco.heading = g.rotation.y;

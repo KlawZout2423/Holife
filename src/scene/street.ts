@@ -117,9 +117,12 @@ export function buildStreetLife(scene: THREE.Scene, buildings: readonly Footprin
   const compounds = planCompounds(buildings, roads, solids());
   const { keepClear, lines } = buildCompounds(scene, compounds, b);
   wires.push(...lines);
+  addNewStreetProps(b, stalls, shopFronts, roads);
 
   scene.add(b.opaque.mesh('street', stage1SurfaceMaterial()));
-  b.props.addTo(scene, 'street props'); // real models (realProps.ts), once they load
+  // The shaded street edges take the garden HDRI; the workshop props take their own in automobile.ts. Neither
+  // replaces the sky or sets scene.environment.
+  b.props.addTo(scene, 'street props', 110, 'gardens'); // real models (realProps.ts), once they load
   if (!b.twoSided.empty) scene.add(b.twoSided.mesh('street awnings and roofs', stage1SurfaceMaterial(THREE.DoubleSide, 0.9, 0.22)));
   const contacts = sectionContacts(stalls, shopFronts);
   if (contacts) scene.add(contacts);
@@ -139,6 +142,48 @@ export function buildStreetLife(scene: THREE.Scene, buildings: readonly Footprin
   // [guess] mango and neem trees shading the vendors behind the walkway outside the gate.
   const trees: TreeSpot[] = [{ x: -19, z: 12, kind: 'shade' }, { x: -20.5, z: 31, kind: 'shade' }, { x: -18, z: 47, kind: 'shade' }];
   return { plan, keepClear, trees };
+}
+
+/**
+ * The user's 27–28 November small props, placed where the same things really sit in Ho: exercise books and a second
+ * crate on a kiosk counter, a spare shutter at a shop, cushions on a chop-bar bench. Every one goes through RealProps,
+ * which bakes the model into the street's chunks after it loads; none adds a collider, a seat or a ground-height entry,
+ * so no road, gate lane or bus route changes. `safe` keeps the larger pieces off every mapped road as well.
+ */
+function addNewStreetProps(b: StreetBatches, stalls: readonly Stall[], shopFronts: readonly number[], roads: readonly RoadLine[]): void {
+  const safe = (x: number, z: number, clear: number) => roadDistance(roads, x, z) > clear;
+  const frontOf = (s: Stall) => (s.side > 0 ? s.minX : s.maxX);
+  const near = (s: Stall) => (s.minZ + s.maxZ) / 2;
+
+  const kiosk = stalls.find((s) => s.kind === 'kiosk');
+  if (kiosk) {
+    // The kiosk's counter lip is 0.95 m high; its hatches face the road (market.ts). Books lie/stand on it.
+    const x = frontOf(kiosk) + kiosk.side * 0.28;
+    const z = near(kiosk);
+    if (safe(x, z, 1)) {
+      b.props.add('binder', { x, z: z - 0.58, y: 0.98, rotY: kiosk.side * Math.PI / 2 });
+      b.props.add('bookHardcover', { x: x + kiosk.side * 0.06, z: z - 0.2, y: 0.98, rotY: kiosk.side * Math.PI / 2 });
+      b.props.add('bookSoftcover', { x: x - kiosk.side * 0.06, z: z + 0.06, y: 0.98, rotY: kiosk.side * Math.PI / 2 });
+      b.props.add('magazine', { x, z: z + 0.36, y: 0.98, rotY: kiosk.side * Math.PI / 2 });
+    }
+    const cx = frontOf(kiosk) + kiosk.side * 1.85;
+    const cz = kiosk.maxZ - 0.42;
+    if (safe(cx, cz, 1.2)) b.props.add('crate2', { x: cx, z: cz, y: 0.03, rotY: 0.2 });
+  }
+
+  const chop = stalls.find((s) => s.kind === 'chop bar');
+  if (chop) {
+    const x = frontOf(chop) + chop.side * 1.25;
+    const z = near(chop);
+    if (safe(x, z, 1.2)) b.props.add('pillows', { x, z, y: 0.46, rotY: chop.side * Math.PI / 2 });
+  }
+
+  const shopZ = shopFronts[2] ?? shopFronts[0];
+  if (shopZ !== undefined) {
+    // shopfronts.ts puts the wall at min(walkwayEdge(z), walkwayEdge(z + w)); the spare shutter rests just outside it.
+    const x = Math.min(roadCentreX(shopZ), roadCentreX(shopZ + 4)) - APPROACH.roadWidth / 2 - APPROACH.shoulder + 0.18;
+    if (safe(x, shopZ, 1.2)) b.props.add('shutter', { x, z: shopZ, y: 0.32, rotY: Math.PI / 2 });
+  }
 }
 
 /** Every road except Poly Road itself: where its gutters pass under a crossing road. */

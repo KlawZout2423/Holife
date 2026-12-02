@@ -25,7 +25,7 @@ function viewWithOneBody() {
   priv.drawn = 0;
   priv.ground = null;
 
-  const calls = { settle: 0, resync: 0, play: [] as string[], stop: [] as number[] };
+  const calls = { settle: 0, resync: 0, play: [] as string[], stop: [] as number[], move: [] as string[], moveStop: [] as number[] };
   let playOnce = false;
   const body = {
     seated: false,
@@ -41,12 +41,14 @@ function viewWithOneBody() {
       return true;
     },
     stopGesture(fade: number) { calls.stop.push(fade); },
+    playMove(name: string) { calls.move.push(name); return true; },
+    stopMove(fade: number) { calls.moveStop.push(fade); },
     update() {},
   };
   const group = new THREE.Group();
   const slot = {
     group, body, pending: 1, lift: 0, aboard: null, groundAt: (_x: number, _z: number) => 0,
-    acts: 1, pendingGesture: null as string | null, gestureWait: 0,
+    acts: 1, pendingGesture: null as string | null, gestureWait: 0, actingMove: null as string | null,
     props: new THREE.Group(),
   };
   priv.slots.set(1, slot);
@@ -90,4 +92,16 @@ test('a replacement gesture fades the old one out and retries after the fade', (
   view.update(GESTURE_FADE + 0.01, [acting], camera);
   assert.deepEqual(calls.play, ['Taunt', 'Taunt'], 'retried after the fade');
   assert.equal(slot.pendingGesture, null, 'pending cleared');
+});
+
+test('talking plays the model’s own Talk move and hands the pose back when the line is done', () => {
+  const { view, slot, calls, agent, camera } = viewWithOneBody();
+  slot.pending = 0;
+  const talking = { ...agent, acts: 2, act: 'Talk', still: 1 } as unknown as Agent;
+  view.update(1 / 60, [talking], camera);
+  assert.deepEqual(calls.move, ['Talk'], 'Talk is a model move, not a baked crowd gesture');
+  assert.equal(slot.actingMove, 'Talk');
+  view.update(1.1, [{ ...talking, still: 0 }] as unknown as Agent[], camera);
+  assert.deepEqual(calls.moveStop, [GESTURE_FADE], 'the move fades back when the cue ends');
+  assert.equal(slot.actingMove, null);
 });

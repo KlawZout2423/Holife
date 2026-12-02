@@ -51,6 +51,10 @@ export interface RoutinePlan {
 export interface RoutineGame {
   plan(hours: number, me: { x: number; z: number }, dt?: number): RoutinePlan;
   update(dt: number, hours: number, me: { x: number; z: number }): void;
+  /** Hail and stop the nearest AI keke within 18 m so a walking player can board it. */
+  hailKeke(x: number, z: number): boolean;
+  /** Index of the nearest moving/active AI keke within 18 m that can be hailed right now, or null. */
+  nearestHailableKeke(x: number, z: number): number | null;
 }
 
 /** Walking points on the map, used where a role stands or starts a run. */
@@ -166,6 +170,23 @@ export function createRoutineGame(opts: RoutineGameOpts): RoutineGame {
 
   /** Ids shared by the two AI kekes; the player's keke and parked spares stay under the caller's control. */
   const aiIndices = () => (kekes ? [0, 1].filter((i) => i < kekes.spots.length && i !== kekes.driven) : []);
+  let hailedIdx: number | null = null;
+  let hailedTimer = 0;
+  const findHailable = (x: number, z: number): number | null => {
+    if (!kekes) return null;
+    let best: number | null = null;
+    let bestD = 18;
+    for (const i of aiIndices()) {
+      if (i === hailedIdx && hailedTimer > 0) continue;
+      const s = kekes.spots[i];
+      const d = Math.hypot(s.x - x, s.z - z);
+      if (d < bestD) {
+        bestD = d;
+        best = i;
+      }
+    }
+    return best;
+  };
   const mine = (a: Agent | null) => !!a && posts.has(a.id) && crowd.agents.includes(a);
   const free = (role: Role) => crowd.agents.filter((a) => a.role === role && !a.held && !posts.has(a.id));
 
@@ -586,6 +607,11 @@ export function createRoutineGame(opts: RoutineGameOpts): RoutineGame {
           engine.push(false);
           continue;
         }
+        if (i === hailedIdx && hailedTimer > 0) {
+          controls.push(parked);
+          engine.push(true);
+          continue;
+        }
         const spot = kekes!.spots[i];
         const m = kekes!.motions[i];
         const result = kekeStep(ai[i] ?? (ai[i] = newAIKeke()), {
@@ -630,6 +656,14 @@ export function createRoutineGame(opts: RoutineGameOpts): RoutineGame {
     update(dt, hours, meNow): void {
       lastDt = dt;
       Object.assign(me, meNow);
+      if (hailedTimer > 0) {
+        hailedTimer = Math.max(0, hailedTimer - dt);
+        const s = hailedIdx !== null ? kekes?.spots[hailedIdx] : undefined;
+        if (hailedTimer <= 0 || !s || hailedIdx === kekes?.driven || Math.hypot(s.x - meNow.x, s.z - meNow.z) > 26) {
+          hailedIdx = null;
+          hailedTimer = 0;
+        }
+      }
       const h = h24(hours);
       errandClock += dt;
       guardsAt(h);
@@ -639,6 +673,16 @@ export function createRoutineGame(opts: RoutineGameOpts): RoutineGame {
       shopkeepersAt(h);
       townspeopleAt(rosterFor(hours, me));
       alertGuards(dt, meNow);
+    },
+    hailKeke(x, z): boolean {
+      const idx = findHailable(x, z);
+      if (idx === null) return false;
+      hailedIdx = idx;
+      hailedTimer = 9;
+      return true;
+    },
+    nearestHailableKeke(x, z): number | null {
+      return findHailable(x, z);
     },
   };
 }

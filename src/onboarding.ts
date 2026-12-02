@@ -188,12 +188,11 @@ export function titleChoices(save: SaveData | null, state: OnboardState): ('star
 export type Stage = 'create' | 'welcome' | 'tutorial';
 
 /**
- * The screens after the title: Start and New game make a character and say welcome; the controls tutorial runs
- * until it has been done (or skipped) once. Continue goes straight back in, into the tutorial if they left mid-way.
+ * The screens after the title: Start and New game make a character and drop the player straight into Ho's opening
+ * story ("First Day in Ho") without a forced mechanical checklist; Continue goes straight back in.
  */
-export function stagesFor(choice: 'start' | 'continue' | 'new', state: OnboardState): Stage[] {
-  const tutorial: Stage[] = state.tutorial === 'todo' ? ['tutorial'] : [];
-  return choice === 'continue' ? tutorial : ['create', 'welcome', ...tutorial];
+export function stagesFor(choice: 'start' | 'continue' | 'new', _state: OnboardState): Stage[] {
+  return choice === 'continue' ? [] : ['create'];
 }
 
 /**

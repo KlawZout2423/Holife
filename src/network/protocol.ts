@@ -3,6 +3,8 @@
  * Defines network messages exchanged between client and server, and the limits the server holds clients to.
  */
 
+import type { Lifestyle } from '../lifestyle.ts';
+import { cleanLifestyle } from '../lifestyle.ts';
 import type { SocialClientMessage, SocialServerMessage } from './socialProtocol.ts';
 
 export type GaitType = 'idle' | 'walk' | 'jog' | 'sprint';
@@ -18,6 +20,8 @@ export interface PlayerState {
   seated?: boolean;
   /** The vehicle they're driving, or null: everybody else moves their copy of it along with them. */
   ride?: RideState | null;
+  /** The room grade's social status, shown on remote name tags; never changes movement or fares. */
+  lifestyle?: Lifestyle;
 }
 
 /**
@@ -25,7 +29,7 @@ export interface PlayerState {
  * where it is and how it's leaning, how fast and how its wheels are turned, and whether its horn is going.
  */
 export interface RideState {
-  fleet: 'keke' | 'car';
+  fleet: 'keke' | 'car' | 'bike';
   index: number;
   x: number;
   y: number;
@@ -37,7 +41,7 @@ export interface RideState {
   steer: number;
   horn: boolean;
 }
-const FLEETS: readonly RideState['fleet'][] = ['keke', 'car'];
+const FLEETS: readonly RideState['fleet'][] = ['keke', 'car', 'bike'];
 /** Vehicles in a fleet, at most (indices past it are refused), and the fastest a car may be said to go, m/s. */
 const MAX_VEHICLE_INDEX = 63;
 const MAX_RIDE_SPEED = 80;
@@ -141,10 +145,10 @@ export function cleanRide(value: unknown): RideState | null {
  * used at all (a missing or impossible position), so one bad client can't put NaN into everybody's world.
  */
 export function cleanState(msg: Record<string, unknown>): PlayerState | null {
-  const { x, y, z, yaw, speed, gait, seated, ride } = msg;
+  const { x, y, z, yaw, speed, gait, seated, ride, lifestyle } = msg;
   if (!finite(x) || !finite(y) || !finite(z) || !finite(yaw)) return null;
   if (Math.abs(x) > MAX_COORD || Math.abs(y) > MAX_COORD || Math.abs(z) > MAX_COORD) return null;
-  return {
+  const clean: PlayerState = {
     x,
     y,
     z,
@@ -154,4 +158,7 @@ export function cleanState(msg: Record<string, unknown>): PlayerState | null {
     seated: seated === true,
     ride: cleanRide(ride), // null clears the last one when they get out
   };
+  const life = cleanLifestyle(lifestyle);
+  if (life) clean.lifestyle = life; // absent/invalid stays absent, so old clients and snapshots are unchanged
+  return clean;
 }

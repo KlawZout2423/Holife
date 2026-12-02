@@ -182,7 +182,8 @@ export function buildRoadBumps(scene: THREE.Scene, plan = planBumps()): RoadBump
       const w = BUMPS.ramp.stripe;
       for (let c = -q.half + w / 2; c + w <= q.half; c += 2 * w) paint.push(rampGeometry(q, top + 0.008, c, c + w));
     }
-    scene.add(single('speed ramps', mergeAll(hump), pavementMaterial('asphalt', 0xffffff, 1.08)));
+    // The older worn tarmac on the ramps and broken pothole rims; the open road uses the new asphalt_02.
+    scene.add(single('speed ramps', mergeAll(hump), pavementMaterial('asphaltWorn', 0xffffff, 1.08)));
     scene.add(single('speed ramp paint', mergeAll(paint), lambert({ color: 0xe9e4d6 })));
   }
   if (plan.potholes.length) {
@@ -195,8 +196,7 @@ export function buildRoadBumps(scene: THREE.Scene, plan = planBumps()): RoadBump
       holes.push(blob(p, shape, 0.8, top + 0.01));
     }
     // Broken edges darker than the road, red laterite in the hole, darker for the damp and the shadow.
-    const rim = lambert({ color: 0x2b2826 });
-    rim.userData.ground = 'asphalt'; // broken tarmac (ground.ts GroundKind)
+    const rim = pavementMaterial('asphaltWorn', 0x2b2826, 0.72);
     scene.add(single('pothole rims', mergeAll(rims), rim));
     scene.add(single('potholes', mergeAll(holes), groundMaterial('earth', 0xb48a72, 0.62)));
   }

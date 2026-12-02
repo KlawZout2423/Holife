@@ -55,6 +55,8 @@ export interface Options {
   /** The player collides with it (only for things that reach the ground). */
   solid?: boolean;
   material?: THREE.Material;
+  /** Paint/markings sit a couple of centimetres above the road; feet and wheels stay on the road below. */
+  paint?: boolean;
 }
 
 const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0); // pivot at the base
@@ -73,6 +75,8 @@ export const lambert = (params: THREE.MeshLambertMaterialParameters = {}): THREE
 function finish<T extends THREE.Object3D>(obj: T, name: string, opts: Options): T {
   obj.name = name;
   obj.userData.solid = opts.solid === true;
+  // Road paint, parking bays and pitch markings are decoration: they must not lift the player 2 cm.
+  obj.userData.paint = opts.paint === true || /(\b|_)(lines?|markings?|paint)(\b|_)/i.test(name);
   return obj;
 }
 

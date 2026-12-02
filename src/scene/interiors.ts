@@ -60,6 +60,8 @@ export interface Frame {
 
 export interface InteriorPlan {
   id: number;
+  /** How far the OSM building was lifted to meet the graded terrain; added to its floor, ceiling and porch. */
+  padY?: number;
   /** The OSM outline, the outside face of the walls (`shell`: the outline, or with a corridor its front pulled back
    * behind it), and the walls' inside. */
   outline: number[];
@@ -135,6 +137,43 @@ export function boxRing(fr: Frame, b: { u0: number; u1: number; v0: number; v1: 
 
 /** A strip of wall along a ring's side, from outside point a..b to inside point a'..b'. */
 const quadRing = (a: P2, b: P2, bi: P2, ai: P2): number[] => [...a, ...b, ...bi, ...ai];
+
+/** Where segment a..b crosses segment c..d: the parameter along a..b (0..1), or null. */
+function crossParam(a: P2, b: P2, c: P2, d: P2): number | null {
+  const [rx, rz] = [b[0] - a[0], b[1] - a[1]];
+  const [sx, sz] = [d[0] - c[0], d[1] - c[1]];
+  const den = rx * sz - rz * sx;
+  if (Math.abs(den) < 1e-12) return null;
+  const t = ((c[0] - a[0]) * sz - (c[1] - a[1]) * sx) / den;
+  const u = ((c[0] - a[0]) * rz - (c[1] - a[1]) * rx) / den;
+  if (t < -1e-9 || t > 1 + 1e-9 || u < -1e-9 || u > 1 + 1e-9) return null;
+  return Math.max(0, Math.min(1, t));
+}
+
+/** The stretches of segment a..b that lie inside any of `rings`, as merged parameters 0..1. */
+function insideSpans(a: P2, b: P2, rings: readonly Ring[]): [number, number][] {
+  const ts = [0, 1];
+  for (const o of rings) {
+    for (let k = 0; k < o.length; k += 2) {
+      const j = (k + 2) % o.length;
+      const t = crossParam(a, b, [o[k], o[k + 1]], [o[j], o[j + 1]]);
+      if (t !== null) ts.push(t);
+    }
+  }
+  ts.sort((p, q) => p - q);
+  const out: [number, number][] = [];
+  for (let k = 0; k + 1 < ts.length; k++) {
+    const [t0, t1] = [ts[k], ts[k + 1]];
+    if (t1 - t0 < 1e-9) continue;
+    const m = (t0 + t1) / 2;
+    const [x, z] = [a[0] + (b[0] - a[0]) * m, a[1] + (b[1] - a[1]) * m];
+    if (!rings.some((o) => pointInRing(x, z, o))) continue;
+    const last = out[out.length - 1];
+    if (last && t0 - last[1] < 1e-9) last[1] = t1;
+    else out.push([t0, t1]);
+  }
+  return out;
+}
 
 // [guess] colours inside.
 const PAINT = [0xf1ead8, 0xe8efe6, 0xf3e3c9, 0xdfe8ef, 0xf2f0ea, 0xe9dccb];
@@ -234,11 +273,31 @@ function planOne(f: Footprint, others: readonly Ring[], nearRoad: (x: number, z:
   const occluders: { ring: number[]; top: number }[] = [];
   const P = (k: number): P2 => [shell[k % shell.length], shell[(k + 1) % shell.length]];
   const I = (k: number): P2 => [inner[k % inner.length], inner[(k + 1) % inner.length]];
+  // Two OSM footprints can overlap (especially after a house is nudged off the road). Only the later ring drops the
+  // shared stretch; the earlier one keeps a wall there. Dropping the whole side left a see-through gap wherever a
+  // neighbour covered only part of it, so the camera could look through the house into the next one. Split each side
+  // at the overlap instead and keep every stretch that is still this house's wall.
+  const later = others.filter((o) => o[0] > shell[0] || (o[0] === shell[0] && o[1] > shell[1]));
   for (let i = 0; i < shell.length; i += 2) {
     if (i === side) continue;
-    const ring = quadRing(P(i), P(i + 2), I(i + 2), I(i));
-    rings.push(ring);
-    occluders.push({ ring, top: f.top });
+    const [out0, out1] = [P(i), P(i + 2)];
+    const [in0, in1] = [I(i), I(i + 2)];
+    const len = Math.hypot(in1[0] - in0[0], in1[1] - in0[1]);
+    if (len < 1e-6) continue;
+    const [idx, idz] = [(in1[0] - in0[0]) / len, (in1[1] - in0[1]) / len];
+    const olen = Math.hypot(out1[0] - out0[0], out1[1] - out0[1]);
+    const [odx, odz] = olen > 1e-6 ? [(out1[0] - out0[0]) / olen, (out1[1] - out0[1]) / olen] : [idx, idz];
+    const covered = later.length ? insideSpans(in0, in1, later).map(([a, b]): [number, number] => [a * len, b * len]) : [];
+    for (const [t0, t1] of solidPieces(covered, len)) {
+      if (t1 - t0 < 1e-3) continue;
+      const a: P2 = [out0[0] + odx * t0, out0[1] + odz * t0];
+      const b: P2 = [out0[0] + odx * t1, out0[1] + odz * t1];
+      const bi: P2 = [in0[0] + idx * t1, in0[1] + idz * t1];
+      const ai: P2 = [in0[0] + idx * t0, in0[1] + idz * t0];
+      const ring = quadRing(a, b, bi, ai);
+      rings.push(ring);
+      occluders.push({ ring, top: f.top });
+    }
   }
   if (corridor) {
     for (const ring of corridorColumns(corridor)) {
@@ -367,6 +426,7 @@ function furnish(plan: InteriorPlan, f: Footprint, doorIn: P2): void {
   }
   // Each partition spans the inside wall to wall where it crosses, with a doorway near one end.
   const doorways: P2[] = [];
+  const doorFrames: P2[] = [];
   const keepOut: { u: number; v: number; r: number }[] = [{ ...pt(toFrame(fr, doorIn[0], doorIn[1])), r: 1.25 }];
   const rooms: [number, number][] = [];
   let from = uMin;
@@ -406,12 +466,25 @@ function furnish(plan: InteriorPlan, f: Footprint, doorIn: P2): void {
       plan.occluders.push({ ring, top: INSIDE.ceiling });
     }
     doorways.push(toWorld(fr, c, vd));
+    doorFrames.push([c, vd]);
     keepOut.push({ u: c - 0.7, v: vd, r: 0.85 }, { u: c + 0.7, v: vd, r: 0.85 });
     rooms.push([from, c - Pw]);
     from = c + Pw;
   });
   rooms.push([from, uMax]);
   plan.doorways = doorways;
+  // A doorway is no use if furniture blocks the way from its neck to the room's clear spot. Keep a walkable aisle
+  // from each doorway into the room on either side; the old neck discs alone allowed a cupboard and a table to
+  // pinch the route to a gap the player cannot pass.
+  for (let k = 0; k < doorFrames.length; k++) {
+    const [c, vd] = doorFrames[k];
+    for (const room of [rooms[k], rooms[k + 1]]) {
+      if (!room) continue;
+      const uc = (room[0] + room[1]) / 2;
+      const vc = (vMin + vMax) / 2;
+      for (let t = 0.25; t <= 1; t += 0.25) keepOut.push({ u: c + (uc - c) * t, v: vd + (vc - vd) * t, r: 0.85 });
+    }
+  }
   for (const [a, b] of rooms) keepOut.push({ u: (a + b) / 2, v: (vMin + vMax) / 2, r: 0.55 });
   plan.rooms = [doorIn, ...rooms.map(([a, b]): P2 => toWorld(fr, (a + b) / 2, (vMin + vMax) / 2)).filter(([x, z]) => pointInRing(x, z, plan.inner))];
 
@@ -745,10 +818,11 @@ const rectOf = ([ua, va]: P2, [ub, vb]: P2) => ({ u0: Math.min(ua, ub), u1: Math
  * has them, on the ground floor), the door's reveals and an open door leaf, the floor and the ceiling, the
  * partitions and the furniture.
  */
-export function drawInterior(plan: InteriorPlan, f: Footprint, batch: StaticBatch, props?: RealProps): void {
+export function drawInterior(plan: InteriorPlan, f: Footprint, batch: StaticBatch, props?: RealProps, floorSink?: (tri: number[]) => void): void {
+  const pad = f.padY ?? 0;
   const T = INSIDE.wall;
-  const C = INSIDE.ceiling;
-  const Fy = INSIDE.floor;
+  const C = pad + INSIDE.ceiling;
+  const Fy = pad + INSIDE.floor;
   const r = plan.shell;
   const inner = plan.inner;
   const paint = (f.campus ? CAMPUS_PAINT : PAINT)[f.id % (f.campus ? CAMPUS_PAINT.length : PAINT.length)];
@@ -814,7 +888,7 @@ export function drawInterior(plan: InteriorPlan, f: Footprint, batch: StaticBatc
       if (i === plan.side && f.facade) continue; // the shopfront: the windows are its glass
       const [tx, tz] = [(bx - ax) / ilen, (bz - az) / ilen];
       const [cx, cz] = [ax + tx * t - onx * 0.02, az + tz * t - onz * 0.02];
-      wallQuad(cx - tx * 0.6, cz - tz * 0.6, cx + tx * 0.6, cz + tz * 0.6, WINDOW.sill, WINDOW.sill + WINDOW.height, n, 0xcfe1ec);
+      wallQuad(cx - tx * 0.6, cz - tz * 0.6, cx + tx * 0.6, cz + tz * 0.6, pad + WINDOW.sill, pad + WINDOW.sill + WINDOW.height, n, 0xcfe1ec);
     }
   }
   // Floor and ceiling over the inside outline.
@@ -823,6 +897,11 @@ export function drawInterior(plan: InteriorPlan, f: Footprint, batch: StaticBatc
   for (const [a, b, c] of THREE.ShapeUtils.triangulateShape(contour, [])) {
     const p = [a, b, c].map((k) => contour[k]);
     quadTri(batch, p, Fy, [0, 1, 0], floor);
+    if (floorSink) {
+      const [pa, pb, pc] = p.map((v) => [v.x, Fy, v.y]);
+      const cross = (pb[2] - pa[2]) * (pc[0] - pa[0]) - (pb[0] - pa[0]) * (pc[2] - pa[2]);
+      floorSink((cross >= 0 ? [pa, pb, pc] : [pa, pc, pb]).flat());
+    }
     quadTri(batch, p, C, [0, -1, 0], CEILING, LIT_UP);
   }
   // Partitions and furniture.

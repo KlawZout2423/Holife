@@ -67,6 +67,10 @@ class Townspeople implements RunCrowd {
   private readonly crowd: Crowd;
   private readonly seats: () => readonly Seat[];
   private readonly spot: (at: StopId, k: number) => { x: number; z: number; faceX: number; faceZ: number };
+  /** The one getting off now, and the last one who did, until they have stepped clear of the door. Passengers get
+   *  down one at a time, in the order they got on, instead of all rising and pouring out together. */
+  private alighting: number | null = null;
+  private cleared: { id: number; x: number; z: number } | null = null;
 
   constructor(crowd: Crowd, seats: () => readonly Seat[], spot: (at: StopId, k: number) => { x: number; z: number; faceX: number; faceZ: number }) {
     this.crowd = crowd;
@@ -118,24 +122,39 @@ class Townspeople implements RunCrowd {
   }
 
   alight(to: Dest): boolean {
-    let busy = false;
+    // Finish the one who is getting off; only when they are down and walking clear does the next start.
+    if (this.alighting !== null) {
+      const q = this.people.find((p) => p.id === this.alighting);
+      const a = q ? this.agent(q.id) : null;
+      if (!q) this.alighting = null;
+      else if (!a) {
+        q.phase = 'gone';
+        this.alighting = null;
+      } else if (!a.seat && a.state === 'wait') {
+        this.cleared = { id: a.id, x: a.x, z: a.z };
+        this.crowd.release(a); // out and on their way
+        q.phase = 'gone';
+        this.alighting = null;
+      } else return false;
+    }
+    if (this.cleared) {
+      const a = this.agent(this.cleared.id);
+      if (a && Math.hypot(a.x - this.cleared.x, a.z - this.cleared.z) < 1.4) return false; // still in the doorway
+      this.cleared = null;
+    }
     for (const q of this.people) {
-      if (q.to !== to || (q.phase !== 'aboard' && q.phase !== 'alighting')) continue;
+      if (q.to !== to || q.phase !== 'aboard') continue;
       const a = this.agent(q.id);
       if (!a) {
         q.phase = 'gone';
         continue;
       }
-      if (q.phase === 'aboard') {
-        this.crowd.leaveSeat(a);
-        q.phase = 'alighting';
-      }
-      if (!a.seat && a.state === 'wait') {
-        this.crowd.release(a); // out and on their way
-        q.phase = 'gone';
-      } else busy = true;
+      this.crowd.leaveSeat(a);
+      q.phase = 'alighting';
+      this.alighting = q.id;
+      return false; // one at a time
     }
-    return !busy;
+    return true;
   }
 
   abandon(at: StopId): number {
@@ -181,10 +200,14 @@ class Townspeople implements RunCrowd {
 
   /** Where everybody is, for the doors, with the bus they are getting into or out of. */
   moving(): DoorPoint[] {
-    return this.people
+    const out = this.people
       .filter((q) => q.phase === 'boarding' || q.phase === 'alighting')
       .flatMap((q) => this.agent(q.id) ?? [])
       .map((a) => ({ x: a.x, z: a.z, carrier: a.seat ? boardingOf(a.seat)?.carrier : undefined }));
+    // Keep the door open while the last one out steps clear, so it doesn't flap between passengers.
+    const clearing = this.cleared ? this.agent(this.cleared.id) : null;
+    if (clearing) out.push({ x: clearing.x, z: clearing.z, carrier: undefined });
+    return out;
   }
 }
 
@@ -331,6 +354,8 @@ export interface BusLineGame {
   readonly holding: boolean;
   /** You're on a run, or have one coming. */
   readonly busy: boolean;
+  /** Book the opening run for the story (idempotent while it is still on your roster). */
+  startStoryRun(): Departure | null;
   /** The AI buses' controls this frame, over the routine's plan for the cars (which leaves buses parked). */
   steer(plan: VehiclePlan, movers: readonly Mover[]): VehiclePlan;
   /** After the vehicles have moved: the runs, the stops, the people, the pay. `remote`: cars other players drive. */
@@ -346,7 +371,15 @@ export interface BusLineGame {
 }
 
 /** The bus line, or null in a world without buses or townspeople (?nocrowd, the fixed views). Browser only. */
-export function createBusLine(opts: { scene: THREE.Scene; world: WorldInfo; crowd: Crowd | null; fares: FaresGame | null; minimap: Minimap | null }): BusLineGame | null {
+export function createBusLine(opts: {
+  scene: THREE.Scene;
+  world: WorldInfo;
+  crowd: Crowd | null;
+  fares: FaresGame | null;
+  minimap: Minimap | null;
+  /** The opening story listens here: a safe run or a failed one, with its stars. */
+  onRunResult?: (result: 'done' | 'failed', stars: number) => void;
+}): BusLineGame | null {
   const { scene, world, crowd, fares } = opts;
   const fleet: VehicleFleet | null = world.vehicles;
   if (!crowd || !fleet) return null;
@@ -367,6 +400,8 @@ export function createBusLine(opts: { scene: THREE.Scene; world: WorldInfo; crow
   let mark: THREE.Group | null = null;
   let card: { el: HTMLDivElement; left: number } | null = null;
   let toldNoRun = false;
+  /** The run booked for Chapter 01; kept so re-entering the stage cannot book a second one. */
+  let storyDep: Departure | null = null;
 
   const seatsOf = (L: LineBus) => () => passengerSeats(fleet.seats[L.i]);
   const driverSeat = (L: LineBus) => fleet.seats[L.i].find((s) => boardingOf(s)?.driver) ?? null;
@@ -494,12 +529,16 @@ export function createBusLine(opts: { scene: THREE.Scene; world: WorldInfo; crow
           const p = ev.pay;
           fares?.wallet.receive(p.total);
           fares?.showMoney();
+          storyDep = null;
+          opts.onRunResult?.('done', p.stars);
           toast(`🚌 Run done! ${'★'.repeat(p.stars)}${'☆'.repeat(3 - p.stars)} · paid ${cedis(p.total)}`, 'money');
           toast(`Wage ${cedis(p.wage)} + students ${cedis(p.students)}${p.bonus ? ` + smooth driving ${cedis(p.bonus)}` : ''}${p.fines ? ` − fines ${cedis(p.fines)}` : ''}. "${ev.line}"`);
           break;
         }
         case 'failed':
           hideCard();
+          storyDep = null;
+          opts.onRunResult?.('failed', 0);
           toast(`❌ ${ev.why} No pay for this run.`, 'big');
           break;
       }
@@ -534,6 +573,21 @@ export function createBusLine(opts: { scene: THREE.Scene; world: WorldInfo; crow
     },
     get busy() {
       return !!myBus() || roster.mine.size > 0;
+    },
+
+    startStoryRun() {
+      if (storyDep && roster.mine.has(storyDep.id)) return storyDep;
+      const next = departuresBetween(hoursNow - 0.25, hoursNow + 1.5, buses.length)[0];
+      const dep: Departure = next ?? {
+        id: `story-${Math.floor(hoursNow * 60)}`,
+        bus: 1 % buses.length,
+        at: hoursNow,
+        kind: hoursNow < BUS.turn ? 'toCampus' : 'toHostels',
+      };
+      roster.take(dep);
+      storyDep = dep;
+      toast(`🚌 Transport office: ${describe(dep)} is your first job. Get to the bus park at Defiat Hostel and drive safely — bring the bus back.`, 'big');
+      return dep;
     },
 
     steer(plan, now) {

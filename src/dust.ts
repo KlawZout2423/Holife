@@ -91,7 +91,8 @@ export class Dust {
       if (v < 0.3 && m.load < 0.5) continue;
       const sin = Math.sin(c.yaw);
       const cos = Math.cos(c.yaw);
-      for (const side of [1, -1]) {
+      const sides = spec.track < 0.2 ? [0] : [1, -1];
+      for (const side of sides) {
         // the back wheel's contact patch, just behind its middle
         const lx = (side * spec.track) / 2;
         const lz = spec.rearAxle - spec.tyre * 0.5;
@@ -101,11 +102,12 @@ export class Dust {
         const loose = DUST.rate[kind];
         let rate = loose * Math.max(0, v - DUST.from);
         if (loose > 0 && m.load > 0.5) rate += DUST.spin.rate * (loose / DUST.rate.earth) * m.load * Math.max(0, 1 - v / DUST.spin.under);
+        if (loose > 0 && m.braking && v > 2) rate += loose * 2.5;
         const smoking = loose === 0 && slide > DUST.smoke.from;
         if (smoking) rate = DUST.smoke.rate * (slide - DUST.smoke.from);
         const want = rate * dt;
         const n = Math.floor(want) + (this.rand() < want - Math.floor(want) ? 1 : 0);
-        for (let i = 0; i < n && this.puffs.length < DUST.max; i++) this.puff(smoking ? 'smoke' : 'dust', x, (c.y ?? 0) + spec.tyre * 0.6, z, s, sin, cos);
+        for (let i = 0; i < n && this.puffs.length < DUST.max; i++) this.puff(smoking ? 'smoke' : 'dust', x, (c.y ?? 0) + spec.tyre * 0.4, z, s, sin, cos);
       }
     }
   }

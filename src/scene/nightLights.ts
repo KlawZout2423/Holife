@@ -31,17 +31,17 @@ export interface Lamp {
  * size of the glow round the lamp (m), `light` its strength as a real light (candela) when it's one of the nearest.
  */
 export const LAMP_KINDS: Record<LampKind, { reach: number; pool: number; glow: number; light: number; colors: number[]; on: [number, number] }> = {
-  // LED street lamps, cool white, on photocells: the first on
-  street: { reach: 10, pool: 0.5, glow: 2.4, light: 24, colors: [0xf2f4ff, 0xfff1dc], on: [0.3, 0.45] },
-  campus: { reach: 10, pool: 0.5, glow: 2.4, light: 24, colors: [0xfff4e2], on: [0.3, 0.45] },
+  // Sodium-warm street lamps, on photocells: the first on, while the low sun is still about
+  street: { reach: 10, pool: 0.58, glow: 2.8, light: 26, colors: [0xffd9a0, 0xfff1dc], on: [0.24, 0.34] },
+  campus: { reach: 10, pool: 0.58, glow: 2.8, light: 26, colors: [0xffd9a0, 0xffe7c2], on: [0.24, 0.34] },
   // fluorescent tubes under the awnings: blue-white
-  shop: { reach: 4.5, pool: 0.4, glow: 1.1, light: 1.6, colors: [0xe8fff4, 0xf0f6ff], on: [0.4, 0.7] },
+  shop: { reach: 4.5, pool: 0.4, glow: 1.1, light: 1.6, colors: [0xe8fff4, 0xf0f6ff], on: [0.36, 0.54] },
   // bare bulbs at the stalls: warm
-  stall: { reach: 3.6, pool: 0.5, glow: 0.9, light: 1.5, colors: [0xffd49a, 0xffc680, 0xfff0d8], on: [0.45, 0.75] },
+  stall: { reach: 3.6, pool: 0.5, glow: 0.9, light: 1.5, colors: [0xffd49a, 0xffc680, 0xfff0d8], on: [0.42, 0.62] },
   // a bulb over the door: warm or a cool LED
-  porch: { reach: 3.4, pool: 0.42, glow: 0.8, light: 1.2, colors: [0xffd8a8, 0xffe2b8, 0xeef2ff], on: [0.5, 0.9] },
+  porch: { reach: 3.4, pool: 0.42, glow: 0.8, light: 1.2, colors: [0xffd8a8, 0xffe2b8, 0xeef2ff], on: [0.52, 0.82] },
   // a bulb in a white globe on a short post by the campus walks (paving.ts): low, soft, on a timer with the others
-  globe: { reach: 3.2, pool: 0.4, glow: 0.9, light: 1.0, colors: [0xfff0d8, 0xf6f4ee], on: [0.35, 0.55] },
+  globe: { reach: 3.2, pool: 0.4, glow: 0.9, light: 1.0, colors: [0xfff0d8, 0xf6f4ee], on: [0.46, 0.64] },
 };
 
 /** What the town has that lights up. */
@@ -55,7 +55,7 @@ export interface LampSources {
   /** Stalls (market.ts): their outline and which side of their road they're on (-1: facing +x). */
   stalls: readonly { minX: number; maxX: number; minZ: number; maxZ: number; side: -1 | 1 }[];
   /** Doors (interiors.ts): their two ends and outward normal, and whether it's a campus block. */
-  doors: readonly { ax: number; az: number; bx: number; bz: number; nx: number; nz: number; campus: boolean }[];
+  doors: readonly { ax: number; az: number; bx: number; bz: number; nx: number; nz: number; campus: boolean; y?: number }[];
   /** Globe lamps on short posts along the campus walks (paving.ts): the middle of each globe. */
   globes?: readonly { x: number; y: number; z: number }[];
   /** Lamps fixed where a building puts them (afeti.ts: the auditorium's floodlight): the lamp and its pool. */
@@ -94,7 +94,7 @@ export function planLamps(src: LampSources, rand: () => number): Lamp[] {
     if (rand() > (d.campus ? 0.85 : 0.65)) continue; // not every house has its porch light on
     const mx = (d.ax + d.bx) / 2;
     const mz = (d.az + d.bz) / 2;
-    add('porch', mx + d.nx * 0.18, 2.45, mz + d.nz * 0.18, mx + d.nx * 1.6, mz + d.nz * 1.6);
+    add('porch', mx + d.nx * 0.18, (d.y ?? 0) + 2.45, mz + d.nz * 0.18, mx + d.nx * 1.6, mz + d.nz * 1.6);
   }
   // A bulb in each globe: small and warm, its pool round the post. Last, so the lamps above keep their own draws.
   for (const g of src.globes ?? []) add('globe', g.x, g.y, g.z, g.x, g.z);

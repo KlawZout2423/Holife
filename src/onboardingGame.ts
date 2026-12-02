@@ -19,6 +19,7 @@ import { PLAYER_RADIUS, type PlayerController } from './player.ts';
 import type { FollowCamera } from './camera.ts';
 import type { WorldInfo } from './world.ts';
 import type { CharacterAsset } from './character.ts';
+import type { FirstDayGame } from './firstDayGame.ts';
 import type { LifeGame } from './lifeGame.ts';
 
 export interface Onboarding {
@@ -59,6 +60,7 @@ export function createOnboarding(o: {
   /** The name or body changed (main.ts: load the body, tell the other players, update the badge). */
   onProfile: (p: PlayerProfile, changedAvatar: boolean) => void;
   life: () => LifeGame | null;
+  firstDay?: () => FirstDayGame | null;
 }): Onboarding {
   const { player, controller, follow, world } = o;
   // the look they chose (kept with the profile, identity.ts), or any look until they choose one
@@ -164,6 +166,7 @@ export function createOnboarding(o: {
         save.begin(true);
         // A life starts again: lectures, friends, everybody's stories, and GH₵ 150 from home.
         o.life()?.reset();
+        o.firstDay?.()?.reset();
       }
       next();
     });
@@ -275,10 +278,15 @@ export function createOnboarding(o: {
     mutable.done = true;
     view.clear();
     if (!fresh) return;
-    setTimeout(() => {
-      toast('Your phone will buzz with lectures, friends and keke rides. Press P to check it.', 'class');
-      o.life()?.firstMission();
-    }, 1200);
+    const fd = o.firstDay?.();
+    if (fd) {
+      fd.start();
+    } else {
+      setTimeout(() => {
+        toast('Your phone will buzz with lectures, friends and keke rides. Press P to check it.', 'class');
+        o.life()?.firstMission();
+      }, 1200);
+    }
   };
 
   // What the tutorial can't see from the player: the map opened, a wave or an emote.

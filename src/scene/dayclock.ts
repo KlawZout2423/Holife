@@ -13,6 +13,7 @@
 import * as THREE from 'three';
 import { GEO_ANCHOR } from './geo.ts';
 import { DAYLIGHT, hazeColor, MOMENT, skyTurn, solarPosition, sunDirection, type Daylight } from './sky.ts';
+import { setScopedEnvironmentLevel, setScopedEnvironmentRotation } from './scopedEnvironments.ts';
 import { setStage1EnvironmentLevel, setStage1EnvironmentRotation } from './stage1Materials.ts';
 
 export const CLOCK = {
@@ -50,14 +51,14 @@ export function darknessAt(elevation: number): number {
  * The share of the day's light for a sun `elevation` degrees up. `sun`: the direct sunlight, gone as it sinks into
  * the haze on the horizon. `sky`: the light off the whole sky, fading through twilight to moonlight. `photo`: how bright
  * the sky photo (and the haze it sets the colour of) is drawn. `warm`: how far the sunlight has turned orange.
- * All 1 (and warm 0) for a sun 12° and more up, so the morning the world opens on looks just as it was made to.
+ * All 1 (and warm 0) for a sun 22° and more up, so the morning the world opens on looks just as it was made to.
  */
 export function lightAt(elevation: number): { sun: number; sky: number; photo: number; warm: number; moon: number } {
   return {
-    sun: smooth(-1, 12, elevation),
-    sky: CLOCK.night + (1 - CLOCK.night) * smooth(-8, 12, elevation),
-    photo: 0.1 + 0.9 * smooth(-8, 10, elevation),
-    warm: 1 - smooth(2, 18, elevation),
+    sun: smooth(-3, 12, elevation),
+    sky: CLOCK.night + (1 - CLOCK.night) * smooth(-10, 12, elevation),
+    photo: 0.1 + 0.9 * smooth(-10, 9, elevation),
+    warm: 1 - smooth(3, 22, elevation),
     // the full moon, opposite the sun: as high in the sky as the sun is under the horizon
     moon: smooth(0, 14, -elevation),
   };
@@ -176,13 +177,17 @@ export class DayClock {
     (this.moon.material as THREE.SpriteMaterial).opacity = smooth(-2, 3, -sun.elevation);
     this.moon.visible = sun.elevation < 2;
     d.sky.intensity = DAYLIGHT.skyIntensity * l.sky;
-    d.sky.color.copy(this.base.sky).lerp(CLOCK.moon, 1 - smooth(-8, 4, sun.elevation));
+    d.sky.color.copy(this.base.sky).lerp(CLOCK.moon, 1 - smooth(-8, 8, sun.elevation));
     this.scene.backgroundIntensity = this.base.background * l.photo;
     this.scene.backgroundRotation.set(0, skyTurn(dir), 0);
     // The stage-1 PBR surfaces take their reflections from the same photograph, so turn them with the sky.
     setStage1EnvironmentRotation(skyTurn(dir));
     setStage1EnvironmentLevel(l.photo); // and fade them (and the fill on faces) with the daylight
-    const haze = this.base.haze.clone().multiplyScalar(l.photo);
+    setScopedEnvironmentRotation(skyTurn(dir)); // the two opt-in HDRIs follow the same sky, never scene.environment
+    setScopedEnvironmentLevel(l.photo);
+    // Dusk haze catches the low sun, then gives way to the moon's blue as full night comes on.
+    const warmHaze = l.warm * (1 - this.darkness);
+    const haze = this.base.haze.clone().lerp(CLOCK.low, 0.35 * warmHaze).multiplyScalar(l.photo);
     if (this.scene.fog) (this.scene.fog as THREE.Fog).color.copy(haze);
     if (!(this.scene.background as THREE.Texture | null)?.isTexture) this.scene.background = haze; // before the photo loads
     this.background = this.scene.background;
@@ -193,7 +198,7 @@ export class DayClock {
       if (!list) return;
       for (const m of Array.isArray(list) ? list : [list]) {
         const std = m as THREE.MeshStandardMaterial;
-        if (!std.envMap || std.envMapIntensity === undefined) continue;
+        if (!std.envMap || std.envMapIntensity === undefined || std.userData.scopedEnvironment !== undefined) continue;
         if (!this.reflecting.has(std)) this.reflecting.set(std, std.envMapIntensity);
         std.envMapIntensity = this.reflecting.get(std)! * reflect;
       }

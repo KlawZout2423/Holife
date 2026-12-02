@@ -48,7 +48,7 @@ export const ROUTE = {
  * [osm] The earth road down Defiat Hostel's east side and on to Gbalave Street (OSM ways 27, 47 and 29 in allRoads
  * order), southbound. [guess] (414, 4) and (413.5, -6): the world's edge (x 420) cuts OSM's corner at (420, -3).
  */
-const EAST_ROAD: P[] = [
+export const EAST_ROAD: P[] = [
   [410.7, 100], [409.5, 62], [409, 50], [411, 18], [413, 8], [413.5, -6], [408, -24], [404, -29], [400, -35], [398, -41],
   [396, -48], [388, -55], [382, -61], [376, -66], [365, -74], [360, -78], [352, -95], [315.1, -145.1],
 ].map(([x, z]) => ({ x, z }));
@@ -83,6 +83,17 @@ function poly(z0: number, z1: number): P[] {
  * are parked back in them afterwards.
  */
 export const BAYS: readonly Pose[] = [397.5, 401.5, 405.5].map((x) => ({ x, z: 105, yaw: Math.PI }));
+
+/**
+ * The open apron the coaches reverse out into. It is not an OSM road, so the tree planter would otherwise put a
+ * trunk in the middle of every bay's departure; keep this ground clear without touching the route itself.
+ */
+export const BUS_PARK_CLEAR: readonly number[] = [
+  Math.min(...BAYS.map((b) => b.x)) - 5, Math.min(...BAYS.map((b) => b.z)) - 20,
+  Math.max(...BAYS.map((b) => b.x)) + 6, Math.min(...BAYS.map((b) => b.z)) - 20,
+  Math.max(...BAYS.map((b) => b.x)) + 6, Math.max(...BAYS.map((b) => b.z)) + 7,
+  Math.min(...BAYS.map((b) => b.x)) - 5, Math.max(...BAYS.map((b) => b.z)) + 7,
+];
 
 /** Where the line's stops are. Each `at` is the point the bus stops on; `wait` is where people stand for it. */
 export const STOPS = {

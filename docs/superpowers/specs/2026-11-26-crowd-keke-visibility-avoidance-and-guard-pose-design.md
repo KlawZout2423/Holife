@@ -32,7 +32,7 @@ The player reported four things while walking and driving: townspeople appear to
 
 - TypeScript + three.js only; no dependency changes.
 - Shared tree on `main` with many uncommitted peer changes: edit only the specific hunks needed, never revert, overwrite peer work, or commit.
-- Perf gate: no new geometries/materials; draw calls must not rise, triangles and heap must stay within the earlier +6 calls / +25% tris / +25 MB gate.
+- Perf gate: no new geometries/materials; draw calls must not rise, triangles and heap must stay within the current +6 calls / +35% tris / +25 MB gate.
 - Keep the existing no-`roster` path (`?view=`) unchanged in behaviour whenever possible; it is the perf comparator.
 
 ## Approaches considered

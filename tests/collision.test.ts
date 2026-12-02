@@ -2,7 +2,8 @@
 // Expected numbers are worked out by hand from the fixture box below, not computed by the code under test.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { moveWithCollision, overlapsAny, type Rect } from '../src/collision.ts';
+import { moveWithCollision, overlapsAny, type CollisionContact, type Rect } from '../src/collision.ts';
+import { Walls } from '../src/walls.ts';
 
 const R = 0.5; // player half-size used in these tests
 const WALL: Rect = { minX: 10, maxX: 20, minZ: -5, maxZ: 5 };
@@ -114,4 +115,36 @@ test('overlapsAny: inside counts, touching and outside do not', () => {
   assert.equal(overlapsAny(9.4, 0, R, [WALL]), false, '0.1 m short of the face (edge at 9.9)');
   assert.equal(overlapsAny(9.5, 0, R, [WALL]), false, 'exactly touching');
   assert.equal(overlapsAny(0, 0, R, [WALL]), false, 'far away');
+});
+
+test('contacts name the face that stopped the move', () => {
+  const p = { x: 5, z: 0 };
+  const contacts: CollisionContact[] = [];
+  moveWithCollision(p, 10, 0, R, [WALL], WORLD, undefined, contacts);
+  assert.ok(contacts.length > 0, 'a contact was reported');
+  const hit = contacts.find((c) => c.nx === -1 && c.nz === 0);
+  assert.ok(hit, `the -X face: ${JSON.stringify(contacts)}`);
+  close(hit.x, 10, 'contact point on the face');
+  assert.ok(hit.depth <= 0, 'the sweep stopped before overlapping');
+});
+
+test('a character already inside a box is settled out to the offset gap', () => {
+  const p = { x: 9.8, z: 0 };
+  const contacts: CollisionContact[] = [];
+  moveWithCollision(p, 0, 0, R, [WALL], WORLD, undefined, contacts);
+  assert.ok(!inside(p, R, WALL), `ended at ${p.x.toFixed(3)}`);
+  close(p.x, 9.5, 'pushed back to the near face');
+  assert.ok(contacts.some((c) => c.nx === -1 && c.depth > 0), 'the depenetration was reported');
+});
+
+test('an angled wall is slid along instead of sticking; its normal is reported', () => {
+  // A thin strip along z = x .. x + 0.5, so a +X move meets it at 45°.
+  const walls = new Walls([[-10, -10, 10, 10, 10, 10.5, -10, -9.5]]);
+  const p = { x: 0, z: 3 };
+  const contacts: CollisionContact[] = [];
+  const blocked = moveWithCollision(p, 8, 0, R, [], WORLD, walls, contacts);
+  assert.equal(blocked, true, 'the wall took part of the move');
+  assert.ok(p.x > 1.5, `still travelled forward to x ${p.x.toFixed(2)}`);
+  assert.ok(p.z > 3.5, `and slid up the wall to z ${p.z.toFixed(2)}`);
+  assert.ok(contacts.some((c) => c.nx < -0.4 && c.nz > 0.4), `outward normal: ${JSON.stringify(contacts)}`);
 });

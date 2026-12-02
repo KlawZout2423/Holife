@@ -4,7 +4,7 @@
 // An avatar that carries a clip of its own for the emote (the custom player's Wave, Dance) plays that; a Rocketbox
 // body plays the baked Mixamo clip (character.ts playGesture, public/models/anim/mixamo-extra.glb). Sitting down or
 // riding, the emote is only the bubble over the head.
-import type { Gesture } from './character.ts';
+import type { EmoteGesture, Gesture } from './character.ts';
 import { EMOTES, type EmoteId } from './network/socialProtocol.ts';
 
 /** What a body needs to act an emote out: CharacterBody, and on avatars with clips of their own its moves. */
@@ -30,7 +30,7 @@ export function performEmote(body: Performer, emote: EmoteId): 'move' | 'gesture
  * How long each baked clip lasts once loaded (s), for the crowd to stand still through it: crowd.ts has no three.js
  * and never sees the clips. Measured off the bundle; tests/bodyEmotes.test.ts checks them against it.
  */
-export const GESTURE_SECONDS: Readonly<Record<Gesture, number>> = {
+export const GESTURE_SECONDS: Readonly<Record<EmoteGesture, number>> = {
   Sit2: 5.933,
   BackStep: 1.833,
   PickFruit: 6.2,
@@ -46,7 +46,7 @@ export const GESTURE_SECONDS: Readonly<Record<Gesture, number>> = {
 
 /** How the townspeople near you answer a body emote: up to `most` of those within `range` m, the nearest always. */
 export interface Reaction {
-  readonly gesture: Gesture;
+  readonly gesture: EmoteGesture;
   readonly range: number;
   /** Of each one after the nearest joining in. */
   readonly chance: number;

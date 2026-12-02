@@ -14,6 +14,7 @@ import type { Rect } from './collision.ts';
 import type { GroundKind } from './ground.ts';
 import type { Walls } from './walls.ts';
 import type { Carrier } from './seating.ts';
+import { BIKE } from './scene/bikeSpec.ts';
 
 const G = 9.81;
 
@@ -21,7 +22,7 @@ const G = 9.81;
  * How well tyres grip each kind of ground (μ). [guess] game feel, from ChatGPT's table (2026-11-24): dry tarmac
  * 0.90; concrete paving a little less; red laterite, dusty in the dry season, about half; short grass less again.
  */
-export const TYRE_GRIP: Record<GroundKind, number> = { asphalt: 0.9, concrete: 0.8, earth: 0.42, grass: 0.38 };
+export const TYRE_GRIP: Record<GroundKind, number> = { asphalt: 0.9, concrete: 0.8, earth: 0.45, grass: 0.38 };
 
 /**
  * [guess] How rough each kind of ground rides: the height (m) of its bumps, and how much harder it is to roll over
@@ -36,7 +37,7 @@ export const ROUGH: Record<GroundKind, { bump: number; rolling: number }> = {
 };
 
 /** [guess] game feel: at this speed (m/s) the wheel takes twice as long to come on as at a standstill. */
-const STEER_EASE = 30;
+const STEER_EASE = 36;
 
 /** Everything the driving model needs to know about one vehicle. See `RE` and `scene/vehicleSpecs.ts`. */
 export interface VehicleSpec {
@@ -89,6 +90,11 @@ export interface VehicleSpec {
    * it again the car carries on the way its nose points: it comes out of a handbrake turn facing the new way.
    */
   drift?: { grip: number; gain: number; max: number };
+  /**
+   * A motorbike leans *into* the corner: the roll target is `-side * per`, capped at `max`, with an optional spring
+   * stiffness/damping (the car/keke defaults). Leave it unset for every two-/three-wheeled car and tricycle.
+   */
+  lean?: { per: number; max: number; stiffness?: number; damping?: number };
 }
 
 /**
@@ -255,13 +261,15 @@ export interface Motion {
   liftV: number;
   /** How sound it is, 1 new down to DAMAGE.least: crashes dent it, and a battered keke pulls weaker. */
   condition: number;
+  /** True while service or parking brakes are actively slowing the vehicle (for brake lights). */
+  braking?: boolean;
 }
 
 export function newMotion(y = 0): Motion {
   return {
     speed: 0, steer: 0, spin: 0, gear: 1, rpm: 0, load: 0, shifting: 0, engine: false, started: 0,
     roll: 0, rollV: 0, pitch: 0, pitchV: 0, y, yV: 0, hit: 0, blocked: false, touching: false, still: 0,
-    slip: 0, side: 0, grip: TYRE_GRIP.asphalt, lift: 0, liftV: 0, condition: 1,
+    slip: 0, side: 0, grip: TYRE_GRIP.asphalt, lift: 0, liftV: 0, condition: 1, braking: false,
   };
 }
 
@@ -346,14 +354,19 @@ export function stepVehicle(
     const aLong = (m.speed - v0) / h;
     move(c, m, world, near, people, aLong, h, spec, drifting);
     impact = Math.max(impact, m.hit); // a later short step against the same wall mustn't wipe the hit out
-    // The lean: sideways pull rolls it out of the turn, pulling away squats it, braking dips its nose.
-    spring(m, 'roll', 'rollV', clamp(m.side * spec.rollPer, -0.07, 0.07), 9, 0.55, h);
+    // The lean: a bike rolls into the turn, a car or keke out of it; pulling away squats it, braking dips its nose.
+    const roll = spec.lean
+      ? clamp(-m.side * spec.lean.per, -spec.lean.max, spec.lean.max)
+      : clamp(m.side * spec.rollPer, -0.07, 0.07);
+    spring(m, 'roll', 'rollV', roll, spec.lean?.stiffness ?? 9, spec.lean?.damping ?? 0.55, h);
     spring(m, 'pitch', 'pitchV', clamp(aLong * spec.pitchPer, -0.05, 0.03), 9, 0.6, h);
     // Near the tipping limit the weight comes off the inside back wheel and it lifts (the left side up in a left
-    // turn, as the lean).
-    const share = Math.abs(m.side) / tip;
-    const lift = Math.sign(m.side) * spec.liftMax * clamp((share - spec.liftFrom) / (1 - spec.liftFrom), 0, 1);
-    spring(m, 'lift', 'liftV', lift, 12, 0.7, h);
+    // turn, as the lean). A bike has no inside wheel, so its liftMax is 0 and this spring stays still.
+    if (spec.liftMax > 0) {
+      const share = Math.abs(m.side) / tip;
+      const lift = Math.sign(m.side) * spec.liftMax * clamp((share - spec.liftFrom) / (1 - spec.liftFrom), 0, 1);
+      spring(m, 'lift', 'liftV', lift, 12, 0.7, h);
+    }
     m.spin += (m.speed * h) / spec.tyre;
   }
   m.spin %= Math.PI * 2;
@@ -374,6 +387,19 @@ export function stepKeke(
   passengers = 0,
 ): void {
   stepVehicle(RE, c, m, controls, world, dt, people, passengers);
+}
+
+/** Steps the generated commuter bike; `player` narrows the auto-brake watch just as it does for cars. */
+export function stepMotorbike(
+  c: Carrier,
+  m: Motion,
+  controls: DriveControls | null,
+  world: DriveWorld,
+  dt: number,
+  people: readonly Person[] = [],
+  player = false,
+): void {
+  stepVehicle(BIKE, c, m, controls, world, dt, people, 0, player);
 }
 
 /**
@@ -397,11 +423,14 @@ function longitudinal(m: Motion, k: DriveControls | null, mass: number, grip: nu
     else if (m.engine) force = pedal * spec.reverse.pull * Math.max(0, 1 - -v / spec.reverse.top);
   }
   brake = Math.min(brake, grip * G);
+  m.braking = !!k && brake > 0 && (Math.abs(v) > 0.08 || pedal < 0);
+  // Progressive braking: ease initial bite so tapping slows smoothly instead of snapping to a halt.
+  const effBrake = brake * (0.65 + 0.35 * Math.min(1, Math.abs(v) / 6));
   // Up a slope gravity holds it back, down one it runs on (and a car let go on a hill rolls, unless the brakes hold it).
   let next = v + ((force - spec.drag * v * Math.abs(v)) / mass - G * Math.sin(slope)) * h;
   // What only ever slows it, never pushes it back the other way: the brakes, the tyres, the engine off the throttle.
   // (So with the parking brake on, first gear can't pull it away: 3.2 m/s² against 2.3.)
-  const slow = (brake + spec.rolling * rolling * G + (pedal === 0 && m.engine ? spec.engineBrake : 0)) * h;
+  const slow = (effBrake + spec.rolling * rolling * G + (pedal === 0 && m.engine ? spec.engineBrake : 0)) * h;
   if (next !== 0) {
     const s = Math.sign(next);
     next -= s * slow;
@@ -453,7 +482,7 @@ function move(c: Carrier, m: Motion, world: DriveWorld, near: readonly Rect[], p
   const most = m.grip * G * (d ? d.grip : 1);
   // a friction circle: what speeding up or braking uses isn't there for turning (with ABS, never more than 60% of it);
   // on the handbrake it's the back wheels that stop it, and the front ones still steer
-  const along = d ? 0 : spec.abs ? Math.min(Math.abs(aLong), most * 0.6) : aLong;
+  const along = d ? 0 : spec.abs ? Math.min(Math.abs(aLong), most * 0.5) : aLong * Math.sign(v) > 0 ? Math.min(Math.abs(aLong), most * 0.7) : aLong;
   const room = Math.sqrt(Math.max(0, most * most - along * along));
   const side = clamp(want, -room, room);
   const slip0 = m.slip;

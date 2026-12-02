@@ -5,6 +5,7 @@
 import type * as THREE from 'three';
 import { buildKekes, KEKE_YELLOWS, type KekeSpot } from './keke.ts';
 import { buildVehicleFleet } from './vehicleFleets.ts';
+import { buildBikes } from './bikes.ts';
 import { ACCESS_HALF_WIDTH } from './layout.ts';
 import { BAYS } from '../busRoute.ts';
 
@@ -47,4 +48,7 @@ export function buildStreetVehicles(scene: THREE.Scene, centreX: (z: number) => 
     { key: 'gt500', x: kerbX, z: 40, yaw: 0, color: 0x2850c8 },
     ...BAYS.map((b) => ({ key: 'bus' as const, x: b.x, z: b.z, yaw: b.yaw, color: 0xd8a828 })),
   ]);
+
+  // The rideable motor, its own fleet in the same lay-by beyond the cars. No route, fare or static collider.
+  buildBikes(scene);
 }

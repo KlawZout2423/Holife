@@ -184,6 +184,8 @@ export class BusRun {
   private stopTime = 0;
   /** Whether the people at the current stop have started getting on or off. */
   private serving = false;
+  /** How many were to get off when this stop's serving began, for its one 'dropped' event. */
+  private offCount = -1;
   /** Somebody has sat in the driver's seat: the run has started. */
   private begun = false;
 
@@ -313,8 +315,12 @@ export class BusRun {
     };
     const to = destMap[stop];
     if (!to) return true;
-    const n = this.crowd.aboard(to);
+    // Counted once, when the stop starts: passengers get off one at a time, so the running total would fall away
+    // before the last one is down.
+    if (this.offCount < 0) this.offCount = this.crowd.aboard(to);
+    const n = this.offCount;
     if (!this.crowd.alight(to)) return false;
+    this.offCount = -1;
     if (n) {
       this.delivered += n;
       ev.push({ kind: 'dropped', at: stop, n });
@@ -326,6 +332,7 @@ export class BusRun {
     this.todo.shift();
     this.serving = false;
     this.stopTime = 0;
+    this.offCount = -1;
     // Transition stages
     if (this.stage === 'board') this.stage = 'out';
     else if (this.stage === 'out') {

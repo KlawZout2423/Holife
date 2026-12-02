@@ -321,18 +321,20 @@ export const STREET = {
 /** Where the player can walk: from Nogora Junction (outwards) to the halls and the FAD Block (far in), and from the
  * road round the octagon's side of the campus to the clinic on the other. Past the ends of the front wall it is open.
  * maxZ extended to 1450 to include the UHAS road and campus gate. */
-export const BOUNDS = { minX: -180, maxX: 420, minZ: -600, maxZ: 1450 };
+export const BOUNDS = { minX: -620, maxX: 460, minZ: -1300, maxZ: 1450 };
 
 /**
- * Mirage: the bus stop and destination on Poly Road, ~500 m north of the HTU gate.
- * [osm] Poly Road at z=500 is at x≈18 (same slope as the [262.4→421.2] segment, Δx/Δz ≈ 0.033).
- * GPS: approximately 6.5956°N 0.4726°E. The stop is on the +x (east/right) side of the road,
- * behind the earth shoulder, where passengers stand.
+ * Mirage (Mirage Pub, Voradep Village, Ho): OSM Node 2971316392 at 6.58397°N 0.46259°E.
+ * Converted via toScene(6.58397, 0.46259) → (100.1, -1192.4), behind the HTU campus (-z).
+ * Connected from the southernmost back-campus OSM road endpoint [-76.1, -704.5].
  */
 export const MIRAGE = {
-  /** Scene position of the bus stop marker on Poly Road's right side. */
-  x: 18.1,
-  z: 500,
+  /** Scene position of Mirage behind HTU (OSM 6.58397°N, 0.46259°E). */
+  x: 100.1,
+  z: -1192.4,
+  /** Road extending from the back-campus OSM road [-76.1, -704.5] to Mirage. */
+  road: [[-76.1, -704.5], [100.1, -1192.4]] as Point2[],
+  roadWidth: 7,
   /** Name used in the minimap and bus-line displays. */
   name: 'Mirage',
 } as const;

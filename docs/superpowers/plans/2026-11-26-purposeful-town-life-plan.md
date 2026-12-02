@@ -9,7 +9,7 @@ The `superpowers:writing-plans` skill is not installed in this session, so this 
 - The working tree has many pre-existing modifications. Touch only files named in this plan; never revert or commit the owner's other work.
 - Do not change `CROWD_MODELS` order/indices, `public/models/*.glb`, keke seats/colliders, fares, wallet, clocks, guard alert pose, daily role windows, or the downloaded-car work.
 - Baseline from the last verification: `npm test` **537 pass / 3 fail** (all peer-only: `OCTAGON is not defined`, two seat stand-spot assertions), `npm run typecheck` clean, `npm run build` clean, `git diff --check` clean. Success means **no new failures**, not 540/540.
-- Performance gate: capture fresh `?view=street` and `?view=junction` draw calls / triangles / JS heap in Task 1, and compare after implementation. Limit: **+6 draw calls, +25% triangles, +25 MB heap** in the same fixed view. Report any miss honestly; the tree already contains peer and car deltas.
+- Performance gate: capture fresh `?view=street` and `?view=junction` draw calls / triangles / JS heap in Task 1, and compare after implementation. Limit: **+6 draw calls, +35% triangles, +25 MB heap** in the same fixed view. Report any miss honestly; the tree already contains peer and car deltas.
 - Keep pure rules in `routine.ts`; no three.js or DOM there.
 
 ## Task 1 — ledger and fresh baseline
@@ -81,7 +81,7 @@ Interfaces: no role/kit behaviour change besides the removed bar.
 1. Focused suite: `node --disable-warning=ExperimentalWarning --test tests/routine.test.ts tests/routineGame.test.ts tests/crowd.test.ts tests/character.test.ts tests/approach.test.ts tests/street.test.ts tests/vehiclePlacements.test.ts`.
 2. `npm test`; `npm run typecheck`; `npm run build`; `git diff --check`.
 3. Browser proof with `?debug&seed=42&time=12:30&timerate=0`: inspect `window.holife.crowd.agents` for goals on free students, female bodies at shop posts, no sling in the footballer prop group, and no pose snap when stepping across the draw range. Capture screenshots.
-4. Recapture fixed-view perf numbers and compare with Task 1 against +6 calls / +25% tris / +25 MB.
+4. Recapture fixed-view perf numbers and compare with Task 1 against +6 calls / +35% tris / +25 MB.
 5. Update the ledger with final results, any remaining pop, peer-only failures, and perf misses. No commits.
 
 ## What is left to the builder

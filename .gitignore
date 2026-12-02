@@ -3,3 +3,4 @@ dist
 tools/.cache/
 *.fbx
 tools/mixamo/**/in/
+.superpowers/

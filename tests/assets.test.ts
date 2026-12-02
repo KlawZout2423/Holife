@@ -4,12 +4,20 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import * as THREE from 'three';
+import { EXRLoader } from 'three/examples/jsm/loaders/EXRLoader.js';
 import { buildWorld } from '../src/world.ts';
+import { allRoads, roadDistance } from '../src/scene/grounds.ts';
 import { PHOTOS, SHEETS } from '../src/scene/nature.ts';
 import { doorFor, OPENING_CELLS, openingUv, windowFor } from '../src/scene/openings.ts';
-import { PROP_MODELS, type PropName, type PropPlacement } from '../src/scene/realProps.ts';
+import { NEW_27_28_PROPS, PROP_MODELS, type PropName, type PropPlacement } from '../src/scene/realProps.ts';
+import { DETAILS_URL } from '../src/scene/downloadedDetails.ts';
+import { NOV29_URL } from '../src/scene/nov29Decor.ts';
+import { SCOPED_ENVIRONMENTS } from '../src/scene/scopedEnvironments.ts';
 import { SKY_PHOTO } from '../src/scene/sky.ts';
 import { TERRAIN } from '../src/scene/terrainData.ts';
+import { CHARACTER_URL, GESTURE_URL, VEHICLE_GESTURE_URL } from '../src/character.ts';
+import { CROWD_MODELS } from '../src/crowdView.ts';
+import { AVATAR_OPTIONS } from '../src/network/identity.ts';
 
 const pub = (path: string) => new URL(`../public/${path}`, import.meta.url);
 
@@ -19,17 +27,46 @@ test('every texture, sky, land and model file the code names is in public/', () 
     ...Object.values(SHEETS).flatMap((s) => [`${s.folder}diff.jpg`, `${s.folder}nor.jpg`]),
     'textures/red_laterite_soil_stones/diff.jpg',
     'textures/red_laterite_soil_stones/nor.jpg',
+    'textures/gravelly_sand/diff.jpg',
+    'textures/gravelly_sand/nor.jpg',
+    'textures/asphalt_02/diff.jpg',
+    'textures/asphalt_02/nor.jpg',
+    ...Object.values(SCOPED_ENVIRONMENTS),
     'textures/openings/atlas.jpg',
     SKY_PHOTO.url,
     TERRAIN.heights,
     TERRAIN.satellite,
     'models/props.glb',
-    'models/props-atlas.jpg',
+    'models/props-atlas.png',
     'models/r8.glb',
     'models/gt500.glb',
     'models/bus.glb',
+    'models/motorbike.glb',
+    DETAILS_URL,
+    NOV29_URL,
+    CHARACTER_URL,
+    GESTURE_URL,
+    VEHICLE_GESTURE_URL,
+    ...AVATAR_OPTIONS.map((a) => a.url),
+    ...CROWD_MODELS.map((m) => m.url),
   ];
   for (const f of files) assert.ok(existsSync(pub(f)), `missing public/${f}`);
+  for (const f of new Set(files.filter((f) => f.endsWith('.glb')))) {
+    const glb = readFileSync(pub(f));
+    assert.equal(glb.toString('ascii', 0, 4), 'glTF', `invalid GLB header for ${f}`);
+  }
+});
+
+test('the two scoped HDRIs are small readable EXRs, and the world never sets scene.environment', () => {
+  for (const [kind, url] of Object.entries(SCOPED_ENVIRONMENTS)) {
+    const buf = readFileSync(pub(url));
+    assert.ok(buf.length < 2_000_000, `${kind}: ${buf.length} bytes is too big for the low-end budget`);
+    const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer;
+    const exr = new EXRLoader().parse(ab);
+    assert.equal(exr.width, 512, kind);
+    assert.equal(exr.height, 256, kind);
+  }
+  assert.equal(scene.environment, null, 'the real Ho sky stays the background; only opt-in materials get an env map');
 });
 
 test('props.glb has a mesh for every prop the game places, and nothing it does not', () => {
@@ -67,16 +104,33 @@ test('windows and doors follow what a building is: campus blocks, older houses, 
 const scene = new THREE.Scene();
 const world = buildWorld(scene);
 const placed: { name: PropName; p: PropPlacement }[] = [];
+const streetPlaced: typeof placed = [];
 scene.traverse((o) => {
-  if (o.name.endsWith('(placements)')) placed.push(...(o.userData.props as typeof placed));
+  if (!o.name.endsWith('(placements)')) return;
+  const items = o.userData.props as typeof placed;
+  placed.push(...items);
+  if (o.name === 'street props (placements)') streetPlaced.push(...items);
 });
 
 test('the street has its real props: chairs, gallons, pots, gas, crates, stools, produce', () => {
-  const count = (n: PropName) => placed.filter((x) => x.name === n).length;
-  for (const n of ['chair', 'gallon', 'pot', 'gas', 'crate', 'stool', 'onion'] as PropName[]) assert.ok(count(n) > 0, `no ${n} in the world`);
-  for (const { name, p } of placed) {
+  const count = (n: PropName) => streetPlaced.filter((x) => x.name === n).length;
+  for (const n of ['chair', 'gallon', 'pot', 'gas', 'crate', 'stool', 'onion'] as PropName[]) assert.ok(count(n) > 0, `no ${n} in the street`);
+  for (const { name, p } of streetPlaced) {
     assert.ok(Number.isFinite(p.x) && Number.isFinite(p.z), `${name} at a bad place`);
     assert.ok((p.y ?? 0) >= 0 && (p.y ?? 0) < 3, `${name} at height ${p.y}`);
+  }
+});
+
+test('all 12 downloaded 27–28 props are placed off the road and out of the gate lanes', () => {
+  const count = (n: PropName) => placed.filter((x) => x.name === n).length;
+  for (const n of NEW_27_28_PROPS) assert.ok(count(n) > 0, `no ${n} in the world`);
+  // RealProps only bakes visuals: it adds no b.blocks entry, seat or ground-height record. These are the pieces big
+  // enough to matter if that ever changes, and the gate test keeps both carriageways and the pedestrian gates clear.
+  const large = new Set<PropName>(['crate2', 'shutter', 'rim', 'coveredCar', 'airduct', 'fence', 'pillows']);
+  const roads = allRoads();
+  for (const { name, p } of placed.filter((x) => large.has(x.name))) {
+    assert.ok(roadDistance(roads, p.x, p.z) > 1, `${name} at (${p.x.toFixed(2)}, ${p.z.toFixed(2)}) is on a road`);
+    assert.ok(!(p.z > -2 && p.z < 56 && Math.abs(p.x) < 10.5), `${name} is in the gate approach`);
   }
 });
 

@@ -474,6 +474,21 @@ test('nobody acts a clip out sitting down', () => {
   assert.equal(a.acts, 0);
 });
 
+test('the seated clerk can talk or nod at the player without getting up', () => {
+  taken.clear();
+  const crowd = new Crowd(cw, { seed: 3, models: 3 });
+  const seat = world.seats.find((s) => world.indoors(s.x, s.z) !== null)!;
+  const a = crowd.placeSeated(seat, 2)!;
+  const face = { x: a.x - 3, z: a.z + 1 };
+  assert.equal(crowd.performSeated(a, 'Talk', 2.2, face), true);
+  assert.equal(a.act, 'Talk');
+  assert.equal(a.acts, 1, 'counted once for the view to play the clip');
+  for (let k = 0; k < 1.5 * 30; k++) crowd.update(1 / 30, { x: seat.x, z: seat.z });
+  assert.equal(a.state, 'seated', 'still on the seat');
+  assert.ok(facing(a, face.x, face.z) < 0.2, `turned to the player: ${facing(a, face.x, face.z).toFixed(2)} rad off`);
+  assert.equal(a.acts, 1, 'one cue, not one per frame');
+});
+
 test('dance near the townspeople and the nearest joins in; three at most, and never somebody busy (held)', () => {
   const focus = { x: roadX, z: 85 };
   const crowd = walking(focus);

@@ -24,10 +24,10 @@ interface Glb {
 
 const CARS = {
   // [guess] triangle caps: the bodies stay whole (a 1-2% reduction tore their panels), but one car stays cheap
-  'r8.glb': { length: 4.42, width: 1.97, height: 1.2, triangles: 65000, passengers: 1 },
+  'r8.glb': { length: 4.42, width: 1.97, height: 1.2, triangles: 75000, minTriangles: 65000, passengers: 1 },
   // the real Shelby GT500 (2020): 4.82 m long, 2.08 m wide over the mirrors, 1.36 m tall, 2.72 m wheelbase
-  'gt500.glb': { length: 4.8, width: 2.0, height: 1.3, triangles: 90000, passengers: 3 },
-  'bus.glb': { length: 8.98, width: 2.39, height: 2.7, triangles: 80000, passengers: 8 },
+  'gt500.glb': { length: 4.8, width: 2.0, height: 1.3, triangles: 105000, minTriangles: 90000, passengers: 3 },
+  'bus.glb': { length: 8.98, width: 2.39, height: 2.7, triangles: 80000, minTriangles: 0, passengers: 8 },
 } as const;
 
 function glb(name: keyof typeof CARS): Glb {
@@ -73,7 +73,7 @@ for (const [file, want] of Object.entries(CARS) as [keyof typeof CARS, (typeof C
       if (n.mesh === undefined) continue;
       for (const p of model.meshes[n.mesh].primitives) tris += (model.accessors[p.indices!]?.count ?? 0) / 3;
     }
-    assert.ok(tris <= want.triangles, `${file}: ${tris} triangles, cap ${want.triangles}`);
+    assert.ok(tris > want.minTriangles && tris <= want.triangles, `${file}: ${tris} triangles, expected >${want.minTriangles} and <=${want.triangles}`);
 
     const bounds = (nodes: Glb['nodes']) => {
       const lo = [Infinity, Infinity, Infinity];

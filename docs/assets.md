@@ -52,8 +52,10 @@ data is ODbL. Everything made in Blender here is the project's own.
 
 | Real thing | Asset | Source | Why this one |
 | --- | --- | --- | --- |
-| Bare earth | *Cracked Red Ground* photo laid over the painted earth's patches | Poly Haven, Amal Kumar | Ho's laterite, dry and cracked in November. |
-| Roads | *Asphalt 01* | Poly Haven | Tarmac on Poly Road and the campus roads. |
+| Bare earth | *Gravelly Sand 2K*, 2.48 m tile (measured from `gravelly_sand_2k.blend`), baked to 1K `diff.jpg`/`nor.jpg` by `tools/build_27_28_assets.py ground` | User's download, `C:\Users\Eugene\Downloads\gravelly_sand_2k.blend.zip`; licence unverified | Ho's loose sandy earth and gravel on shoulders, bare lots and worn campus edges. The photograph now carries the whole bare-earth surface, with the existing macro patches still over it. Local prototype use only; no redistribution claim. |
+| Red earth on wall feet | *Red Laterite Soil Stones*, 2 m tile | Poly Haven, Amal Kumar | Kept as the red photo splashed up wall feet and used for red earth accents; it no longer has to stand in for every bare patch. |
+| Roads | *Asphalt 02 4K*, 3 m tile (measured from `asphalt_02_4k.blend`), baked to 1K `diff.jpg`/`nor.jpg` by `tools/build_27_28_assets.py ground` | User's download, `C:\Users\Eugene\Downloads\asphalt_02_4k.blend.zip`; licence unverified | The new tarmac on Poly Road, campus drives, Gbalave Street and the Mirage road. Local prototype use only; no redistribution claim. |
+| Worn tarmac | *Asphalt 01*, 2.08 m tile | Poly Haven | Retained for speed ramps and pothole rims only, so both road photos are visible without a second road kit. |
 | Walkways, gutters, slabs in town | *Concrete Floor 02* | Poly Haven | Poured concrete. |
 | HTU's walks, drives, car parks and the auditorium's forecourt | *Patterned Concrete Pavers*, 1.8 m tile, matched to a grey with a little rose in it; white-painted kerbs in code (`paving.ts`) | Poly Haven | The user's drone photo of the forecourt, and the user (2026-11-25): the paving is "not red but kind of greyish", grey zig-zag interlocking concrete pavers as laid all over Ghana, between white kerbs. The user's own photos the same evening, measured against the white kerbs beside them, have a touch of red in the grey. |
 | Globe lamps and bins by the walks | Shaped in code (`paving.ts`): a white globe on a dark post, a blue drum with a black lid | Own | From the 2021 photo of the walks across the lawn. Lit after dark (`nightLights.ts`, kind `globe`). |
@@ -78,12 +80,13 @@ data is ODbL. Everything made in Blender here is the project's own.
 | Tomatoes, scotch bonnets, garden eggs, yam | Blender-made, plain colours from the props atlas's palette | Own | The commonest things on a Ho seller's table, which no CC0 library has. Peppers come yellow and red; yam lies in front of the table. |
 | Khebab grill, umbrellas, benches, poles | Built in code | Own | Candidates for Blender next. |
 | Kekes | Blender-made (`tools/build_keke.py`, `public/models/keke.glb`) | Own (another session, 23 Nov) | Ho's three-wheel taxis. |
+| Motorbike | Downloaded Ducati XDiavel S, converted locally by `tools/build_ducati_glb.py` to `public/models/motorbike.glb` (Blender 5.1, one embedded-livery material, ~26k triangles, four moving nodes) | User's download, `C:\Users\Eugene\Downloads\ducati-xdiavel-s.zip` (`source/xdiavel.fbx` + factory PNGs); licence unverified | The player rides the real red/black XDiavel, badges and all. Its nose is already Blender -y, so glTF exports it at +z; the diffuse map is packed into the GLB, tyres/glass are darkened in the vertex colours, and the fork/bars and two wheels keep their own pivots. Local prototype use only; no redistribution claim. The earlier `tools/build_motorbike.py` prototype is superseded. |
 | Saloons, hatchbacks, taxis | Built in code (`cars.ts`): lofted bodies sized as a Toyota Corolla and a Vitz, with current-model details (slim LED headlamps with a light strip, a wide black grille with a chrome bar, ten-spoke two-tone alloys, body-coloured mirrors, a fin aerial); taxis in Ghana's orange-yellow corners | Own | |
 | SUVs | Same, sized as a Toyota RAV4 (2019 on): 4.6 m, high bonnet, upright tailgate, roof rails, a light bar across the back | Own, [guess] | The commonest new private car on Ho's roads. |
 | Pickups | Same, sized as a Toyota Hilux double cab: 5.33 m, its bed under a black cover, side steps, a chrome rear bumper | Own, [guess] | The workhorse of every Ghanaian town. |
 | Car paint | Metallic paint under a clear coat, reflecting the sky photo | Own (physical material) | A new car's two reflections: the sharp lacquer over the softer coloured metal. |
 | Trotros | Same, sized as a Toyota HiAce, the older look | Own | Ho's trotros are older vans. |
-| Audi R8, Mustang GT500, bus | Downloaded models, converted to `public/models/r8.glb`, `gt500.glb`, `bus.glb` by `tools/build_vehicle_glbs.py` (Blender 5.1) | User's downloads in `C:\Users\Eugene\Downloads` (`r8.obj` + `r8.textures\`, `upload.fbx`, `bus_byjoao3DModels.fbx`); licence unverified | Local prototype use only; no redistribution claim. The R8's ASCII FBX does not import in Blender 5.1, so its OBJ is authoritative; its `.mtl` is missing, so the converter gives each named material a real finish (Tango red metallic, carbon, alloy rims, tan cabin). `upload.fbx` embeds lights that trip a Cycles import bug, so the converter stubs the FBX light reader; it was modelled ~1.4x too big and is scaled to the real GT500's 2.72 m wheelbase (painted Ford Performance Blue with white stripes). The bus's texture files are not in the download; its livery comes from the mesh's own colour layer. The R8 faced backwards in the old build (its nose is at Blender -y like the others), and had no steering wheel (the build adds one). Each car keeps most of its real geometry (weld, flat areas dissolved, a gentle mirrored collapse; inside-out parts turned round): CurioMesh was tried and tore these thin-panelled CAD models (42% view change on the R8). One material per car: a palette texture gives every part its finish (colour, roughness/metalness, clear coat), Cycles ambient occlusion is in the vertex colours, so it stays one draw call per kind. Doors are separate hinged pieces (the GT500's own door parts; the R8's and the coach's cut along straight shut lines); cabins are solid from inside, windows clear from inside. The bus's ID-mask colour layer is mapped to a designed pearl-white coach livery. |
+| Audi R8, Mustang GT500, bus | Downloaded models, converted to `public/models/r8.glb`, `gt500.glb`, `bus.glb` by `tools/build_vehicle_glbs.py` (Blender 5.1) | User's downloads in `C:\Users\Eugene\Downloads` (`r8.obj` + `r8.textures\`, `upload.fbx`, `bus_byjoao3DModels.fbx`); licence unverified | Local prototype use only; no redistribution claim. The R8's ASCII FBX does not import in Blender 5.1, so its OBJ is authoritative; its `.mtl` is missing, so the converter gives each named material a real finish (Tango red metallic, carbon, alloy rims, tan cabin). `upload.fbx` embeds lights that trip a Cycles import bug, so the converter stubs the FBX light reader; it was modelled ~1.4x too big and is scaled to the real GT500's 2.72 m wheelbase (painted Ford Performance Blue with white stripes). The bus's texture files are not in the download; its livery comes from the mesh's own colour layer. The R8 faced backwards in the old build (its nose is at Blender -y like the others), and had no steering wheel (the build adds one). Each car keeps most of its real geometry (weld, flat areas dissolved, a gentle mirrored collapse; inside-out parts turned round): CurioMesh was tried and tore these thin-panelled CAD models (42% view change on the R8). One material per car: a palette texture gives every part its finish (colour, roughness/metalness, clear coat), Cycles ambient occlusion is in the vertex colours, so it stays one draw call per kind. Doors are separate hinged pieces (the GT500's own door parts; the R8's and the coach's cut along straight shut lines); cabins are solid from inside, windows clear from inside. The bus's ID-mask colour layer is mapped to a designed pearl-white coach livery. Higher-detail rebuilds (raised per-part budgets, no new draws or textures) measure 67,420 triangles for the R8 and 99,791 for the GT500; the bus stays at 46,214 and unchanged. |
 
 The three cars are decimated to 11k-20k triangles each, bake their source materials into one vertex-coloured material,
 and carry separate wheel nodes plus seat empties. They are driven in code (`vehicleSpecs.ts`, `vehicleFleets.ts`,
@@ -116,6 +119,233 @@ flat surfaces share a height where they overlap (they would flicker).
 | The Rector | MPFB (MakeHuman) build | Own | |
 | A young student who dresses fly (`fly_male_01.glb`, avatar "Student (Fly)") | MPFB body (MakeHuman young African male skin, brown eyes, brows, lashes) with clothes, twists and jewellery made in Blender: oversized cream tee with a kente band and trims, black cargo joggers, white/black/gold high-tops, gold chain, watch, studs. Clips: Rocketbox (idle, cool walk, run, sprint, sit, wave, cool talk, cool dance) and CMU mocap (13_42 jump, 01_02 climb, 79_06 handshake) retargeted onto the MPFB game rig | Own build; MakeHuman assets CC0; Rocketbox MIT; CMU Graphics Lab Motion Capture Database (free for any use) | The user asked for a custom fly young man who sits, jumps, climbs, shakes hands, talks, waves and walks. Built by `HoLife-rocketbox-spike/tools/fly_a_body.py`, `fly_b_outfit.py` (cloth-draped garments, baked normals, one 2048 atlas), `fly_c_anims.py` (retarget, jump cut at take-off and touch-down, climb root path out, GLB). 34.8k triangles, 4.8 MB: one player, not a crowd. The tee below the waist takes the joggers' weights (smoothed), so the legs don't come through it; four hem bones swing on springs in the game (character.ts). |
 
+## The 27–28 November downloads
+
+Licence for every download in this section: **user’s download; local prototype use only; no redistribution claim**. No
+archive bundled a `LICENSE`, `README`, `COPYING` or attribution note, so no broader licence is asserted. Everything
+below is converted locally by `tools/build_27_28_assets.py` (and the Blender helpers it calls); raw sources stay in
+`tools/.cache/`, never in `public/`.
+
+### Ground photos
+
+| File | Bytes | Real tile | Where it is used |
+| --- | ---: | ---: | --- |
+| `public/textures/gravelly_sand/diff.jpg` | 429,811 | 2.48 m | Main bare earth everywhere (`src/scene/nature.ts` `EARTH_PHOTO`): untarred shoulders, lots, dusty campus edges. |
+| `public/textures/gravelly_sand/nor.jpg` | 673,392 | 2.48 m | OpenGL normal map for the same surface. |
+| `public/textures/asphalt_02/diff.jpg` | 501,870 | 3 m | Main tarmac (`nature.ts` `PHOTOS.asphalt`): Poly Road, Gbalave Street, campus drives, the Mirage road. |
+| `public/textures/asphalt_02/nor.jpg` | 506,972 | 3 m | OpenGL normal map for the same surface. |
+
+The tile sizes were read from the source `.blend` files; `asphalt_01` remains only on speed ramps and pothole rims
+(`src/scene/roadBumps.ts`), and red laterite remains only as wall-foot splash. Ground extents, `BOUNDS`, the
+approach road and the Mirage layout were not changed.
+
+### Small street and workshop props
+
+`public/models/props.glb` is 532,620 B and `public/models/props-atlas.png` is 2048×2048 and 6,225,187 B. The twelve new
+families join the existing prop batch: one baked atlas, `alphaTest: 0.5`, visual only, no new collider, seat, ground
+height or road. Sizes are `(x, y, z)` in metres after conversion.
+
+| Mesh | Size (m) | Placement (scene x, y, z) |
+| --- | --- | --- |
+| `crate2` | 0.505 × 0.253 × 0.405 | street (-12.75, 0.03, 7.18) |
+| `shutter` | 2.100 × 1.851 × 0.300 | street (-2.08, 0.32, 110.25) |
+| `binder` | 0.366 × 0.018 × 0.199 | street (-11.18, 0.98, 5.72) |
+| `rim` | 0.335 × 0.336 × 0.118 | automobile quarter (-47.49, 0, -245.68) |
+| `coveredCar` | 1.774 × 1.430 × 4.356 | automobile quarter (-27.41, 0, -270.15) |
+| `airduct` | 1.851 × 0.756 × 0.851 | automobile quarter (-25.90, 0, -250.70) |
+| `rat` | 0.031 × 0.034 × 0.149 | automobile quarter (-50.40, 0.02, -273.48) |
+| `bookHardcover` | 0.042 × 0.228 × 0.154 | street (-11.24, 0.98, 6.10) |
+| `bookSoftcover` | 0.037 × 0.223 × 0.149 | street (-11.12, 0.98, 6.36) |
+| `magazine` | 0.008 × 0.270 × 0.210 | street (-11.18, 0.98, 6.66) |
+| `pillows` | 0.937 × 0.454 × 0.451 | street (-12.15, 0.46, 25.97) |
+| `fence` | 4.038 × 2.521 × 1.101 | automobile quarter (-24.99, 0, -261.26) |
+
+Blender still warns that `binder`, `coveredCar` and `fence` have imperfect topology; they exported, render in the atlas
+and are checked by `tests/assets.test.ts`. The chainlink fence is decorative behind the service yards, never across
+the main gate or a bus lane.
+
+### Scoped environment maps
+
+| File | Bytes | Source | Used by |
+| --- | ---: | --- | --- |
+| `public/textures/env/gardens-512.exr` | 1,538,551 | `pretoria_gardens_2k.exr`, shrunk to 512×256 half-float OpenEXR | Street props in shaded court- and yard-side edges (`street.ts` → `realProps.ts`). |
+| `public/textures/env/workshop-512.exr` | 1,685,970 | `university_workshop_2k.exr`, shrunk to 512×256 half-float OpenEXR | Automobile Department props (`automobile.ts` → `realProps.ts`). |
+
+`src/scene/scopedEnvironments.ts` hands these only to opt-in materials and fades them with `DayClock`. The real Ho
+sky remains `scene.background` and **`scene.environment` stays unset**; no stage-1 material gets a blanket env map.
+
+### Vehicle and seating animations
+
+`public/models/anim/mixamo-drive.glb` is 992,848 B. It is skeleton-only, 80 bones, authored at 30 fps, and retargeted
+onto the existing Rocketbox rig by `tools/mixamo/retarget_mixamo.py` and `bake_vehicle_anims.py`: **52 bones mapped per
+clip**, pelvis scale `0.926`, no new skeleton or character model. `bake_vehicle_anims.py` retimes only the two doorway
+clips onto the existing `1.1 s` car slide in `src/player.ts`, keeping their first and last poses; the other four baked
+clips keep their original lengths.
+
+| Clip | Source frames | Duration | When it plays |
+| --- | --- | ---: | --- |
+| `Entering Car` | 1–165 | 1.100 s | Boarding begin, then the seated pose, inside the 1.1 s slide. |
+| `Exiting Car` | 1–175 | 1.100 s | Exit begin, then on-foot, inside the 1.1 s slide. |
+| `Driving` | 1–151 | 5.033 s | Only a seated **driver**, after the live-rig check; never on a bike or keke. |
+| `Honking Horn` | 1–101 | 3.367 s | Only if it can run without disturbing driving. |
+| `Sleeping Idle` | 1–529 | 17.633 s | Only where a real lying-down state exists; not auto-played yet. |
+| `Laying Sleeping` | 1–52 | 1.733 s | Same; not auto-played yet. |
+
+`src/character.ts` exposes the bundle as `VEHICLE_GESTURE_URL`, `src/bodyEmotes.ts` types the states as
+`EmoteGesture`, and `tests/gestures.test.ts` checks the clip names, lengths and rig fit. `playGesture` also lets a
+gesture already fading out hand straight over to the next one, carrying its weight across: the held `Driving` pose no
+longer swallows `Exiting Car` or drops the body to zero weight for a frame.
+Procedural poses remain the fallback.
+
+### Static vehicle and interior detail
+
+`public/models/27-28-static.glb` is 6,220,444 B: five baked families, one atlas material and one mesh each, all buffers
+and images embedded, no external URIs. It is built by `tools/blender/build_27_28_static.py` and placed by
+`src/scene/downloadedDetails.ts` as visual street life only. `tests/downloadedDetails.test.ts` checks the real GLB,
+the triangle ceilings, the embedded atlases, the clearance and that the runtime holder adds no geometry.
+
+| Mesh | Source (bytes, source triangles) | Final triangles / atlas | Final size (m) | Placement (scene x, y, z), yaw |
+| --- | --- | --- | --- | --- |
+| `cityCoach` | `a_long_city_bus_full_interior.glb` 40,163,300 / 872,374 | 16,999 / 2048 | 3.010 × 18.213 × 3.493 | (-47.72, 0.06, -191.11), 1.618 |
+| `vwCrafter` | `volkswagen_crafter.glb` 44,791,808 / 996,074 | 11,656 / 1024 | 1.774 × 5.551 × 1.839 | (-13.26, 0.06, -192.73), 1.618 |
+| `workVan` | `van_with_interior_free_raw_scan.glb` 88,243,348 / 2,490,365 | 12,748 / 1024 | 2.093 × 5.602 × 2.199 | (-7.77, 0.06, -192.99), 1.618 |
+| `gmcYukon` | `gmc-yukon.zip` 33,848,935 → inner GLB 26,500,844 / 386,139 | 13,600 / 1024 | 2.519 × 5.513 × 2.005 | (-60.56, 0.06, -198.02), 1.618 |
+| `farmhouseSet` | `wip_-_interior_environment_farm_house.glb` 40,892,684 / 106,297 | 23,800 / 1024 | 5.8 × 7.0 × 3.3 | (-52.45, 0.04, -206.51), 0.047 |
+
+The Crafter's loose panels stopped collapse decimation near 250k triangles, so that family uses a closed 7.5 cm voxel
+proxy before the final collapse; its silhouette and merged steering wheel survive. The steering wheel came from
+`steering-wheel-l505.zip` (27,192,881 B; inner `Sketchfab.fbx` 822,592 B, 29,048 triangles, six materials, 18 external
+images of which only 12 had matching ZIP basenames). Its six Normal maps were absent, so no texture was invented: it
+was scaled to a real 0.41 m wheel, given a plain dark finish and merged into the Crafter bake. The farmhouse source's
+`Asset_Model_Rifle` was omitted; this is a university workshop detail, not a weapon. No fleet order, bus route, seat,
+collider, ground height or gate lane was changed.
+
+### Downloaded sounds
+
+All 13 readable game-relevant MP3s of 28 November were copied byte-for-byte into `public/audio/` under clean names;
+`tests/downloadedSounds.test.ts` checks their lengths and SHA-256 hashes against the Downloads originals. They are a
+lazy optional layer over the existing procedural Web Audio engine: loading starts only after the first user gesture,
+uses `window.fetch`, caches decoded buffers, caps one-shots at four, and never throws when a file is missing. The four
+ambience beds are chosen by the same clock and area as the HUD (`src/main.ts`); procedural sound remains the fallback.
+
+| New file | Bytes | Mapping |
+| --- | ---: | --- |
+| `bike-exhaust.mp3` | 315,360 | Bike engine. |
+| `bus-engine-idle.mp3` | 320,256 | Bus engine. |
+| `auto-engine.mp3` | 203,520 | Keke engine. |
+| `car-driving.mp3` | 569,280 | Car engine. |
+| `car-acceleration.mp3` | 571,200 | Car acceleration one-shot. |
+| `car-driving-away.mp3` | 140,434 | Car engine stop one-shot. |
+| `car-door.mp3` | 1,277,184 | Non-bus car door. |
+| `car-crash.mp3` | 1,147,392 | Collision thud. |
+| `car-brake.mp3` | 736,800 | Brake / tyre scrub loop. |
+| `jungle-birds.mp3` | 18,848,287 | `ambience('birds', level)` in leafy areas by day. |
+| `wind-trees.mp3` | 2,887,680 | `ambience('wind', level)` in open areas. |
+| `night-crickets.mp3` | 1,204,800 | `ambience('crickets', level)` after dark. |
+| `cinema-chatter.mp3` | 1,330,560 | `ambience('chatter', level)` in town by day and a little at night. |
+
+### Two downloaded crowd avatars
+
+`tools/build_27_28_avatars.py` converts the two readable avatar downloads into the same `Bip01` rig and the five core
+crowd clips (`Idle`, `Walk`, `Run`, `Sprint`, `Sit`) used by the existing Rocketbox bodies. They are appended to
+`CROWD_MODELS` after `mixamo_ch41.glb` as staff; indices 11 (footballer) and 14 (guard) are untouched. Both GLBs are
+self-contained and `tests/downloadedAvatars.test.ts` checks their budget, embedded maps, rig, clips, upright
+1.78 m bounds and smooth, normalized skin weights. Neither is a player-avatar selector entry.
+
+| New file | Source | Output | Where it is used |
+| --- | --- | ---: | --- |
+| `public/models/mixamo_samanta.glb` | `samanta_03.glb`, 36,135,168 B, unrigged ~1.07M-triangle scan, one embedded JPEG, standing along Blender Z | 2,742,308 B; 10,999 triangles; 80 bones; 1 embedded 512×512 map; glTF Y 0.00084→1.7785 m | Shop attendant (female) in the existing crowd system. |
+| `public/models/mixamo_indian_suit.glb` | `indian_man_in_suit.glb`, 9,549,256 B, skinned ~78.5k-triangle rig, ~3.3 m tall in a 1.83× wrapper | 3,771,360 B; 11,988 triangles; 74 bones; 12 embedded 512×512 maps + 1×256×256; glTF Y 0.00030→1.7800 m | Office worker in a suit in the existing crowd system. |
+
+The Samanta scan needed more than a scale change: duplicated boundaries from its 11 source parts were welded at
+1 cm before decimation, the face was turned to the crowd's forward direction, and weights were transferred from the
+closest clean `Bip01` female donor (`business_female_01.glb`, chosen by surface distance among four candidates) using
+an inverse-distance vote instead of the earlier single-nearest copy. The transferred weights were then Laplacian
+smoothed over the scan's edges, keeping all 10,999 triangles and the 512×512 map. The donor armature's object transform
+was preserved when the mesh was parented; baking that transform into the bones had made an earlier export stand along
+glTF X. The suited man's Sketchfab wrapper scale was baked into the meshes and bones instead, and his original skin
+weights were smoothed over the existing edges without moving any vertex. In both cases the smoothing welds vertices
+at identical positions for the weight solve only: UV/material splits get the same averaged weight, so a seam cannot
+reopen even though the triangles and texture coordinates stay untouched. `tests/downloadedAvatars.test.ts` checks those
+split-position pairs as well as triangle edges. Both rigs keep their real `Bip01` names
+after retargeting. Blender reports that a few vertices had more than four influences (the glTF export kept the four
+strongest) and that one texture had multiple image nodes (the exporter used the first). Those are export warnings,
+not missing animations or external files.
+
+### Verified source, not a duplicate
+
+`Ch41_nonPBR.fbx` (46,758,168 B) is the 27 November source refresh for the already shipped
+`public/models/mixamo_ch41.glb` (2,258,112 B), not a new townsman. The source has 50,763 triangles, two materials,
+eight embedded images, `1.6791 × 0.2697 × 1.7677 m` bounds and 65 `mixamorig4:*` bones; the shipped GLB has 7,995 mesh
+triangles, two materials, four PNGs, 65 `Bip01*` bones, a 1.7693 m height and five clips. Switching to the source
+would need bone renaming, skin rebind and re-attaching all five clips, so it was verified and left alone rather than
+shipping a second, untested avatar.
+
+### Sources that could not be opened
+
+| Download | Bytes | Why it is not shipped |
+| --- | ---: | --- |
+| `G63_obj.max` | 43,155,456 | 3ds Max scene; Blender 5.1 cannot read `.max` and no 3ds Max is installed. No geometry could be recovered; no substitute was invented. |
+| `old-rusty-car.zip` | 14,779,678 | Contains `source/rusty.rar.rar` and six readable PNGs but no readable mesh; no RAR extractor is installed. The six textures alone would be a fake, so the wreck is documented, not faked. |
+
+## The 29 November downloads
+
+Licence for every item in this section: **user’s download; local prototype use only; no redistribution claim**. The
+GLB sources embed `asset.copyright = "CC0 1.0, https://tevy.dev"` but bundled no separate licence or attribution file.
+`public/models/NOV29-CREDITS.md` records the exact source filenames and the two sound checksums. Raw sources and the
+intermediate decoded GLBs stay in `tools/.cache/nov29_decor/`; only the baked output is shipped.
+
+### Nineteen GLBs as visual decoration
+
+`public/models/29-nov-decor.glb` is 9,895,916 B: nineteen families, one baked material and one mesh per family, all
+buffers/images embedded, no external URIs, no animations/cameras/lights/skins and no
+`extensionsUsed`/`extensionsRequired`. The Meshopt/KTX2 decoding and atlas bake happen offline through
+`tools/decode_tevy_compressed_glbs.mjs` and `tools/blender/build_29_nov_decor.py`; the app ships no runtime decoder.
+`src/scene/nov29Decor.ts` places visual copies only: the holder writes `userData.decor`, adds no geometry in Node and
+creates no collider, seat, floor, ground height, indoor record, route, trade item, ball or score. `scene.environment`
+remains unset.
+
+| Family | Source GLB | Final triangles | Atlas | Final size (m) | Placement (x, y, z), yaw, scale |
+| --- | --- | ---: | ---: | --- | --- |
+| `apartmentBlock` | `apartment-block-v2-lod0.glb` | 13,120 | 1024 | 30.240 × 22.320 × 17.300 | (50.00, 0.00, -1100.00), π, 1 |
+| `billboardTower` | `billboard-tower-v2-lod0.glb` | 5,740 | 512 | 13.448 × 14.270 × 3.885 | (-35.00, 0.00, 210.00), 0.027, 1 |
+| `movingBoxes` | `cardboard-moving-boxes-v1-lod0.glb` | 3,690 | 512 | 0.714 × 1.143 × 0.496 | shop bay 1 stock (-7.15, 0.30, 103.90), 0.071, 0.8 |
+| `cornerSofa` | `corner-sofa-v1-lod0.glb` | 16,400 | 1024 | 2.821 × 0.920 × 1.918 | room (172.87, 0.30, -451.98), 0, 0.7 |
+| `drainChannel` | `covered-drain-channel-2-m-v1-lod0.glb` | 270 | 512 | 2.000 × 0.362 × 0.420 | pavement edge (-12.00, 0.00, 145.00), 0.071, 1 |
+| `cubiclePod` | `cubicle-pod-v2-lod0.glb` | 14,759 | 1024 | 3.140 × 1.233 × 2.937 | office (184.03, 0.30, -266.36), -0.9, 0.5 |
+| `doubleBed` | `double-bed-v1-lod0.glb` | 6,560 | 512 | 1.828 × 1.151 × 2.116 | residence (44.83, 0.30, -386.54), 0.08, 0.8 |
+| `footballGoal` | `football-goal-v1-lod0.glb` | 4,920 | 512 | 7.560 × 2.580 × 2.205 | OSM pitch end (269.93, 0.00, -469.39), 2.801, 0.9 |
+| `footballPitch` | `football-pitch-v1-lod0.glb` | 882 | 1024 | 111.000 × 0 × 74.005 | OSM pitch centre (254.90, 0.00, -426.98), 2.801, 1 |
+| `glassShelter` | `glass-bus-shelter-v1-lod1.glb` | 6,559 | 1024 | 4.638 × 2.500 × 1.661 | Mirage stop shoulder (24.35, 0.00, 500.00), 0.033, 1 |
+| `groceryShelves` | `grocery-shelf-run-v2-lod0.glb` | 11,480 | 1024 | 2.545 × 2.270 × 1.044 | shop bay 5 stock (-5.59, 0.30, 124.90), 0.071, 0.7 |
+| `trafficSignal` | `horizontal-traffic-signal-v1-lod1.glb` | 1,664 | 512 | 5.204 × 6.060 × 0.656 | street edge (-22.00, 0.00, 230.00), 0.027, 1 |
+| `newsstand` | `newsstand-kiosk-v1-lod0.glb` | 2,876 | 512 | 3.282 × 2.520 × 1.780 | shop-strip scenery (-22.00, 0.00, 170.00), 0.027, 1 |
+| `laserPrinter` | `office-laser-printer-v1-lod0.glb` | 3,278 | 512 | 0.400 × 0.239 × 0.360 | office (178.60, 0.30, -262.05), -0.9, 1 |
+| `produceDisplay` | `produce-display-v2-lod0.glb` | 9,840 | 1024 | 2.450 × 2.150 × 1.275 | shop bay 7 stock (-4.67, 0.30, 137.41), 0.071, 0.6 |
+| `rooftopCondensers` | `rooftop-condenser-pair-v1-lod0.glb` | 316 | 512 | 2.800 × 1.200 × 1.800 | measured 4.3 m roof (81.00, 4.30, -93.00), 0, 1 |
+| `rooftopDish` | `rooftop-satellite-dish-large-v1-lod0.glb` | 748 | 512 | 1.880 × 2.367 × 2.000 | measured 4.3 m roof (79.00, 4.30, -92.00), 0.5, 1 |
+| `storefront` | `storefront-module-v2-lod0.glb` | 1,348 | 512 | 12.000 × 6.000 × 2.710 | shop-strip backdrop (-12.00, 0.00, 95.00), 0.071, 0.4 |
+| `wallClock` | `wall-clock-v1-lod0.glb` | 3,106 | 512 | 0.300 × 0.300 × 0.042 | office wall (173.17, 2.50, -257.74), -0.9, 1 |
+
+Final triangle total is 107,556, below the 129,450 ceiling. The flat football pitch and one goal copy sit over the
+existing OSM pitch; the four solid goalposts and cosmetic ball are unchanged. The glass shelter is only scenery at the
+existing `STOPS.mirage.z` shoulder: no new bus stop, fare prompt, seat or route. `glass-bus-shelter-v1-lod1 (1).glb`
+was byte-identical to the primary shelter and was not shipped, so the shelter appears once.
+
+### 29 November UI sounds
+
+| Clean public name | Source download | Bytes | Use |
+| --- | --- | ---: | --- |
+| `public/audio/camera-accept.mp3` | `alexis_gaming_cam-accepter-1-394922.mp3` | 23,808 | `SoundEngine.ui('accept')` on the F-key-linked interact path and the tappable prompt. |
+| `public/audio/notification-chime.mp3` | `universfield-new-notification-09-352705.mp3` | 36,864 | `SoundEngine.ui('notify')` for priority toasts (critical, interaction, mission, achievement); routine and money notices stay silent. |
+
+Both files are byte-for-byte copies of the Downloads originals; SHA-256 values are in `public/models/NOV29-CREDITS.md`.
+They join the lazy sample layer in `src/audio.ts` as `UiSoundKind` one-shots, fetched only when first used, cached,
+and capped by the existing four-one-shot limit. `src/ui/toast.ts` receives the one existing engine through
+`setUiSound(audio)` from `src/main.ts`; it never creates an `AudioContext`. Procedural click/chime synthesis remains
+the fallback with missing files or `?noaudio`. Licence: **user’s download; local prototype use only; no redistribution
+claim**.
+
 ## Open questions
 
 - Lawns and plantain have no CC0 photo or model yet.
@@ -136,3 +366,6 @@ flat surfaces share a height where they overlap (they would flicker).
   `public/models/PROPS-CREDITS.md`.
 - Motion capture (the fly student's jump, climb and handshake): the data used in this project was obtained from
   mocap.cs.cmu.edu; the database was created with funding from NSF EIA-0196217.
+- Every new 27–28 November download used above: user’s download; local prototype use only; no redistribution claim.
+  See `public/textures/CREDITS.md`, `public/textures/env/CREDITS.md` and the tables in this file for the exact sources,
+  sizes and allocations. Unreadable or unverified sources are not credited as licences.

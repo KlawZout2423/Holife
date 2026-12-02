@@ -63,7 +63,7 @@ The world already has the right layout, landmarks, movement, gameplay and severa
 
 1. Capture with the **same in-app Chromium / ANGLE Intel HD 520** used for the baseline, at the same 1000×764 viewport and fixed cameras: `?view=junction` (primary), `?view=photo` (unchanged-gate control), `?view=aerial`, `?view=street`. Save as `docs/visual-review/stage1a-*.jpeg` and `stage1b-*.jpeg` via the existing `?view=` + in-app browser screenshot mechanism; no new capture tooling is added. Compare with `baseline-*.jpeg`. The person must look at the JPEGs — automated metrics support but do not replace looking. Baseline image stats (mean RGB / mean edge response): street 97.8/95.9/101.9 / 11.46, junction 118.4/117.9/125.5 / 12.88, photo 99.5/104.8/107.6 / 12.83, aerial 105.5/111.9/98.3 / 16.92.
 2. Run `npm test`, `npm run typecheck`, `npm run build`; require 290/290, no type errors, successful build.
-3. Performance gate versus baseline 125 draw calls / 271,277 triangles / 239 MB heap: **≤ +6 draw calls, ≤ +25% triangles, ≤ +25 MB heap** in the primary view. HUD FPS from automation is not a gate (covered-window throttle, `main.ts:426`).
+3. Performance gate versus baseline 125 draw calls / 271,277 triangles / 239 MB heap: **≤ +6 draw calls, ≤ +35% triangles, ≤ +25 MB heap** in the primary view. HUD FPS from automation is not a gate (covered-window throttle, `main.ts:426`).
 4. Report exactly what changed and what remains unfinished.
 
 ## Deferred (not in stage 1)

@@ -13,7 +13,7 @@ const HIGHEST = 0.35;
  * climb onto, up to this high. The grid keeps heights in whole centimetres in a byte (2.49 m at most); the few
  * squares with a floor higher than that keep theirs in a small map beside it (GroundHeights `tall`).
  */
-const FLOOR_HIGHEST = 12;
+const FLOOR_HIGHEST = 40;
 const BYTE_HIGHEST = 2.49;
 const LOWEST = -0.05;
 /** Grid squares, metres. */
@@ -30,13 +30,15 @@ const KINDS: readonly GroundKind[] = ['earth', 'asphalt', 'concrete', 'earth', '
 function kindCode(mat: THREE.Material): number {
   const k = (mat.userData.ground ?? mat.userData.surface) as string | undefined;
   const i = KINDS.lastIndexOf(k as GroundKind); // (0 is kept for nothing drawn)
-  return i > 0 ? i : 2;
+  return i > 0 ? i : mat.userData.surface === 'osm insides' ? 2 : 0;
 }
 
 /** One flat, upward-facing triangle at height y, and a key for what it looks like (for the flicker test). */
 export interface FlatTop {
   y: number;
   look: string;
+  /** False for road paint and markings: they are seen, but feet and wheels stay on the surface beneath. */
+  walkable: boolean;
   contains(x: number, z: number): boolean;
 }
 
@@ -51,7 +53,10 @@ function lookOf(m: THREE.Mesh, colour: string): string {
  * Calls `top` for every flat, upward-facing triangle between LOWEST and HIGHEST in the scene's visible, opaque
  * meshes, in world space. Skips batched meshes (trees) and instanced meshes with no flat face of their own (grass).
  */
-function eachFlatTop(scene: THREE.Object3D, top: (p: number[], y: number, look: () => string, mat: THREE.Material) => void): void {
+function eachFlatTop(
+  scene: THREE.Object3D,
+  top: (p: number[], y: number, look: () => string, mat: THREE.Material, walkable: boolean) => void,
+): void {
   scene.updateMatrixWorld(true);
   const v = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
   const world = new THREE.Matrix4();
@@ -77,6 +82,7 @@ function eachFlatTop(scene: THREE.Object3D, top: (p: number[], y: number, look: 
     const col = g.getAttribute('color');
     const double = mat.side === THREE.DoubleSide;
     const highest = m.userData.floor === true ? FLOOR_HIGHEST : HIGHEST;
+    const walkable = m.userData.paint !== true;
     for (let k = 0; k < (inst ? inst.count : 1); k++) {
       world.copy(m.matrixWorld);
       if (inst) world.multiply(one.fromArray(inst.instanceMatrix.array, k * 16));
@@ -99,7 +105,7 @@ function eachFlatTop(scene: THREE.Object3D, top: (p: number[], y: number, look: 
           let colour = inst?.instanceColor && ic.getHex() !== 0xffffff ? ic.getHexString() : '';
           if (col && vc.fromBufferAttribute(col as THREE.BufferAttribute, a).getHex() !== 0xffffff) colour += vc.getHexString();
           return lookOf(m, colour);
-        }, mat);
+        }, mat, walkable);
       }
     }
   });
@@ -146,7 +152,8 @@ export class GroundHeights {
     // Centimetres above LOWEST, plus one; 0 = nothing drawn there (bare ground, y = 0).
     this.cm = new Uint8Array(this.cols * this.rows);
     this.kinds = new Uint8Array(this.cols * this.rows);
-    eachFlatTop(scene, (p, y, _look, mat) => {
+    eachFlatTop(scene, (p, y, _look, mat, walkable) => {
+      if (!walkable) return;
       const kind = kindCode(mat);
       const span = Math.max(Math.abs(p[0] - p[2]), Math.abs(p[2] - p[4]), Math.abs(p[1] - p[3]), Math.abs(p[3] - p[5]));
       if (span > 400 && Math.abs(y) < 1e-3) return; // the ground plane under everything: 0 anyway
@@ -179,6 +186,15 @@ export class GroundHeights {
     return KINDS[this.kinds[j * this.cols + i]];
   }
 
+  /** True if any flat surface (floor, step, slab, road) was recorded at (x, z). */
+  hasSurface(x: number, z: number): boolean {
+    const i = Math.floor((x - this.area.minX) / CELL);
+    const j = Math.floor((z - this.area.minZ) / CELL);
+    if (i < 0 || j < 0 || i >= this.cols || j >= this.rows) return false;
+    const k = j * this.cols + i;
+    return this.tall.has(k) || this.cm[k] !== 0;
+  }
+
   /** Height of the walkable surface at (x, z): the top flat layer, slab or floor there; 0 where none is drawn. */
   at(x: number, z: number): number {
     const i = Math.floor((x - this.area.minX) / CELL);
@@ -194,10 +210,10 @@ export class GroundHeights {
 export function flatTops(scene: THREE.Object3D): { near(x: number, z: number): FlatTop[] } {
   const all: FlatTop[] = [];
   const grid = new Map<string, number[]>();
-  eachFlatTop(scene, (p, y, look) => {
+  eachFlatTop(scene, (p, y, look, _mat, walkable) => {
     const span = Math.max(Math.abs(p[0] - p[2]), Math.abs(p[2] - p[4]), Math.abs(p[1] - p[3]), Math.abs(p[3] - p[5]));
     if (span > 400) return; // the ground plane under everything: y = 0 anyway
-    const t: FlatTop = { y, look: look(), contains: (x, z) => inTriangle(p, x, z) };
+    const t: FlatTop = { y, look: look(), walkable, contains: (x, z) => inTriangle(p, x, z) };
     const k = all.push(t) - 1;
     for (let gx = Math.floor(Math.min(p[0], p[2], p[4]) / 2); gx <= Math.floor(Math.max(p[0], p[2], p[4]) / 2); gx++) {
       for (let gz = Math.floor(Math.min(p[1], p[3], p[5]) / 2); gz <= Math.floor(Math.max(p[1], p[3], p[5]) / 2); gz++) {

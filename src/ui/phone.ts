@@ -6,46 +6,157 @@
  */
 
 import { hudColumn, topColumn } from './toast.ts';
+import { setUiActivityState } from './uiState.ts';
 
 const CSS = `
-#ho-alert { pointer-events: auto; width: min(400px, 78vw); background: rgba(14, 18, 28, .94); color: #fff; border-radius: 14px;
-  border: 1px solid rgba(255, 255, 255, .22); box-shadow: 0 8px 28px rgba(0, 0, 0, .45); padding: 10px 12px 8px;
-  font: 14px/1.35 system-ui, sans-serif; animation: ho-alert-in .25s ease-out; }
-@keyframes ho-alert-in { from { transform: translateY(-14px); opacity: 0; } to { transform: none; opacity: 1; } }
-#ho-alert .top { display: flex; gap: 10px; align-items: flex-start; }
-#ho-alert .icon { font-size: 26px; line-height: 1; }
-#ho-alert .title { font-weight: 700; }
-#ho-alert .body { color: rgba(255, 255, 255, .82); font-size: 13px; margin-top: 2px; }
-#ho-alert .from { font-size: 11px; color: rgba(255, 255, 255, .5); text-transform: uppercase; letter-spacing: .6px; }
-#ho-alert .buttons { display: flex; gap: 8px; margin-top: 9px; }
-#ho-alert button { flex: 1; font: 600 13px system-ui, sans-serif; border-radius: 8px; padding: 7px 0; cursor: pointer; border: 0; }
-#ho-alert .yes { background: #22c55e; color: #052e12; }
-#ho-alert .no { background: rgba(255, 255, 255, .14); color: #fff; }
-#ho-alert kbd, #ho-mission kbd, #ho-phone kbd { font: bold 11px system-ui, sans-serif; background: rgba(0, 0, 0, .3); border-radius: 4px;
-  padding: 0 5px; margin-right: 4px; }
-#ho-alert .time { height: 3px; background: rgba(255, 255, 255, .12); border-radius: 2px; margin-top: 8px; overflow: hidden; }
-#ho-alert .time i { display: block; height: 100%; background: #f6c628; }
-#ho-mission .head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 2px; }
-#ho-mission .head b { font-size: 12px; letter-spacing: .5px; color: rgba(255, 255, 255, .7); }
-#ho-mission .head button, #ho-mission .act { pointer-events: auto; cursor: pointer; font: 600 12px system-ui, sans-serif;
-  background: rgba(255, 255, 255, .14); color: #fff; border: 0; border-radius: 6px; padding: 3px 8px; }
-#ho-mission .act { margin-top: 5px; background: #db2777; }
-#ho-mission .meter { height: 5px; border-radius: 3px; background: rgba(255, 255, 255, .14); margin-top: 4px; overflow: hidden; }
-#ho-mission .meter i { display: block; height: 100%; border-radius: 3px; transition: width .3s; }
-#ho-phone { position: fixed; z-index: 95; right: max(12px, env(safe-area-inset-right)); top: 50%; transform: translateY(-50%);
-  width: min(330px, 88vw); max-height: 78vh; overflow-y: auto; display: none; pointer-events: auto;
-  background: #0d1220; color: #fff; border-radius: 26px; border: 3px solid #2b3245; box-shadow: 0 14px 40px rgba(0, 0, 0, .6);
-  padding: 16px 16px 18px; font: 13px/1.4 system-ui, sans-serif; }
-#ho-phone h2 { font-size: 15px; margin: 0 0 8px; display: flex; justify-content: space-between; align-items: center; }
-#ho-phone h2 button { font: 600 12px system-ui, sans-serif; background: rgba(255, 255, 255, .14); color: #fff; border: 0;
-  border-radius: 6px; padding: 3px 8px; cursor: pointer; }
-#ho-phone h3 { font-size: 11px; letter-spacing: .8px; text-transform: uppercase; color: rgba(255, 255, 255, .5); margin: 14px 0 5px; }
-#ho-phone .item { display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; border-bottom: 1px solid rgba(255, 255, 255, .06); }
-#ho-phone .item span:last-child { color: rgba(255, 255, 255, .7); text-align: right; }
-#ho-phone .locked { opacity: .45; }
-#ho-phone .bar { height: 6px; border-radius: 3px; background: rgba(255, 255, 255, .12); margin: 4px 0; overflow: hidden; }
-#ho-phone .bar i { display: block; height: 100%; background: #60a5fa; }
+/* ── Alert card ──────────────────────────────────────────────────────── */
+#ho-alert { pointer-events: auto; width: min(400px, 88vw);
+  background: rgba(12,16,24,.94); color: #fff; border-radius: 16px;
+  border: 1px solid rgba(255,255,255,.16); box-shadow: 0 10px 32px rgba(0,0,0,.55);
+  padding: 12px 14px 10px; font: 13px/1.4 system-ui, sans-serif;
+  animation: ho-alert-in .22s ease-out; overflow: hidden; }
+@keyframes ho-alert-in { from { transform: translateY(-16px) scale(.96); opacity: 0; } to { transform: none; opacity: 1; } }
+/* coloured top-bar accent */
+#ho-alert::before { content:''; display:block; height:3px; border-radius:2px; background:linear-gradient(90deg,#22c55e,#16a34a); margin:-12px -14px 10px; }
+#ho-alert .from { font-size:10px; font-weight:600; color:rgba(255,255,255,.52); text-transform:uppercase; letter-spacing:.8px; margin-bottom:4px; }
+#ho-alert .top { display:flex; gap:12px; align-items:flex-start; }
+#ho-alert .icon-wrap { width:38px; height:38px; border-radius:10px; background:rgba(34,197,94,.16);
+  display:flex; align-items:center; justify-content:center; font-size:20px; flex-shrink:0; }
+#ho-alert .title { font-weight:700; font-size:15px; line-height:1.25; color:#fff; }
+#ho-alert .body { color:rgba(255,255,255,.8); font-size:13px; margin-top:4px; line-height:1.35; }
+#ho-alert .buttons { display:flex; gap:8px; margin-top:12px; }
+#ho-alert button { flex:1; min-height:36px; font:600 13px system-ui,sans-serif; border-radius:10px; padding:8px 12px; cursor:pointer; border:0; transition:opacity .15s; }
+#ho-alert button:active { opacity:.75; }
+#ho-alert .yes { background:linear-gradient(135deg,#22c55e,#16a34a); color:#fff; }
+#ho-alert .no { background:rgba(255,255,255,.11); color:rgba(255,255,255,.88); }
+#ho-alert kbd, #ho-mission kbd, #ho-phone kbd { font:bold 11px system-ui,sans-serif; background:rgba(0,0,0,.32); border-radius:4px; padding:1px 5px; margin-right:4px; }
+#ho-alert .time { height:2px; background:rgba(255,255,255,.1); border-radius:1px; margin-top:9px; overflow:hidden; }
+#ho-alert .time i { display:block; height:100%; background:#22c55e; transition:width .1s linear; }
+
+/* ── Mission card ────────────────────────────────────────────────────── */
+#ho-mission { min-height: 62px; }
+#ho-mission .head { display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; }
+#ho-mission .head b { font-size:11px; font-weight:700; letter-spacing:.7px; color:rgba(255,255,255,.65); text-transform:uppercase; }
+#ho-mission .head button, #ho-mission .act { pointer-events:auto; cursor:pointer; font:600 12px system-ui,sans-serif;
+  background:rgba(255,255,255,.12); color:#fff; border:0; border-radius:8px; padding:5px 10px; min-height:28px; }
+#ho-mission .act { margin-top:6px; background:linear-gradient(135deg,#22c55e,#16a34a); }
+#ho-mission .row { display:flex; align-items:flex-start; gap:8px; padding:4px 0; }
+#ho-mission .dot { width:8px; height:8px; border-radius:50%; flex-shrink:0; margin-top:5px; }
+#ho-mission .what { font-size:13px; font-weight:600; line-height:1.3; color:#fff; }
+#ho-mission .what small { display:block; font-size:12px; font-weight:400; color:rgba(255,255,255,.72); margin-top:2px; }
+#ho-mission .meter { height:4px; border-radius:2px; background:rgba(255,255,255,.12); margin-top:6px; overflow:hidden; }
+#ho-mission .meter i { display:block; height:100%; border-radius:2px; transition:width .3s; }
+#ho-mission .tip { font-size:12px; color:rgba(255,255,255,.68); line-height:1.35; padding:2px 0; }
+
+/* ── Phone panel (HoOS) ──────────────────────────────────────────────── */
+#ho-phone { position:fixed; z-index:95; right:max(12px,env(safe-area-inset-right)); top:50%; transform:translateY(-50%);
+  width:min(332px,89vw); max-height:80vh; display:none; flex-direction:column; pointer-events:auto;
+  background:linear-gradient(165deg,#0d1322 0%,#090d16 100%); color:#fff;
+  border-radius:26px; border:1px solid rgba(255,255,255,.14); box-shadow:0 18px 52px rgba(0,0,0,.74);
+  overflow:hidden; font:13px/1.4 system-ui,sans-serif; animation:ho-phone-in .2s ease-out; }
+@keyframes ho-phone-in { from { transform:translateY(calc(-50% + 10px)) scale(.97); opacity:0; } to { transform:translateY(-50%) scale(1); opacity:1; } }
+/* status bar */
+#ho-phone .ho-status { display:flex; justify-content:space-between; align-items:center;
+  padding:10px 16px 6px; font-size:11px; color:rgba(255,255,255,.55); flex-shrink:0; }
+#ho-phone .ho-status-r { display:flex; align-items:center; gap:6px; }
+#ho-phone .ho-net { font:700 10px/1 system-ui,sans-serif; letter-spacing:.5px; color:#34d399; }
+#ho-phone .ho-status .ho-sig { display:flex; gap:2px; align-items:flex-end; }
+#ho-phone .ho-status .ho-sig span { width:3px; border-radius:1px; background:rgba(255,255,255,.7); }
+/* header row */
+#ho-phone .ho-ph-head { display:flex; align-items:center; gap:10px; padding:4px 16px 12px;
+  border-bottom:1px solid rgba(255,255,255,.08); flex-shrink:0; }
+#ho-phone .ho-ph-icon { width:38px; height:38px; border-radius:12px; background:linear-gradient(135deg,#059669,#0284c7);
+  display:flex; align-items:center; justify-content:center; flex-shrink:0; box-shadow:0 4px 12px rgba(5,150,105,.35); }
+#ho-phone .ho-ph-title { font-weight:700; font-size:15px; letter-spacing:.2px; }
+#ho-phone .ho-ph-sub { font-size:11px; color:rgba(255,255,255,.48); margin-top:1px; }
+#ho-phone .ho-ph-close { margin-left:auto; font:600 12px system-ui,sans-serif; background:rgba(255,255,255,.1); color:#fff;
+  border:0; border-radius:9px; padding:5px 10px; cursor:pointer; pointer-events:auto; }
+#ho-phone .ho-ph-close:hover { background:rgba(255,255,255,.18); }
+/* scrollable app body */
+#ho-phone .ho-ph-body { flex:1; overflow-y:auto; padding:10px 0 12px; min-height:180px; }
+#ho-phone h3 { font-size:10px; letter-spacing:.9px; text-transform:uppercase; color:rgba(255,255,255,.42); margin:12px 16px 5px; }
+#ho-phone h3:first-child { margin-top:4px; }
+#ho-phone .item { display:flex; justify-content:space-between; gap:8px; padding:6px 16px;
+  border-bottom:1px solid rgba(255,255,255,.05); }
+#ho-phone .item span:last-child { color:rgba(255,255,255,.68); text-align:right; }
+#ho-phone .locked { opacity:.42; }
+#ho-phone .bar { height:5px; border-radius:3px; background:rgba(255,255,255,.1); margin:4px 16px 2px; overflow:hidden; }
+#ho-phone .bar i { display:block; height:100%; background:linear-gradient(90deg,#34d399,#38bdf8); }
+/* Ho MoMo hero card */
+#ho-phone .ho-momo { margin:4px 14px 10px; padding:14px; border-radius:16px;
+  background:linear-gradient(135deg,#064e3b 0%,#0f766e 60%,#ca8a04 140%);
+  border:1px solid rgba(255,255,255,.16); box-shadow:0 8px 24px rgba(0,0,0,.35); }
+#ho-phone .ho-momo-top { display:flex; justify-content:space-between; align-items:center; font-size:10px;
+  letter-spacing:.9px; text-transform:uppercase; color:rgba(255,255,255,.78); }
+#ho-phone .ho-momo-badge { background:rgba(250,204,21,.22); color:#fde047; border:1px solid rgba(250,204,21,.4);
+  border-radius:999px; padding:2px 7px; font-weight:700; font-size:10px; }
+#ho-phone .ho-momo-bal { font-size:24px; font-weight:800; font-variant-numeric:tabular-nums; margin:6px 0 2px; letter-spacing:-.3px; }
+#ho-phone .ho-momo-sub { font-size:11px; color:rgba(255,255,255,.78); }
+/* bottom app dock */
+#ho-phone .ho-dock { display:grid; grid-template-columns:repeat(4,1fr); gap:4px; padding:8px 10px 10px;
+  background:rgba(7,10,18,.92); border-top:1px solid rgba(255,255,255,.08); flex-shrink:0; }
+#ho-phone .ho-tab { display:flex; flex-direction:column; align-items:center; gap:3px; padding:6px 4px;
+  border:0; border-radius:12px; background:transparent; color:rgba(255,255,255,.52);
+  font:600 10px/1 system-ui,sans-serif; cursor:pointer; pointer-events:auto; transition:background .15s,color .15s; }
+#ho-phone .ho-tab:hover { background:rgba(255,255,255,.06); color:rgba(255,255,255,.85); }
+#ho-phone .ho-tab.active { background:rgba(52,211,153,.14); color:#34d399; }
+#ho-phone .ho-empty { padding:24px 16px; text-align:center; color:rgba(255,255,255,.45); font-size:12px; }
 `;
+
+// SVG icons for phone panel (inline, currentColor)
+const SVG_PHONE_ICON = `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2"/><circle cx="12" cy="17" r="1" fill="#fff"/><line x1="8" y1="6" x2="16" y2="6"/></svg>`;
+const SVG_SIG = `<span class="ho-sig"><span style="height:4px"></span><span style="height:7px"></span><span style="height:10px"></span></span>`;
+const TAB_ICONS: Record<PhoneTab, string> = {
+  campus: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M22 10v6M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/></svg>`,
+  momo: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>`,
+  circle: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>`,
+  badges: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="6"/><path d="M15.477 12.89 17 22l-5-3-5 3 1.523-9.11"/></svg>`,
+};
+
+export type PhoneTab = 'campus' | 'momo' | 'circle' | 'badges';
+export type PhoneRow = [string, string] | { bar: number } | { locked: [string, string] };
+export interface PhoneSection {
+  title: string;
+  rows: readonly PhoneRow[];
+}
+
+const TAB_LABELS: readonly { id: PhoneTab; label: string }[] = [
+  { id: 'campus', label: 'Campus' },
+  { id: 'momo', label: 'MoMo' },
+  { id: 'circle', label: 'Circle' },
+  { id: 'badges', label: 'Badges' },
+];
+
+/** Groups flat phone sections into HoOS's 4 apps without changing caller contracts. */
+export function groupPhoneSections(sections: readonly PhoneSection[]): Record<PhoneTab, PhoneSection[]> {
+  const out: Record<PhoneTab, PhoneSection[]> = { campus: [], momo: [], circle: [], badges: [] };
+  for (const s of sections) {
+    const t = s.title.toLowerCase();
+    if (t.startsWith('money') || t.includes('wallet') || t.includes('momo')) out.momo.push(s);
+    else if (t.startsWith('friend') || t.startsWith('people') || t.startsWith('circle')) out.circle.push(s);
+    else if (t.startsWith('achievement') || t.startsWith('badge')) out.badges.push(s);
+    else out.campus.push(s);
+  }
+  return out;
+}
+
+/** Named area of Ho for the live HUD zone pill, derived from world coordinates (m). */
+export function hoZoneName(x: number, z: number): string {
+  if (z >= 1180 && x >= 35) return 'UHAS';
+  if (Math.hypot(x - 100.1, z + 1192.4) <= 140 || z < -1050) return 'Mirage';
+  if (Math.hypot(x + 527.5, z + 341.4) <= 180) return 'Maryland';
+  if (Math.hypot(x - 7.3, z - 156.9) <= 45) return 'Nogora Junction';
+  if (z < -2) return 'HTU Campus';
+  if (z <= 54 && Math.abs(x) <= 22) return 'HTU Main Gate';
+  if (z > 54) return 'Poly Road';
+  if (x > 30) return 'Gbalave St';
+  return 'Ho Town';
+}
+
+function hoTime(): string {
+  const d = new Date();
+  return `${d.getHours().toString().padStart(2,'0')}:${d.getMinutes().toString().padStart(2,'0')}`;
+}
 
 export interface AlertText {
   icon: string;
@@ -73,6 +184,8 @@ export class PhoneView {
   private shownAlert = '';
   private shownMissions = '';
   private shownPhone = '';
+  private activeTab: PhoneTab = 'campus';
+  private lastSections: readonly PhoneSection[] = [];
   /** What the buttons do (lifeGame.ts sets them). */
   onAccept: () => void = () => {};
   onSkip: () => void = () => {};
@@ -109,7 +222,15 @@ export class PhoneView {
       else if (t?.classList.contains('act')) this.onAction();
     });
     this.phoneEl.addEventListener('click', (e) => {
-      if ((e.target as HTMLElement).closest('button')) this.onPhone();
+      const target = e.target as HTMLElement;
+      const tab = target.closest<HTMLButtonElement>('.ho-tab');
+      if (tab?.dataset.tab) {
+        this.activeTab = tab.dataset.tab as PhoneTab;
+        this.shownPhone = '';
+        this.phone(true, this.lastSections);
+        return;
+      }
+      if (target.closest('.ho-ph-close')) this.onPhone();
     });
   }
 
@@ -122,7 +243,10 @@ export class PhoneView {
       if (a) {
         this.alertEl.innerHTML = `
           <div class="from">${esc(a.from)}</div>
-          <div class="top"><div class="icon">${a.icon}</div><div><div class="title">${esc(a.title)}</div><div class="body">${esc(a.body)}</div></div></div>
+          <div class="top">
+            <div class="icon-wrap">${a.icon}</div>
+            <div><div class="title">${esc(a.title)}</div><div class="body">${esc(a.body)}</div></div>
+          </div>
           <div class="buttons"><button class="yes"><kbd>Y</kbd>Accept</button><button class="no"><kbd>X</kbd>Skip</button></div>
           <div class="time"><i></i></div>`;
       }
@@ -149,30 +273,64 @@ export class PhoneView {
   }
 
   get open(): boolean {
-    return this.phoneEl.style.display === 'block';
+    return this.phoneEl.style.display === 'flex';
   }
 
   /** Shows or hides the phone; `sections` are [heading, rows of [left, right] or a bar 0..1] in order. */
-  phone(open: boolean, sections: readonly { title: string; rows: readonly ([string, string] | { bar: number } | { locked: [string, string] })[] }[]): void {
-    this.phoneEl.style.display = open ? 'block' : 'none';
+  phone(open: boolean, sections: readonly PhoneSection[]): void {
+    setUiActivityState({ phone: open });
+    this.phoneEl.style.display = open ? 'flex' : 'none';
     if (!open) return;
-    const html =
-      `<h2>📱 Phone <button><kbd>P</kbd>Close</button></h2>` +
-      sections
-        .map(
-          (s) =>
-            `<h3>${esc(s.title)}</h3>` +
-            s.rows
-              .map((r) =>
-                Array.isArray(r)
-                  ? `<div class="item"><span>${esc(r[0])}</span><span>${esc(r[1])}</span></div>`
-                  : 'bar' in r
-                    ? `<div class="bar"><i style="width:${(Math.min(1, r.bar) * 100).toFixed(0)}%"></i></div>`
-                    : `<div class="item locked"><span>${esc(r.locked[0])}</span><span>${esc(r.locked[1])}</span></div>`,
-              )
-              .join(''),
+    this.lastSections = sections;
+    const grouped = groupPhoneSections(sections);
+    const active = grouped[this.activeTab];
+    const renderRows = (rows: readonly PhoneRow[]) =>
+      rows
+        .map((r) =>
+          Array.isArray(r)
+            ? `<div class="item"><span>${esc(r[0])}</span><span>${esc(r[1])}</span></div>`
+            : 'bar' in r
+              ? `<div class="bar"><i style="width:${(Math.min(1, r.bar) * 100).toFixed(0)}%"></i></div>`
+              : `<div class="item locked"><span>${esc(r.locked[0])}</span><span>${esc(r.locked[1])}</span></div>`,
         )
         .join('');
+
+    let bodyHtml = '';
+    if (this.activeTab === 'momo') {
+      const cashRow = active.flatMap((s) => s.rows).find((r): r is [string, string] => Array.isArray(r) && r[0].toLowerCase() === 'cash');
+      const kekeRow = active.flatMap((s) => s.rows).find((r): r is [string, string] => Array.isArray(r) && r[0].toLowerCase() === 'keke');
+      const rest = active.map((s) => ({
+        title: s.title,
+        rows: s.rows.filter((r) => !(Array.isArray(r) && (r[0].toLowerCase() === 'cash' || r[0].toLowerCase() === 'keke'))),
+      }));
+      bodyHtml +=
+        `<div class="ho-momo">` +
+        `<div class="ho-momo-top"><span>Ho MoMo</span><span class="ho-momo-badge">GH₵</span></div>` +
+        `<div class="ho-momo-bal">${esc(cashRow?.[1] ?? 'GH₵ 0.00')}</div>` +
+        `<div class="ho-momo-sub">${esc(kekeRow ? `Keke · ${kekeRow[1]}` : 'Ho Technical University Student Wallet')}</div>` +
+        `</div>`;
+      bodyHtml += rest.filter((s) => s.rows.length).map((s) => `<h3>${esc(s.title)}</h3>${renderRows(s.rows)}`).join('');
+    } else if (active.length) {
+      bodyHtml = active.map((s) => `<h3>${esc(s.title)}</h3>${renderRows(s.rows)}`).join('');
+    } else {
+      bodyHtml = `<div class="ho-empty">Nothing here yet — explore Ho to fill this app.</div>`;
+    }
+
+    const dockHtml =
+      `<div class="ho-dock">` +
+      TAB_LABELS.map(
+        ({ id, label }) =>
+          `<button class="ho-tab${this.activeTab === id ? ' active' : ''}" data-tab="${id}">${TAB_ICONS[id]}<span>${label}</span></button>`,
+      ).join('') +
+      `</div>`;
+
+    const html =
+      `<div class="ho-status"><span>${hoTime()} · HoOS</span><span class="ho-status-r"><span class="ho-net">4G</span>${SVG_SIG}</span></div>` +
+      `<div class="ho-ph-head"><div class="ho-ph-icon">${SVG_PHONE_ICON}</div>` +
+      `<div><div class="ho-ph-title">HoOS</div><div class="ho-ph-sub">Ho Technical University</div></div>` +
+      `<button class="ho-ph-close"><kbd>P</kbd>Close</button></div>` +
+      `<div class="ho-ph-body">${bodyHtml}</div>` +
+      dockHtml;
     if (html !== this.shownPhone) {
       this.shownPhone = html;
       this.phoneEl.innerHTML = html;

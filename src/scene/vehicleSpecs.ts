@@ -52,7 +52,7 @@ export const CAR_SPECS: Record<'r8' | 'gt500' | 'bus', CarSpec> = {
     length: 4.42,
     width: 1.97,
     height: 1.21,
-    triangles: 57532,
+    triangles: 67420,
     wheelbase: 2.64,
     frontAxle: 1.22,
     rearAxle: -1.43,
@@ -121,7 +121,7 @@ export const CAR_SPECS: Record<'r8' | 'gt500' | 'bus', CarSpec> = {
     length: 4.78,
     width: 2.06,
     height: 1.37,
-    triangles: 79759,
+    triangles: 99791,
     wheelbase: 2.72,
     frontAxle: 1.66,
     rearAxle: -1.06,
@@ -227,8 +227,8 @@ export const CAR_SPECS: Record<'r8' | 'gt500' | 'bus', CarSpec> = {
     abs: true,
     footprint: { r: 1.3, z: [-3.4, -1.8, -0.2, 1.4, 2.95] }, // its tail is 4.71 m behind the middle, its nose 4.27 ahead
     seats: [
-      // the driver sits on the left behind the wheel, on a platform below the passengers' floor
-      { name: 'seat_driver', x: 0.62, y: 1.4, z: 3.3, door: true },
+      // the driver sits upright on the left behind the flat steering wheel (0.61, 1.53, 3.78)
+      { name: 'seat_driver', x: 0.62, y: 1.48, z: 3.38, door: true },
       ...([2.4, 1.4, 0.4, -0.6] as const).flatMap((z, row) => [
         { name: `seat_passenger_${row * 2}`, x: 0.6, y: 1.6, z, door: true },
         { name: `seat_passenger_${row * 2 + 1}`, x: -0.6, y: 1.6, z, door: true },
@@ -236,10 +236,10 @@ export const CAR_SPECS: Record<'r8' | 'gt500' | 'bus', CarSpec> = {
     ],
     floor: 1.3,
     solid: [{ minX: -1.05, maxX: 1.05, minZ: -4.65, maxZ: 4.22 }],
-    eye: { x: 0.62, y: 2.12, z: 3.25 },
+    eye: { x: 0.62, y: 2.18, z: 3.35 },
     grips: { left: { x: 0.84, y: 1.55, z: 3.74 }, right: { x: 0.38, y: 1.55, z: 3.74 } }, // the flat wheel at (0.61, 1.53, 3.78)
     // the passenger door, front right (the kerb side), ahead of the front wheel: it opens whenever anybody boards
-    doors: [{ side: -1, x: -1.07, z: 3.98, rear: 2.98, swing: 1.35, any: true }],
+    doors: [{ side: -1, x: -1.07, z: 3.98, rear: 2.98, swing: 1.05, any: true }],
     lamps: {
       front: [{ x: -0.85, y: 0.85, z: 4.25 }, { x: 0.85, y: 0.85, z: 4.25 }],
       rear: [{ x: -0.85, y: 1.0, z: -4.68 }, { x: 0.85, y: 1.0, z: -4.68 }],

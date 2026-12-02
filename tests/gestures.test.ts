@@ -6,8 +6,8 @@ import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {
-  CharacterBody, GESTURE_FADE, GESTURE_ORDER, GESTURE_YIELD, STRIDE, gestureRigFits, startAtZero, trimGestureTracks,
-  type CharacterAsset, type Gesture,
+  CharacterBody, GESTURE_FADE, GESTURE_ORDER, GESTURE_YIELD, STRIDE, VEHICLE_GESTURE_ORDER, gestureRigFits,
+  startAtZero, trimGestureTracks, type CharacterAsset, type Gesture,
 } from '../src/character.ts';
 
 const track = (name: string, values: number[], times = [0, 1]) =>
@@ -61,6 +61,36 @@ test('the real bundle, trimmed: one pelvis track and the rotations per clip, and
   const bundle = await load('../public/models/anim/mixamo-extra.glb');
   const shifted = new Set<ArrayLike<number>>();
   for (const clip of bundle.animations) {
+    trimGestureTracks(startAtZero(clip, shifted));
+    const kinds = clip.tracks.map((t) => t.name.split('.').pop());
+    assert.equal(kinds.filter((k) => k === 'position').length, 1, clip.name);
+    assert.equal(kinds.filter((k) => k === 'scale').length, 0, clip.name);
+    assert.ok(kinds.filter((k) => k === 'quaternion').length >= 50, clip.name);
+  }
+  const ref = bundle.animations[0].userData.rig;
+  assert.ok(ref && Object.keys(ref).length === 3, 'the bundle names its rig');
+  for (const m of ['male_adult_12', 'male_adult_04', 'female_adult_08', 'business_female_01', 'mixamo_ch26', 'mixamo_ch01']) {
+    assert.equal(gestureRigFits(ref, skeletonOf(`../public/models/${m}.glb`)), !m.startsWith('mixamo'), m);
+  }
+});
+
+test('the 27–28 vehicle bundle: six named clips, the right lengths, and the same Rocketbox rig', async () => {
+  const load = async (path: string) => {
+    const buf = readFileSync(new URL(path, import.meta.url));
+    const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer;
+    return new Promise<{ animations: THREE.AnimationClip[] }>((ok, fail) => new GLTFLoader().parse(ab, '', ok, fail));
+  };
+  const bundle = await load('../public/models/anim/mixamo-drive.glb');
+  assert.deepEqual(bundle.animations.map((c) => c.name).sort(), [...VEHICLE_GESTURE_ORDER].sort());
+  // Frame ranges at 30 FPS from tools/mixamo/bake_vehicle_anims.py's REPORT, including both endpoints.
+  const seconds: Record<string, number> = {
+    // Entering and leaving are retimed in Blender to the 1.1 s car slide; the other four keep their baked lengths.
+    'Entering Car': 1.1, 'Exiting Car': 1.1, Driving: 5.0333, 'Honking Horn': 3.3667,
+    'Sleeping Idle': 17.6333, 'Laying Sleeping': 1.7333,
+  };
+  const shifted = new Set<ArrayLike<number>>();
+  for (const clip of bundle.animations) {
+    assert.ok(Math.abs(clip.duration - seconds[clip.name]) < 0.02, `${clip.name}: ${clip.duration}`);
     trimGestureTracks(startAtZero(clip, shifted));
     const kinds = clip.tracks.map((t) => t.name.split('.').pop());
     assert.equal(kinds.filter((k) => k === 'position').length, 1, clip.name);
@@ -139,6 +169,25 @@ test('a held pose (playing dead) stays after the clip ends, till the body moves,
     b.update(1 / 60);
   }
   assert.equal(priv.active, null, 'up and walking');
+});
+
+test('getting out takes over from a gesture that is still fading out', () => {
+  const { body: b, priv } = body(3);
+  b.setGestures(new Map<Gesture, THREE.AnimationClip>([
+    ['Driving', new THREE.AnimationClip('Driving', 3, [new THREE.VectorKeyframeTrack('Dummy.position', [0, 3], [0, 0, 0, 1, 1, 1])])],
+    ['Exiting Car', new THREE.AnimationClip('Exiting Car', 1, [new THREE.VectorKeyframeTrack('Dummy.position', [0, 1], [0, 0, 0, 1, 1, 1])])],
+  ]));
+  assert.ok(b.playGesture('Driving', { hold: true }), 'the wheel pose starts held');
+  b.update(1 / 60);
+  b.stopGesture(GESTURE_FADE);
+  assert.ok((priv.active as { out: unknown } | null)?.out, 'the wheel pose is still fading');
+  const carried = priv.gestures.get('Driving')!.weight;
+  assert.ok(b.playGesture('Exiting Car'), 'the exit clip must not be refused during that fade');
+  assert.equal((priv.active as { name: string } | null)?.name, 'Exiting Car', 'and it becomes the active pose');
+  assert.ok(
+    priv.gestures.get('Exiting Car')!.weight >= carried - 1e-6,
+    `the exit pose starts at the fading wheel pose's weight (${carried.toFixed(3)}), not zero`,
+  );
 });
 
 test('walking off part-way through a gesture ends it with a fade, not a snap', () => {

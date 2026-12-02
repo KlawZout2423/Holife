@@ -16,6 +16,7 @@ import {
   vehicleSeats,
   vehicleToWorld,
   vehiclesIn,
+  withBackface,
   type VehicleSpot,
 } from '../src/scene/vehicleFleets.ts';
 import { CAR_SPECS } from '../src/scene/vehicleSpecs.ts';
@@ -125,6 +126,34 @@ test('a car door never swings through somebody standing at its door spot', () =>
   }
 });
 
+test("an open car door's leaf is solid, so you cannot walk through it", () => {
+  for (const key of ['r8', 'gt500'] as const) {
+    const spec = CAR_SPECS[key];
+    const spot: VehicleSpot = { key, x: 0, z: 0, yaw: 0, color: 0 };
+    assert.equal(vehicleOutlines(spec, spot, [0, 0]).length, spec.solid.length, `${key}: shut doors add nothing`);
+    assert.equal(vehicleOutlines(spec, spot, [0.5, 0]).length, spec.solid.length, `${key}: a half-swung leaf stays passable`);
+    const rings = vehicleOutlines(spec, spot, [1, 0]);
+    assert.equal(rings.length, spec.solid.length + 1, `${key}: the open leaf is solid`);
+    const d = spec.doors.find((x) => x.side > 0)!;
+    const th = -d.side * d.swing;
+    const rear = { x: d.x + Math.sin(th) * (d.rear - d.z), z: d.z + Math.cos(th) * (d.rear - d.z) };
+    const mid = onCarrier(spot, (d.x + rear.x) / 2, (d.z + rear.z) / 2);
+    const walls = new Walls(rings);
+    assert.ok(walls.overlaps(mid.x, mid.z, PLAYER_RADIUS), `${key}: the leaf blocks at (${mid.x.toFixed(2)}, ${mid.z.toFixed(2)})`);
+    const door = vehicleSeats(spec, spot)[0].boarding!.ways[0].door;
+    const at = onCarrier(spot, door.x, door.z);
+    assert.ok(!walls.overlaps(at.x, at.z, PLAYER_RADIUS), `${key}: but not the place you stand to get in`);
+    // Both doors open at once, as they can be: every place you stand to get in stays clear.
+    const both = new Walls(vehicleOutlines(spec, spot, [1, 1]));
+    for (const seat of vehicleSeats(spec, spot)) {
+      for (const way of seat.boarding!.ways) {
+        const p = onCarrier(spot, way.door.x, way.door.z);
+        assert.ok(!both.overlaps(p.x, p.z, PLAYER_RADIUS), `${key}: the door spot at (${way.door.x.toFixed(2)}, ${way.door.z.toFixed(2)}) is clear with both doors open`);
+      }
+    }
+  }
+});
+
 test('seats, outlines and shadows follow a car that is driven', () => {
   const spot: VehicleSpot = { key: 'gt500', x: 0, z: 0, yaw: 0, color: 0 };
   const fleet = new VehicleFleet([spot]);
@@ -148,8 +177,14 @@ test('seats, outlines and shadows follow a car that is driven', () => {
   assert.ok(eye.y > seat.y && eye.y < CAR_SPECS.gt500.height, 'the first-person eyes are in the cabin');
 });
 
-test('the drawing plan is one batch per kind, discovered from the scene', () => {
-  assert.deepEqual([...vehicleBatchKinds()], ['r8', 'gt500', 'bus']);
+test("the coach's door leaf draws from both sides", () => {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), 3));
+  withBackface(g);
+  assert.deepEqual([...g.getIndex()!.array], [0, 1, 2, 0, 2, 1], 'the triangle is added again, wound the other way');
+});
+
+test('the drawing plan is one batch per kind, discovered from the scene', () => {  assert.deepEqual([...vehicleBatchKinds()], ['r8', 'gt500', 'bus']);
   assert.deepEqual([...VEHICLE_BATCH_KINDS], ['r8', 'gt500', 'bus']);
   const scene = new THREE.Scene();
   const fleet = buildVehicleFleet(scene, CAR_KEY_LIST.map((key, i) => ({ key, x: i * 4, z: 0, yaw: 0, color: 0 })));

@@ -11,8 +11,8 @@ import { hudColumn, toast, type LineKind } from './toast.ts';
 
 const CSS = `
 #ho-fares { display: flex; flex-direction: column; gap: 6px; }
-#ho-hud-col .card { background: rgba(12, 16, 24, .78); border: 1px solid rgba(255, 255, 255, .18); border-radius: 10px;
-  padding: 8px 10px; box-shadow: 0 4px 14px rgba(0, 0, 0, .35); }
+#ho-hud-col .card { background: rgba(12, 16, 24, .84); border: 1px solid rgba(255, 255, 255, .14); border-radius: 12px;
+  padding: 10px 12px; box-shadow: 0 6px 18px rgba(0, 0, 0, .38); }
 #ho-fares .cash { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 #ho-fares .cash b { font-size: 19px; color: #f6c628; letter-spacing: .3px; }
 #ho-fares .cash span { font-size: 11px; color: rgba(255, 255, 255, .6); }

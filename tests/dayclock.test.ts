@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { CLOCK, darknessAt, DayClock, dayNightToggle, formatTime, lightAt, parseTime } from '../src/scene/dayclock.ts';
-import { DAYLIGHT, MOMENT, skyTurn, solarPosition, sunDirection, type Daylight } from '../src/scene/sky.ts';
+import { DAYLIGHT, MOMENT, hazeColor, skyTurn, solarPosition, sunDirection, type Daylight } from '../src/scene/sky.ts';
 import { GEO_ANCHOR } from '../src/scene/geo.ts';
 
 function scene(): { scene: THREE.Scene; daylight: Daylight } {
@@ -48,6 +48,23 @@ test('by day the light is the light the world was made with; by night a dim moon
   assert.ok(setting.warm > 0.9 && setting.sun > 0 && setting.sun < 0.3, 'a low, orange, weak sun');
 });
 
+test('dusk keeps the low sun warm and the haze amber before full night', () => {
+  const warmLowSun = lightAt(12);
+  assert.ok(warmLowSun.warm > 0.45, `12 degrees up is already warm (${warmLowSun.warm})`);
+  assert.equal(lightAt(22).warm, 0, 'warmth is gone by 22 degrees up');
+  const horizon = lightAt(0);
+  assert.ok(horizon.sun > 0.08, `a low sun still gives light (${horizon.sun})`);
+  const twilight = lightAt(-4);
+  assert.ok(twilight.photo > 0.28, `twilight sky still shows (${twilight.photo})`);
+
+  const { scene: s, daylight } = scene();
+  const clock = new DayClock(s, daylight, 17.5, 0);
+  clock.apply();
+  assert.ok(s.fog, 'the test scene has haze');
+  const fog = (s.fog as THREE.Fog).color;
+  assert.ok(fog.r > fog.b, `dusk haze is amber (r=${fog.r.toFixed(3)}, b=${fog.b.toFixed(3)})`);
+});
+
 test('the clock opens on the sky photo\'s morning and leaves its light exactly as sky.ts set it', () => {
   const { scene: s, daylight } = scene();
   const before = { sun: daylight.sun.position.clone(), color: daylight.sun.color.clone() };
@@ -58,6 +75,7 @@ test('the clock opens on the sky photo\'s morning and leaves its light exactly a
   assert.ok(Math.abs(daylight.sky.intensity - DAYLIGHT.skyIntensity) < 1e-9);
   assert.ok(daylight.sun.position.distanceTo(before.sun) < 1e-6, 'the sun where it was');
   assert.ok(daylight.sun.color.equals(before.color));
+  assert.ok((s.fog as THREE.Fog).color.equals(hazeColor()), 'the morning haze is the sky photo\'s, untinted');
   assert.ok(Math.abs(s.backgroundRotation.y - skyTurn()) < 1e-9, 'the sky photo turned as before');
 });
 
@@ -82,6 +100,8 @@ test('the sun sets over Ho at about 17:36 on 23 November; the headlamps come on 
   assert.ok(daylight.sun.color.b > daylight.sun.color.r, 'blue');
   assert.ok(daylight.sky.intensity > 0.2 * DAYLIGHT.skyIntensity && daylight.sky.intensity < 0.4 * DAYLIGHT.skyIntensity, 'dim, not black');
   assert.ok(s.backgroundIntensity < 0.15);
+  const nightFog = (s.fog as THREE.Fog).color;
+  assert.ok(nightFog.b > nightFog.r, `night haze is cool again (r=${nightFog.r.toFixed(3)}, b=${nightFog.b.toFixed(3)})`);
   assert.ok(clock.moon.visible, 'the moon is up');
 });
 

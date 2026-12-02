@@ -7,7 +7,7 @@ import { BUS, BusRoster, BusRun, departuresBetween, timetable, type Departure, t
 const STOPS: StopPoints = {
   bay:     { x: 400, z: 105 },
   gateIn:  { x: 22,  z: 37  },
-  mirage:  { x: 18,  z: 500 },
+  mirage:  { x: 100.1, z: -1192.4 },
   uhas:    { x: 42,  z: 1200 },
   exit:    { x: 42,  z: 1215 },
   gateOut: { x: 2,   z: 72  },
@@ -125,6 +125,28 @@ test('a morning run: all on at the hostel, HTU students off at the gate, Mirage 
   assert.equal(done.pay.stars, 3);
   assert.equal(done.pay.total, BUS.wage + waiting * BUS.perStudent + BUS.smoothBonus);
   assert.ok(crowd.ended);
+});
+
+test('passengers getting off one at a time still count as one load at the stop', () => {
+  /** Off one per call, as the real townspeople do out of a bus door. */
+  class Metered extends FakeCrowd {
+    override alight(to: Dest): boolean {
+      const i = this.riders.indexOf(to);
+      if (i < 0) return true;
+      this.riders.splice(i, 1);
+      return !this.riders.includes(to);
+    }
+  }
+  const crowd = new Metered();
+  const run = new BusRun(dep('toCampus'), crowd, STOPS, { scored: true, seed: 3 });
+  visit(run, [STOPS.bay]);
+  const htu = crowd.aboard('gate');
+  assert.ok(htu > 1, 'several students for the gate');
+  const ev = visit(run, [STOPS.gateIn], htu + 2);
+  const dropped = ev.find((e) => e.kind === 'dropped' && e.at === 'gateIn');
+  assert.ok(dropped && dropped.kind === 'dropped');
+  assert.equal(dropped.n, htu, 'the whole load is reported, not just the last one');
+  assert.equal(crowd.aboard('gate'), 0);
 });
 
 test('an evening run: out to UHAS and Mirage first, HTU students on at the gate, everybody off at the hostel', () => {

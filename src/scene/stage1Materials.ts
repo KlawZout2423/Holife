@@ -8,16 +8,20 @@ import * as THREE from 'three';
 // still builds the PMREM it needs from this equirectangular texture, but only the opt-in surfaces receive it.
 const environment = { texture: null as THREE.Texture | null, level: 1 };
 const users = new Set<THREE.MeshStandardMaterial>();
+/** Opt-in materials in scopedEnvironments.ts are driven by their own local HDRI, never by these global sky loops. */
+const scoped = (m: THREE.MeshStandardMaterial): boolean => m.userData.scopedEnvironment !== undefined;
 // The people (character.ts) take their fill light from it too: without it a face turned from the sun was lit by
 // the hemisphere light alone and read as a dark blob.
 
 /** Each material's own share of the sky, before the time of day scales it (setStage1EnvironmentLevel). */
-const BASE = 'stage1EnvBase';
+export const ENV_BASE_KEY = 'stage1EnvBase';
+const BASE = ENV_BASE_KEY;
 
 /** Called when the sky photo finishes loading; may run before or after the stage-1 materials are built. */
 export function setStage1Environment(tex: THREE.Texture | null, turn = 0): void {
   environment.texture = tex;
   for (const m of users) {
+    if (scoped(m)) continue;
     m.envMap = tex;
     m.envMapRotation.set(0, turn, 0); // line reflections up with the turned sky photo
     m.needsUpdate = true; // the shader has to be rebuilt when an env map first appears
@@ -26,7 +30,7 @@ export function setStage1Environment(tex: THREE.Texture | null, turn = 0): void 
 
 /** Turns the reflections with the photographed sky as the day goes on (DayClock calls this). */
 export function setStage1EnvironmentRotation(turn: number): void {
-  for (const m of users) m.envMapRotation.set(0, turn, 0);
+  for (const m of users) if (!scoped(m)) m.envMapRotation.set(0, turn, 0);
 }
 
 /**
@@ -36,7 +40,7 @@ export function setStage1EnvironmentRotation(turn: number): void {
 export function setStage1EnvironmentLevel(level: number): void {
   if (Math.abs(level - environment.level) < 0.005) return;
   environment.level = level;
-  for (const m of users) m.envMapIntensity = (m.userData[BASE] ?? 1) * level;
+  for (const m of users) if (!scoped(m)) m.envMapIntensity = (m.userData[BASE] ?? 1) * level;
 }
 
 /**

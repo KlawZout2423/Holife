@@ -26,14 +26,19 @@ export interface Settings {
 export const LOOK_SPEED_MIN = 0.3;
 export const LOOK_SPEED_MAX = 3;
 
-/** A phone with little memory or few cores will struggle on the medium profile; start that one on low. */
+/** A phone with little memory or few cores will struggle on the medium profile; start that one on low.
+ *  Note: many mid-range 8-core Android phones report deviceMemory=4 (or browsers cap it at 4 for privacy),
+ *  so only treat <= 2 GB RAM or <= 4 CPU cores (without >4 GB RAM) as low-end. */
 export function detectLowEnd(touch: boolean): boolean {
   if (!touch || typeof navigator === 'undefined') return false;
   const nav = navigator as Navigator & { deviceMemory?: number };
   const memory = nav.deviceMemory;
   const cores = nav.hardwareConcurrency;
-  return (typeof memory === 'number' && memory > 0 && memory <= 4) ||
-    (typeof cores === 'number' && cores > 0 && cores <= 4);
+  if (typeof memory === 'number' && memory > 0 && memory <= 2) return true;
+  if (typeof cores === 'number' && cores > 0 && cores <= 4) {
+    return !(typeof memory === 'number' && memory > 4);
+  }
+  return false;
 }
 
 /** The defaults: a phone starts on medium quality (low on weak hardware), anything else on high. */
@@ -61,6 +66,8 @@ export function cleanSettings(raw: unknown, defaults: Settings): Settings {
 export interface QualityProfile {
   /** Pixels drawn per CSS pixel, at most (the game steps lower by itself if frames are slow). */
   pixelRatio: number;
+  /** Hardware MSAA antialiasing on WebGL edges (buildings, road markings, silhouettes). */
+  antialias: boolean;
   /** Grass tufts round the player. */
   grass: boolean;
   /** Real-time sun shadows (the lighting code decides how). */
@@ -76,9 +83,9 @@ export interface QualityProfile {
 /** What a quality level means on a screen with this many device pixels per CSS pixel. */
 export function qualityProfile(q: Quality, devicePixelRatio: number): QualityProfile {
   const dpr = devicePixelRatio > 0 ? devicePixelRatio : 1;
-  if (q === 'low') return { pixelRatio: Math.min(dpr, 1) * 0.8, grass: false, shadows: false, realLights: 1 };
-  if (q === 'medium') return { pixelRatio: Math.min(dpr, 1.25), grass: true, shadows: false, realLights: 1 };
-  return { pixelRatio: Math.min(dpr, 2), grass: true, shadows: true, realLights: 2 };
+  if (q === 'low') return { pixelRatio: Math.min(dpr, 1) * 0.8, antialias: false, grass: false, shadows: false, realLights: 1 };
+  if (q === 'medium') return { pixelRatio: Math.min(dpr, 1.75), antialias: true, grass: true, shadows: false, realLights: 1 };
+  return { pixelRatio: Math.min(dpr, 2), antialias: true, grass: true, shadows: true, realLights: 2 };
 }
 
 /** Reading and writing; localStorage in the browser, a stand-in in tests. */

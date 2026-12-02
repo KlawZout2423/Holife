@@ -2,7 +2,7 @@
 // pool when they leave, animated from how they move exactly as the player is (CharacterBody). Only people in view
 // and within ANIMATE_FAR are animated; past DRAW_FAR nobody is drawn at all.
 import * as THREE from 'three';
-import { CharacterBody, GESTURE_FADE, loadCharacter, loadGestures, STRIDE, type CharacterAsset, type Gesture } from './character.ts';
+import { CharacterBody, GESTURE_FADE, loadCharacter, loadGestures, MOVES, STRIDE, type CharacterAsset, type Gesture, type Move } from './character.ts';
 import { rng, type Agent } from './crowd.ts';
 import type { Role } from './routine.ts';
 import { dress, pickLook, restyle } from './outfits.ts';
@@ -10,6 +10,13 @@ import { boardingOf, onCarrier3, type Boarding } from './seating.ts';
 
 /** Metres per cycle of the women's clips (build report); the men's are character.ts STRIDE. */
 const WOMEN = { Walk: 1.457, Run: 2.12, Sprint: 3.765 };
+
+/** Acts can be either a baked gesture (Taunt, SitPose…) or one of the model's own moves (Talk, Wave…). */
+const isMove = (name: string): name is Move => (MOVES as readonly string[]).includes(name);
+
+function playAct(body: CharacterBody, name: string): boolean {
+  return isMove(name) ? body.playMove(name, { loop: true, fade: GESTURE_FADE }) : body.playGesture(name as Gesture);
+}
 
 export interface CrowdModel {
   readonly url: string;
@@ -58,6 +65,9 @@ export const CROWD_MODELS: readonly CrowdModel[] = [
   { url: 'models/mixamo_ch08.glb', who: 'student in a grey hoodie, with a beard', stride: STRIDE, role: 'student' },
   { url: 'models/mixamo_ch26.glb', who: 'young woman in casual clothes', female: true, stride: STRIDE, role: 'student' },
   { url: 'models/mixamo_ch41.glb', who: 'young woman in a plain top and trousers', female: true, stride: STRIDE, role: 'student' },
+  // 27–28 November downloads, baked by tools/build_27_28_avatars.py onto the same Bip01 rig and five clips.
+  { url: 'models/mixamo_samanta.glb', who: 'shop attendant in her work clothes', female: true, stride: STRIDE, role: 'staff' },
+  { url: 'models/mixamo_indian_suit.glb', who: 'office worker in a suit', stride: STRIDE, role: 'staff' },
 ];
 
 export const DRAW_FAR = 75; // m: nobody further than this is drawn
@@ -134,6 +144,8 @@ interface Slot {
   pendingGesture: Gesture | null;
   /** Seconds left before that replacement can start. */
   gestureWait: number;
+  /** A model's own move (e.g. Talk) currently playing for an act, stopped when the line is done. */
+  actingMove: Move | null;
   /** The ball, shown only while this body is worn by a footballer. */
   props: THREE.Group;
 }
@@ -255,22 +267,39 @@ export class CrowdView {
       // A clip to act out (crowd.ts perform). Try it first; if another clip still owns the pose, fade that one out
       // and retry after the fade instead of stopping it at weight 1 and cutting to the new pose.
       if (slot.acts !== a.acts) {
+        // A new cue replaces any move still playing, as a new gesture replaces the old one below.
+        if (slot.actingMove) {
+          slot.body.stopMove(GESTURE_FADE);
+          slot.actingMove = null;
+        }
         slot.acts = a.acts;
         if (a.act && a.still > 0) {
-          const name = a.act as Gesture;
-          if (slot.gestureWait > 0) slot.pendingGesture = name;
-          else if (!slot.body.playGesture(name)) {
+          const name = a.act;
+          if (isMove(name)) {
+            slot.pendingGesture = null;
+            slot.gestureWait = 0;
+            slot.actingMove = playAct(slot.body, name) ? name : null;
+          } else if (slot.gestureWait > 0) slot.pendingGesture = name as Gesture;
+          else if (!playAct(slot.body, name)) {
             slot.body.stopGesture(GESTURE_FADE);
-            slot.pendingGesture = name;
+            slot.pendingGesture = name as Gesture;
             slot.gestureWait = GESTURE_FADE;
           }
         }
+      }
+      if (slot.actingMove && a.still <= 0) {
+        slot.body.stopMove(GESTURE_FADE);
+        slot.actingMove = null;
       }
       if (slot.gestureWait > 0) {
         slot.gestureWait = Math.max(0, slot.gestureWait - dt);
         if (slot.gestureWait === 0 && slot.pendingGesture) {
           const name = slot.pendingGesture;
           slot.pendingGesture = null;
+          if (slot.actingMove) {
+            slot.body.stopMove(GESTURE_FADE);
+            slot.actingMove = null;
+          }
           slot.body.playGesture(name);
         }
       }
@@ -292,6 +321,10 @@ export class CrowdView {
       s.props.visible = false; // the next wearer may not be a footballer
       s.pendingGesture = null; // a new wearer does not inherit the last one's held clip
       s.gestureWait = 0;
+      if (s.actingMove) {
+        s.body.stopMove(0);
+        s.actingMove = null;
+      }
       restyle(s.group, clothes); // someone new: their own clothes
       return s;
     }
@@ -312,7 +345,7 @@ export class CrowdView {
     const k = 0.96 + this.rand() * 0.08; // heights vary by a few centimetres either way
     group.scale.setScalar(k);
     this.scene.add(group);
-    const slot: Slot = { group, body, pending: 0, lift: 0, aboard: null, groundAt: (x, z) => 0, grips: { left: new THREE.Vector3(), right: new THREE.Vector3() }, acts: 0, pendingGesture: null, gestureWait: 0, props };
+    const slot: Slot = { group, body, pending: 0, lift: 0, aboard: null, groundAt: (x, z) => 0, grips: { left: new THREE.Vector3(), right: new THREE.Vector3() }, acts: 0, pendingGesture: null, gestureWait: 0, actingMove: null, props };
     body.ceilingAt = (x, z) => roofOver(slot.aboard, x, z);
     slot.groundAt = (x, z) => (slot.aboard && floorUnder(slot.aboard, x, z)) ?? (this.ground ? this.ground(x, z) : 0);
     return slot;

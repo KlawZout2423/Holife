@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { isDown } from './input.ts';
 import type { Occluders } from './occluders.ts';
+import { DampedFollow } from './smoothing.ts';
 
 const EYE = 1.6; // the line of sight is checked from the player's head
 const PIVOT = 1.5; // the camera orbits a point at shoulder height...
@@ -48,6 +49,9 @@ export class FollowCamera {
   private readonly aim = new THREE.Vector3();
   private readonly chest = new THREE.Vector3();
   private reach = ZOOM.default; // how far out the camera is now, after walls
+  /** Critically damped boom: backs out smoothly when a wall clears, snaps in at once when one appears. */
+  private readonly boom = new DampedFollow(ZOOM.default, EASE_OUT);
+  private wall = Infinity; // raw distance to the first wall, before MARGIN
 
   constructor(cam: THREE.PerspectiveCamera, occluders: Occluders | null = null, indoors: IndoorsAt | null = null) {
     this.cam = cam;
@@ -100,12 +104,19 @@ export class FollowCamera {
     const full = this.head.distanceTo(this.goal);
     this.dir.subVectors(this.goal, this.head).normalize();
     const clear = this.clearance(full, room !== null);
-    // Straight in when a wall is in the way; back out gently when it isn't.
-    this.reach = snap || clear < this.reach ? clear : this.reach + (clear - this.reach) * (1 - Math.exp(-EASE_OUT * dt));
+    // Straight in when a wall is in the way; back out gently when it isn't. Catching up never overshoots into a wall,
+    // because the next frame's `clear` is checked first and pulls the boom straight back if it shrank.
+    if (snap || clear < this.reach) {
+      this.reach = clear;
+      this.boom.reset(clear);
+    } else this.reach = this.boom.step(clear, dt);
     const p = this.cam.position;
     // At least 0.3 m back so "forward" stays up the screen, unless that would put it on the other side of a doorway
     // you're standing in (it would look at the wall over the door): then only just behind the head.
     let back = Math.max(0.3, this.reach);
+    // An occluder-only outline (an open walkway, with no collision) can be closer than the player's radius: never
+    // put the camera on the far side of it just to keep the usual 0.3 m over the shoulder.
+    if (this.wall < back) back = Math.max(0.08, this.wall);
     if (this.reach < 0.3 && this.indoors && !this.sameSpace(0.3, room !== null)) back = Math.max(0.08, this.reach);
     // On the threshold itself (the head a centimetre or two from the door line) even 8 cm crosses it, into the wall
     // over the door: then only as far as the line allows, which is all but straight over the head.
@@ -138,8 +149,9 @@ export class FollowCamera {
     let d = full;
     if (this.occluders) {
       const hit = this.occluders.firstHit(this.head, this.goal);
+      this.wall = hit < 1 ? hit * full : Infinity;
       if (hit < 1) d = Math.max(0, hit * full - MARGIN);
-    }
+    } else this.wall = Infinity;
     if (!this.indoors || d <= 0) return d;
     // Walk out along the line to the first point on the wrong side, then narrow down where the boundary is.
     let good = 0;

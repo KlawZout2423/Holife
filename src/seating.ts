@@ -8,6 +8,13 @@ export type { Seat };
 /** How close (m) you must be to a seat to be offered it. */
 export const SIT_REACH = 1.6;
 
+/** How far from a vehicle its temporary exit room reaches, so the camera follows you out but not across the map. */
+const EXIT_REACH = 8;
+/** How far the roof lifts, by the end of getting out, above the normal outdoor boom. */
+const EXIT_LIFT = 3.2;
+/** Keep the real roof until the feet are at the door, then ease it away (the slide's first two-thirds). */
+const EXIT_HOLD = 0.4;
+
 /** Seats somebody is on. NPCs and other players will claim seats here too, so two people never share one. */
 export const taken = new Set<Seat>();
 
@@ -185,6 +192,57 @@ export type VehicleSeat = Seat & { readonly boarding: Boarding };
 /** The seat's vehicle boarding, or null for a seat on the ground. */
 export function boardingOf(seat: Seat): Boarding | null {
   return (seat as Partial<VehicleSeat>).boarding ?? null;
+}
+
+/**
+ * The inside of a vehicle, as the room the follow camera must stay in while a passenger sits there. Without this the
+ * boom swings out through the roof or the side of a coach, so the passenger watches the roof from above. Drivers keep
+ * the old chase view, so their seat is never a room. Heights are absolute; the inverse of `onCarrier` turns a world
+ * point back into the vehicle's own frame.
+ */
+export function vehicleRoom(
+  seat: Seat,
+  x: number,
+  z: number,
+): { floor: number; ceiling: number } | null {
+  const b = boardingOf(seat);
+  if (!b || !b.roof || b.driver) return null;
+  const c = b.carrier;
+  const dx = x - c.x;
+  const dz = z - c.z;
+  const cos = Math.cos(c.yaw);
+  const sin = Math.sin(c.yaw);
+  const roof = b.roof(dx * cos - dz * sin, dx * sin + dz * cos);
+  if (roof == null) return null;
+  return { floor: (c.y ?? 0) + b.floor, ceiling: (c.y ?? 0) + roof };
+}
+
+/**
+ * The room to use while getting out of a vehicle. The real roof ends at the body, but the boom must not jump from
+ * under it to the open sky the moment the player's feet reach the door: keep a small room round the vehicle and ease
+ * its ceiling up as the exit proceeds. `progress` is 0 at the seat and 1 on the road.
+ */
+export function vehicleExitRoom(
+  seat: Seat,
+  x: number,
+  z: number,
+  progress: number,
+): { floor: number; ceiling: number } | null {
+  const b = boardingOf(seat);
+  if (!b || !b.roof || b.driver) return null;
+  const c = b.carrier;
+  if (Math.hypot(x - c.x, z - c.z) > EXIT_REACH) return null;
+  const inside = vehicleRoom(seat, x, z);
+  const p = Math.max(0, Math.min(1, progress));
+  if (p === 0 && inside) return inside;
+  const roof = inside?.ceiling ?? (() => {
+    const at = b.roof(b.at.x, b.at.z) ?? b.roof(0, 0);
+    return at == null ? null : (c.y ?? 0) + at;
+  })();
+  if (roof == null) return null;
+  const q = Math.max(0, Math.min(1, (p - EXIT_HOLD) / (1 - EXIT_HOLD)));
+  const open = q * q * (3 - 2 * q); // ease in and out, so neither the first nor the last frame jumps
+  return { floor: inside?.floor ?? (c.y ?? 0) + b.floor, ceiling: roof + EXIT_LIFT * open };
 }
 
 /** A seated person in a vehicle faces its front: a character's front is local -Z, so that's the vehicle's yaw + PI. */

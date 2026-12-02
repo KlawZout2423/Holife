@@ -20,10 +20,20 @@ const CLIPS: readonly Clip[] = ['Idle', 'Walk', 'Run', 'Sprint', 'Sit'];
 
 /** Animation-only GLB baked from the downloaded Mixamo FBXs by tools/mixamo/bake_anims.py. */
 export const GESTURE_URL = 'models/anim/mixamo-extra.glb';
-/** Every downloaded animation, in the order they were added. Append here when a new clip arrives. */
+/** The 27–28 November vehicle/sleep clips, baked onto the same Rocketbox rig by tools/mixamo/bake_vehicle_anims.py. */
+export const VEHICLE_GESTURE_URL = 'models/anim/mixamo-drive.glb';
+/** The emotes cycled by /?gestures=1 (keys 7–0 use a smaller list in bodyEmotes.ts). */
 export const GESTURE_ORDER = ['Sit2', 'BackStep', 'PickFruit', 'JumpDown', 'SitPose', 'Bboy', 'Boxing', 'Dying',
   'StandPose', 'Uppercut', 'Taunt'] as const;
-export type Gesture = typeof GESTURE_ORDER[number];
+/**
+ * Game-state clips, not debug emotes: entering/exiting a car, its driver's held pose and horn, and two sleep poses.
+ * The sleep clips wait for a real lying-down state (there isn't one yet), so nothing plays them automatically.
+ */
+export const VEHICLE_GESTURE_ORDER = ['Entering Car', 'Exiting Car', 'Driving', 'Honking Horn',
+  'Sleeping Idle', 'Laying Sleeping'] as const;
+export type EmoteGesture = typeof GESTURE_ORDER[number];
+export type Gesture = EmoteGesture | typeof VEHICLE_GESTURE_ORDER[number];
+const ALL_GESTURES: readonly string[] = [...GESTURE_ORDER, ...VEHICLE_GESTURE_ORDER];
 /** Seconds to crossfade a one-shot gesture in and out. */
 export const GESTURE_FADE = 0.15;
 /** A clip shorter than this (the two 2-frame poses) is held long enough to be seen at 30 FPS. */
@@ -207,7 +217,7 @@ export function loadGestures(url = GESTURE_URL): Promise<ReadonlyMap<Gesture, TH
       const clips = new Map<Gesture, THREE.AnimationClip>();
       const shifted = new Set<ArrayLike<number>>();
       for (const clip of gltf.animations) {
-        if (!(GESTURE_ORDER as readonly string[]).includes(clip.name)) continue;
+        if (!ALL_GESTURES.includes(clip.name)) continue;
         clips.set(clip.name as Gesture, trimGestureTracks(startAtZero(clip, shifted)));
       }
       return clips;
@@ -217,6 +227,12 @@ export function loadGestures(url = GESTURE_URL): Promise<ReadonlyMap<Gesture, TH
   return p;
 }
 
+/** The emote bundle and the vehicle/sleep bundle, in one map; a clip with the same name would win from the latter. */
+export async function loadAllGestures(): Promise<ReadonlyMap<Gesture, THREE.AnimationClip>> {
+  const [emotes, vehicle] = await Promise.all([loadGestures(), loadGestures(VEHICLE_GESTURE_URL)]);
+  return new Map([...emotes, ...vehicle]);
+}
+
 /**
  * Loads a character model once, however many characters wear it. Rejects if the file can't be loaded. `stride` is
  * how far its clips travel per cycle, from the build report; the men's clips (STRIDE) unless given.
@@ -224,7 +240,13 @@ export function loadGestures(url = GESTURE_URL): Promise<ReadonlyMap<Gesture, TH
 export function loadCharacter(url = CHARACTER_URL, anisotropy = 1, stride: Readonly<Record<Moving, number>> = STRIDE): Promise<CharacterAsset> {
   let p = assets.get(url);
   if (!p) {
-    p = new GLTFLoader().loadAsync(url).then((gltf) => prepare(gltf.scene, gltf.animations, anisotropy, stride));
+    p = new GLTFLoader()
+      .loadAsync(url)
+      .then((gltf) => prepare(gltf.scene, gltf.animations, anisotropy, stride))
+      .catch((err) => {
+        assets.delete(url);
+        throw err;
+      });
     assets.set(url, p);
   }
   return p;
@@ -890,6 +912,8 @@ export class CharacterBody {
     readonly hold: boolean;
     /** Going out: from what weight, how far in, over how long. */
     out: { from: number; t: number; len: number } | null;
+    /** Weight this clip started at: 1 normally, the fading pose's weight when it took over mid-fade. */
+    readonly from: number;
   } | null = null;
   /** Do the gestures fit this body's skeleton (gestureRigFits)? Checked when the model or the gestures change. */
   private gestureFit = true;
@@ -1101,10 +1125,19 @@ export class CharacterBody {
   playGesture(name: Gesture, opts: { hold?: boolean } = {}): boolean {
     const clip = this.gestureClips?.get(name);
     if (!clip || !this.mixer || !this.gestureFit) return false;
+    let carried = 1;
     if (this.active) {
       const a = this.active;
-      if (!a.hold || a.out || a.time < Math.max(a.duration, MIN_GESTURE_TIME)) return false;
-      this.stopGesture();
+      // A fade-out is already giving the body back: it must not block the next pose (getting out of a car asks for
+      // Exiting Car in the same frame the held Driving pose starts fading). Carry its weight across so the body
+      // doesn't snap to zero for one frame before the new clip fades in. A clip still playing blocks a new one.
+      if (a.out) {
+        carried = a.action.weight;
+        this.stopGesture();
+      } else {
+        if (!a.hold || a.time < Math.max(a.duration, MIN_GESTURE_TIME)) return false;
+        this.stopGesture();
+      }
     }
     let action = this.gestures.get(name);
     if (!action) {
@@ -1115,11 +1148,11 @@ export class CharacterBody {
     }
     action.reset();
     action.play();
-    action.weight = 0;
+    action.weight = carried;
     // The clip now places the feet; a plant captured before it would yank them back when IK resumes.
     this.leftPlant.planted = this.rightPlant.planted = false;
     this.leftPlant.weight = this.rightPlant.weight = 0;
-    this.active = { name, action, time: 0, duration: clip.duration, hold: !!opts.hold, out: null };
+    this.active = { name, action, time: 0, duration: clip.duration, hold: !!opts.hold, out: null, from: carried };
     return true;
   }
 
@@ -1426,9 +1459,10 @@ export class CharacterBody {
         g = a.out.from * Math.max(0, 1 - a.out.t / a.out.len);
         finished = a.out.t >= a.out.len;
       } else if (a.hold) {
-        g = THREE.MathUtils.clamp(a.time / Math.min(GESTURE_FADE, shown / 2), 0, 1); // in, then stays
+        const ease = THREE.MathUtils.clamp(a.time / Math.min(GESTURE_FADE, shown / 2), 0, 1); // in, then stays
+        g = a.from + (1 - a.from) * ease;
       } else {
-        g = gestureBlend(a.time, shown);
+        g = a.from + (1 - a.from) * gestureBlend(a.time, shown);
         finished = oneShotDone(a.time, shown);
       }
       a.action.weight = g;

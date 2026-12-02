@@ -97,14 +97,14 @@ test('the nearest seat, and an arrow pointing at it as the camera looks', () => 
   assert.equal(arrowTo(0, 10, Math.PI), '↑');
 });
 
-test('what each title choice leads to: Start and New game make a character; the tutorial only until it is done', () => {
+test('what each title choice leads to: Start and New game make a character; First Day replaces the old welcome/tutorial', () => {
   const fresh = { created: false, tutorial: 'todo' as const };
-  assert.deepEqual(stagesFor('start', fresh), ['create', 'welcome', 'tutorial']);
+  assert.deepEqual(stagesFor('start', fresh), ['create']);
   assert.deepEqual(stagesFor('continue', { created: true, tutorial: 'done' }), []);
   assert.deepEqual(stagesFor('continue', { created: true, tutorial: 'skipped' }), []);
-  assert.deepEqual(stagesFor('continue', { created: true, tutorial: 'todo' }), ['tutorial'], 'left mid-tutorial: carry on with it');
-  assert.deepEqual(stagesFor('new', { created: true, tutorial: 'done' }), ['create', 'welcome']);
-  assert.deepEqual(stagesFor('new', { created: true, tutorial: 'todo' }), ['create', 'welcome', 'tutorial']);
+  assert.deepEqual(stagesFor('continue', { created: true, tutorial: 'todo' }), [], 'Continue goes straight back in; First Day owns the opening');
+  assert.deepEqual(stagesFor('new', { created: true, tutorial: 'done' }), ['create']);
+  assert.deepEqual(stagesFor('new', { created: true, tutorial: 'todo' }), ['create']);
 });
 
 test('the character creator offers students, men and women, every one a real avatar', () => {

@@ -5,8 +5,9 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { buildWorld } from '../src/world.ts';
 import { moveWithCollision } from '../src/collision.ts';
-import { pointInRing } from '../src/walls.ts';
-import { INSIDE, type InteriorPlan } from '../src/scene/interiors.ts';
+import { pointInRing, Walls } from '../src/walls.ts';
+import { INSIDE, planInterior, type InteriorPlan } from '../src/scene/interiors.ts';
+import type { Footprint } from '../src/scene/footprints.ts';
 import { SHOP_INTERIORS } from '../src/scene/shops.ts';
 import { CORRIDOR, PLINTH, PORCH } from '../src/scene/entrances.ts';
 import { GROWTH } from '../src/scene/grass.ts';
@@ -154,9 +155,10 @@ test('the walls are solid everywhere but the door', () => {
 
 test('indoors() knows inside from out, with the ceiling height', () => {
   for (const p of plans) {
+    const pad = p.padY ?? 0;
     const { out, into } = doorPoints(p);
     const inside = world.indoors(...into);
-    assert.ok(inside && inside.ceiling === INSIDE.ceiling, `building ${p.id}: not indoors just inside the door`);
+    assert.ok(inside && inside.ceiling === pad + INSIDE.ceiling, `building ${p.id}: not indoors just inside the door`);
     // Through the whole doorway depth too.
     const [mx, mz] = [(p.door.ax + p.door.bx) / 2, (p.door.az + p.door.bz) / 2];
     assert.ok(world.indoors(mx - p.door.nx * 0.02, mz - p.door.nz * 0.02), `building ${p.id}: not indoors in the doorway`);
@@ -178,16 +180,17 @@ test('every building stands on a plinth: its floor, and the landing outside its 
   let onLanding = 0;
   let onStep = 0;
   for (const p of plans) {
+    const pad = p.padY ?? 0;
     const { into } = doorPoints(p);
-    assert.ok(near(world.ground(...into), INSIDE.floor), `building ${p.id}: the floor inside the door is at ${world.ground(...into)}`);
+    assert.ok(near(world.ground(...into), pad + INSIDE.floor), `building ${p.id}: the floor inside the door is at ${world.ground(...into)}`);
     if (!p.porch?.landing) continue;
     landings++;
     // The middles of the landing and of the step (the ground grid is in half-metre squares, so a sample near an
     // edge can read the next height: most must read their own).
     const deep = Math.hypot(p.porch.landing[6] - p.porch.landing[0], p.porch.landing[7] - p.porch.landing[1]);
     const [mx, mz] = [(p.door.ax + p.door.bx) / 2, (p.door.az + p.door.bz) / 2];
-    if (near(world.ground(mx + p.door.nx * deep * 0.5, mz + p.door.nz * deep * 0.5), PLINTH)) onLanding++;
-    if (near(world.ground(mx + p.door.nx * (deep + PORCH.tread / 2), mz + p.door.nz * (deep + PORCH.tread / 2)), PORCH.riser)) onStep++;
+    if (near(world.ground(mx + p.door.nx * deep * 0.5, mz + p.door.nz * deep * 0.5), pad + PLINTH)) onLanding++;
+    if (near(world.ground(mx + p.door.nx * (deep + PORCH.tread / 2), mz + p.door.nz * (deep + PORCH.tread / 2)), pad + PORCH.riser)) onStep++;
   }
   assert.ok(landings >= 150, `only ${landings} doors have a landing`);
   assert.ok(onLanding >= landings * 0.9, `${onLanding} of ${landings} landings stand at the plinth`);
@@ -198,6 +201,7 @@ test('campus blocks have an open corridor along the front, on columns, with a do
   const blocks = plans.filter((p) => p.corridor);
   assert.ok(blocks.length >= 10, `only ${blocks.length} blocks with a corridor`);
   for (const p of blocks) {
+    const pad = p.padY ?? 0;
     const c = p.corridor!;
     const len = Math.hypot(c.bx - c.ax, c.bz - c.az);
     const [tx, tz] = [(c.bx - c.ax) / len, (c.bz - c.az) / len];
@@ -205,7 +209,7 @@ test('campus blocks have an open corridor along the front, on columns, with a do
     // Along it from end to end, on its floor, past the columns.
     const [a, b] = [at(0.6, -c.depth / 2), at(len - 0.6, -c.depth / 2)];
     assert.ok(walk(a, b), `building ${p.id}: can't walk along the corridor`);
-    assert.ok(Math.abs(world.ground(...at(len / 2, -c.depth / 2)) - PLINTH) < 0.02, `building ${p.id}: the corridor floor isn't at the plinth`);
+    assert.ok(Math.abs(world.ground(...at(len / 2, -c.depth / 2)) - (pad + PLINTH)) < 0.02, `building ${p.id}: the corridor floor isn't at the plinth`);
     // In from either end, up its end steps.
     assert.ok(walk(at(-1.0, -c.depth / 2), a), `building ${p.id}: can't walk into the corridor from its end`);
     for (const k of [0, c.columns.length - 1]) assert.ok(blocked(...at(c.columns[k], -CORRIDOR.column / 2)), `building ${p.id}: column ${k} isn't solid`);
@@ -221,6 +225,38 @@ test('no grass grows on the floors indoors, right up to the walls', () => {
       for (let z = z0; z <= z1; z += 0.25) {
         if (pointInRing(x, z, p.inner)) assert.equal(world.grass.at(x, z), GROWTH.bare, `building ${p.id}: grass indoors at (${x.toFixed(2)}, ${z.toFixed(2)})`);
       }
+    }
+  }
+});
+
+test('where a later house covers only part of a wall, the rest of that side stays solid and in front of the camera', () => {
+  const house = (id: number, ring: number[]): Footprint => ({ id, kind: 'house', campus: false, levels: 1, height: 3, top: 3.5, ring, roofRect: null });
+  const a = house(1, [0, 0, 10, 0, 10, 10, 0, 10]);
+  const b = house(2, [8, 2, 12, 2, 12, 5, 8, 5]); // later, and covers only the right side's z 2..5
+  const plan = planInterior(a, [b.ring], () => 0);
+  assert.ok(plan, 'the house still gets an inside');
+  assert.notEqual(plan.side, 2, 'its door is not on the overlapped side');
+  const walls = new Walls(plan.rings);
+  assert.ok(walls.overlaps(9.65, 7, R), 'the stretch the neighbour does not cover is still a wall');
+  assert.ok(!walls.overlaps(9.9, 3.5, 0.05), 'only the shared stretch is dropped');
+  const onRight = (o: { ring: number[] }) => {
+    for (let i = 0; i < o.ring.length; i += 2) if (Math.abs(o.ring[i] - 10) < 1e-6 && o.ring[i + 1] > 5 && o.ring[i + 1] < 10) return true;
+    return false;
+  };
+  assert.ok(plan.occluders.some(onRight), 'and the camera stays in front of it');
+});
+
+test('no wall of any house is missing where the camera could look straight through it', () => {
+  // Every side but the door side must be a wall (so collision and the camera's occluder both hold), unless a later
+  // building covers that whole stretch: then the two houses share the wall at that point. A side dropped because a
+  // neighbour covered only part of it left the rest open to the sky and the next house.
+  const covers = (x: number, z: number) => plans.some((o) => pointInRing(x, z, o.shell));
+  for (const p of plans) {
+    for (let i = 0; i < p.shell.length; i += 2) {
+      if (i === p.side) continue;
+      const j = (i + 2) % p.shell.length;
+      const [mx, mz] = [(p.shell[i] + p.shell[j]) / 2, (p.shell[i + 1] + p.shell[j + 1]) / 2];
+      assert.ok(world.walls.overlaps(mx, mz, 0.05) || covers(mx, mz), `building ${p.id}: nothing at the middle of side ${i / 2}, (${mx.toFixed(1)}, ${mz.toFixed(1)})`);
     }
   }
 });

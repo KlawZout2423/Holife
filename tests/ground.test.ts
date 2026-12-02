@@ -8,25 +8,38 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { buildWorld } from '../src/world.ts';
 import { flatTops } from '../src/ground.ts';
-import { planBumps, potholeDip, rampRise } from '../src/scene/roadBumps.ts';
+import { planBumps, potholeDip, rampRise, RoadBumps } from '../src/scene/roadBumps.ts';
 import { APPROACH } from '../src/scene/layout.ts';
+import { GBALAVE_ZONE, roadElevation, terrainHeight } from '../src/scene/terrainField.ts';
 
 const scene = new THREE.Scene();
 const world = buildWorld(scene);
 scene.updateMatrixWorld(true);
 const tops = flatTops(scene);
+const planned = planBumps();
+const bumps = new RoadBumps(planned.potholes, planned.ramps);
 
 /** The highest flat top drawn at (x, z), found the slow way (every triangle), and what it looks like. */
-function drawnTop(x: number, z: number): { y: number; looks: Set<string> } {
+function drawnTop(x: number, z: number, includeBumps = false, walkableOnly = false): { y: number; looks: Set<string> } {
   let y = 0;
   let looks = new Set<string>();
   for (const t of tops.near(x, z)) {
-    if (!t.contains(x, z)) continue;
+    if ((walkableOnly && !t.walkable) || !t.contains(x, z)) continue;
     if (t.y > y + 0.003) {
       y = t.y;
       looks = new Set([t.look]);
     } else if (Math.abs(t.y - y) <= 0.003) looks.add(t.look);
   }
+  // The east-side terrain and its road ribbons are sloped, so flatTops() cannot see them. Include the
+  // same analytic surfaces the renderer uses, or every Gbalave route point appears to stand in mid-air.
+  if (x > GBALAVE_ZONE.minX && x < GBALAVE_ZONE.maxX && z > GBALAVE_ZONE.minZ && z < GBALAVE_ZONE.maxZ) {
+    for (const [surface, h] of [['graded earth', terrainHeight(x, z)], ['graded road', roadElevation(x, z)]] as const) {
+      if (h === null || h <= y + 0.003) continue;
+      y = h;
+      looks = new Set([surface]);
+    }
+  }
+  if (includeBumps) y += bumps.at(x, z);
   return { y, looks };
 }
 
@@ -46,7 +59,7 @@ test('people stand on the surface drawn under them: tarmac, paving, lawn, not y 
   const pts = routePoints();
   let worst = { d: 0, at: '' };
   for (const [x, z] of pts) {
-    const d = Math.abs(world.ground(x, z) - drawnTop(x, z).y);
+    const d = Math.abs(world.ground(x, z) - drawnTop(x, z, true, true).y);
     // The grid is half a metre square, so right at an edge between layers it may give the neighbour's height.
     if (d > 0.006) off++;
     if (d > worst.d) worst = { d, at: `${x.toFixed(1)}, ${z.toFixed(1)}` };

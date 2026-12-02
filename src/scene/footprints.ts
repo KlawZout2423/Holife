@@ -15,7 +15,7 @@ import * as THREE from 'three';
 import type { Rect } from '../collision.ts';
 import { pointInRing, shoelace, type Ring } from '../walls.ts';
 import { approachRoads } from './approach.ts';
-import { drawCorridor, drawPlinthBand, drawPorch } from './entrances.ts';
+import { drawCorridor, drawPlinthBand, drawPorch, PLINTH } from './entrances.ts';
 import { drawInterior, INSIDE, planInterior, solidPieces, WINDOW, type InteriorPlan } from './interiors.ts';
 import { canvasTexture, fitText, lambert, single, withSeats } from './kit.ts';
 import { pavementMaterial, plasterMaterial, sheetMaterial, SHEETS, type SheetKind } from './nature.ts';
@@ -25,6 +25,7 @@ import { BOUNDS, FOOTPRINTS, OCTAGON, type FacadeName } from './layout.ts';
 import { drawFacade, facadeHeight, FacadeParts, glassSpans, PARAPET } from './modern.ts';
 import { ChunkedBatch } from './props.ts';
 import { OSM_BUILDINGS, type OsmBuilding } from './osmData.ts';
+import { terrainHeight } from './terrainField.ts';
 
 /** One building ready to draw: its outline and everything decided about it. */
 export interface Footprint {
@@ -46,6 +47,10 @@ export interface Footprint {
   facade?: FacadeName;
   /** Where its front is glass: [from, to] along the door side (set by buildFootprints, read by interiors.ts). */
   glass?: [number, number][];
+  /** Pad elevation (m) on sloped terrain (entrance-side reference); 0 on flat ground. */
+  padY?: number;
+  /** Foundation bottom elevation (m), extending below the lowest terrain corner. */
+  baseY?: number;
 }
 
 /** A rectangle at any angle: centre, unit vector along its long side, half the length and half the width. */
@@ -306,10 +311,13 @@ export function sideNormal(r: Ring, i: number): [number, number] {
 }
 
 /** Walls, windows and a door for one building: a real opening when it has an inside, else a painted door. */
-function addWalls(f: Footprint, walls: Batch, openings: Batch): void {
+function addWalls(f: Footprint, walls: Batch, openings: Batch, floorBatch?: Batch): void {
   const r = f.ring;
   const wall = pick(f.campus ? CAMPUS_WALLS : TOWN_WALLS, f.id, 1);
   const plan = f.interior;
+  const pad = f.padY ?? 0;
+  const base = f.baseY ?? 0;
+  const topY = pad + f.height;
   // Windows and door from the Blender atlas (openings.ts); a long-span roof means a newer house.
   const windowUv = openingUv(windowFor(f.id, f.campus, roofLook(f).sheet === 'span'));
   const door = doorFor(f.id, f.campus);
@@ -323,7 +331,7 @@ function addWalls(f: Footprint, walls: Batch, openings: Batch): void {
   if (plan) doorSide = plan.side;
   // A building with an inside: its walls stand round the shell (with a corridor, the front set back behind it).
   const shell = plan ? plan.shell : r;
-  const Fy = plan ? INSIDE.floor : 0;
+  const Fy = pad + (plan ? INSIDE.floor : 0);
   const H = Fy + INSIDE.door.height;
   for (let i = 0; i < shell.length; i += 2) {
     const j = (i + 2) % shell.length;
@@ -337,15 +345,15 @@ function addWalls(f: Footprint, walls: Batch, openings: Batch): void {
       // Full height between the openings; over each, from its head up, and under it the face of the plinth.
       for (const [p0, p1] of solidPieces(plan.openings, len)) {
         const [a, b] = [at(p0), at(p1)];
-        walls.quad([a[0], 0, a[1], b[0], 0, b[1], b[0], f.height, b[1], a[0], f.height, a[1]], n, wall);
+        walls.quad([a[0], base, a[1], b[0], base, b[1], b[0], topY, b[1], a[0], topY, a[1]], n, wall);
       }
       for (const [o0, o1] of plan.openings) {
         const [a, b] = [at(o0), at(o1)];
-        walls.quad([a[0], H, a[1], b[0], H, b[1], b[0], f.height, b[1], a[0], f.height, a[1]], n, wall);
-        walls.quad([a[0], 0, a[1], b[0], 0, b[1], b[0], Fy, b[1], a[0], Fy, a[1]], n, wall);
+        walls.quad([a[0], H, a[1], b[0], H, b[1], b[0], topY, b[1], a[0], topY, a[1]], n, wall);
+        walls.quad([a[0], base, a[1], b[0], base, b[1], b[0], Fy, b[1], a[0], Fy, a[1]], n, wall);
       }
     } else {
-      walls.quad([ax, 0, az, bx, 0, bz, bx, f.height, bz, ax, f.height, az], n, wall);
+      walls.quad([ax, base, az, bx, base, bz, bx, topY, bz, ax, topY, az], n, wall);
     }
 
     // Windows: 1.2 m wide, 1.3 m tall, about one every 3 m along each side, on every floor. [guess] On the
@@ -354,7 +362,7 @@ function addWalls(f: Footprint, walls: Batch, openings: Batch): void {
     if (count < 1) continue;
     const off = 0.04;
     for (let floor = 0; floor < f.levels; floor++) {
-      const y0 = floor === 0 && plan ? WINDOW.sill : floor * FOOTPRINTS.storey + 0.95;
+      const y0 = pad + (floor === 0 && plan ? WINDOW.sill : floor * FOOTPRINTS.storey + 0.95);
       for (let k = 0; k < count; k++) {
         const t = ((k + 0.5) / count) * len;
         if (floor === 0 && plan && i === plan.side && plan.openings.some(([o0, o1]) => t + 0.6 > o0 - 0.4 && t - 0.6 < o1 + 0.4)) continue;
@@ -367,15 +375,15 @@ function addWalls(f: Footprint, walls: Batch, openings: Batch): void {
       const [cx, cz] = [ax + tx * (len / 2) + nx * off, az + tz * (len / 2) + nz * off];
       const w = f.campus ? 0.95 : 0.475; // campus blocks get double doors
       const h = f.campus ? 2.2 : 2.15;
-      openings.quad([cx - tx * w, 0, cz - tz * w, cx + tx * w, 0, cz + tz * w, cx + tx * w, h, cz + tz * w, cx - tx * w, h, cz - tz * w], n, door.tint, openingUv(door.kind));
+      openings.quad([cx - tx * w, pad, cz - tz * w, cx + tx * w, pad, cz + tz * w, cx + tx * w, pad + h, cz + tz * w, cx - tx * w, pad + h, cz - tz * w], n, door.tint, openingUv(door.kind));
     }
   }
 
   // The ways in (entrances.ts): the plinth the floor stands on, and the steps and landing at the door, or the
   // corridor along the front.
   if (!plan) return;
-  drawPlinthBand(walls, shell, wall, (i) => sideNormal(shell, i));
-  if (plan.porch) drawPorch(walls, plan.porch, wall);
+  drawPlinthBand(walls, shell, wall, (i) => sideNormal(shell, i), base, pad + PLINTH);
+  if (plan.porch) drawPorch(walls, plan.porch, wall, pad, base, floorBatch ?? walls);
   if (plan.corridor) drawCorridor(walls, plan.corridor, f.levels, f.height, wall);
 }
 
@@ -395,7 +403,7 @@ function addRoof(f: Footprint, roofs: Roofs): void {
   const sheets = roofs[look.sheet];
   const tile = SHEETS[look.sheet].tile;
   // A modern building's roof is flat and low behind its fascia (modern.ts draws the parapet round it).
-  const h = f.facade ? f.height - PARAPET : f.height;
+  const h = (f.padY ?? 0) + (f.facade ? f.height - PARAPET : f.height);
   const rr = f.facade ? null : f.roofRect;
   if (!rr) {
     // Flat roof: the outline itself, triangulated, at the top of the walls. The octagon's are its green sheets.
@@ -560,33 +568,69 @@ export function buildFootprints(scene: THREE.Scene, blockers: readonly Rect[], n
       .map((o) => o.ring);
     f.interior = planInterior(f, others, nearRoad);
     if (f.facade) f.glass = glassSpans(f);
+    // Fit building pad to entrance-side terrain elevation and extend foundation below lowest corner.
+    let minH = Infinity;
+    let maxH = -Infinity;
+    for (let i = 0; i < f.ring.length; i += 2) {
+      const h = terrainHeight(f.ring[i], f.ring[i + 1]);
+      if (h < minH) minH = h;
+      if (h > maxH) maxH = h;
+    }
+    if (maxH > 0.01) {
+      const door = f.interior?.door;
+      const pad = door
+        ? terrainHeight((door.ax + door.bx) / 2, (door.az + door.bz) / 2)
+        : terrainHeight((b.minX + b.maxX) / 2, (b.minZ + b.maxZ) / 2);
+      f.padY = pad;
+      f.baseY = Math.min(minH, pad) - 0.35;
+      f.top += pad;
+      if (f.interior) {
+        f.interior.padY = pad;
+        for (const s of f.interior.seats) s.y += pad;
+        for (const o of f.interior.occluders) o.top += pad;
+      }
+    }
   });
   const walls = new Batch();
+  const slopedFloors = new Batch();
   const roofs: Roofs = { zinc: new Batch(), span: new Batch(), flat: new Batch() };
   const openings = new Batch();
   const insides = new ChunkedBatch(48);
   const indoorProps = new RealProps();
   const modern = new FacadeParts();
   for (const f of kept) {
+    const pad = f.padY ?? 0;
+    const floorBatch = pad > 0 ? slopedFloors : undefined;
     if (f.facade) {
       drawFacade(f, modern);
       // the landing and step at its door, without the porch's own canopy (the facade has its own)
-      if (f.interior?.porch) drawPorch(walls, { ...f.interior.porch, canopy: null, columns: [] }, 0xb9bab6);
-    } else addWalls(f, walls, openings);
+      if (f.interior?.porch) drawPorch(walls, { ...f.interior.porch, canopy: null, columns: [] }, 0xb9bab6, pad, f.baseY ?? 0, floorBatch ?? walls);
+    } else addWalls(f, walls, openings, floorBatch);
     addRoof(f, roofs);
     if (f.id === OCTAGON.id) addOctagonHall(f, walls, roofs);
     if (f.interior) {
       const b = ringBox(f.ring);
+      // drawInterior already emits the coloured floor into `insides`. Emitting the same triangle into
+      // `slopedFloors` too made the two different-looking floors fight on every sloped building.
       drawInterior(f.interior, f, insides.at((b.minX + b.maxX) / 2, (b.minZ + b.maxZ) / 2), indoorProps);
     }
   }
   const wallMesh = single('osm buildings', walls.geometry(), plasterMaterial(0xffffff, 1, true));
   wallMesh.userData.solidRings = kept.flatMap((f) => (f.interior ? f.interior.rings : [f.ring]));
   wallMesh.userData.occluders = kept.flatMap((f) => (f.interior ? f.interior.occluders : [{ ring: f.ring, top: f.top }]));
-  wallMesh.userData.indoors = kept.filter((f) => f.interior).map((f) => ({ ring: f.ring, floor: INSIDE.floor, ceiling: INSIDE.ceiling }));
+  wallMesh.userData.indoors = kept.filter((f) => f.interior).map((f) => ({
+    ring: f.ring,
+    floor: (f.padY ?? 0) + INSIDE.floor,
+    ceiling: (f.padY ?? 0) + INSIDE.ceiling,
+  }));
   wallMesh.userData.interiors = kept.flatMap((f) => (f.interior ? [f.interior] : [])); // for the tests
   withSeats(wallMesh, kept.flatMap((f) => f.interior?.seats ?? []));
   scene.add(wallMesh);
+  if (slopedFloors.pos.length > 0) {
+    const floorMesh = single('osm sloped floors', slopedFloors.geometry(), plasterMaterial(0xffffff, 1, true));
+    floorMesh.userData.floor = true;
+    scene.add(floorMesh);
+  }
   insides.addTo(scene, 'osm insides', lambert({ vertexColors: true }), 60);
   indoorProps.addTo(scene, 'osm insides: chairs', 60);
   scene.add(single('osm roofs: zinc sheets', roofs.zinc.geometry(true), sheetMaterial('zinc')));

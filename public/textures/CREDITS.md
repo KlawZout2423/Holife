@@ -4,6 +4,10 @@ From [Poly Haven](https://polyhaven.com), CC0 (public domain): 1K JPG, colour (`
 normal map (`nor.jpg`). Fetched and prepared by `tools/fetch_textures.py`, which also writes this file.
 Where `diff.jpg` was made neutral grey for tinting, the untouched photo is kept in tools/.cache/textures/.
 
+The `gravelly_sand` and `asphalt_02` folders are the user's own 27–28 November downloads, local prototype use only;
+no redistribution claim. `tools/build_27_28_assets.py ground` measured their tile sizes from the source `.blend`
+files and baked their 2K/4K colour and OpenGL normal maps down to 1K JPEGs, like every other runtime texture here.
+
 | Folder | Texture | Real size | Authors | What it is in Ho | Used by |
 | --- | --- | --- | --- | --- | --- |
 | asphalt_01 | [Asphalt 01](https://polyhaven.com/a/asphalt_01) | 2.08 m | Dario Barresi (processing ), Charlotte Baglioni (photography) | Tarmac on Poly Road and the campus roads. | nature.ts PHOTOS.asphalt |

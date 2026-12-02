@@ -114,3 +114,30 @@ These four URLs are appended to `CROWD_MODELS` in `src/crowdView.ts` (indices
 swapping only those six visible bodies to their Rocketbox counterparts changed
 `renderer.info` by **+1 draw call, +4,400 triangles (+0.66%), +1.7 MB JS heap**
 and +10 textures — inside the +6 / +25% / +25 MB gate.
+
+## Vehicle clips and the 27/28 November avatars
+
+`bake_vehicle_anims.py` reads the cached vehicle/sleep FBXs in
+`tools/.cache/mixamo_27_28` and writes the animation-only `mixamo-drive.glb`.
+`Entering Car` and `Exiting Car` are retimed from their original 5.500/5.833 s
+onto **1.1 s** at 30 fps so the doorway pose happens during `SLIDE` in
+`src/player.ts`. Only the key **times** are remapped: the first and last poses
+are preserved, and the retimed clips now have 33 sampler keys each (the source
+FBXs had 165/175 frames). The other four clips are not retimed.
+`CharacterBody.playGesture` also lets an already fading clip hand over to
+`Exiting Car`, carrying its weight across, so the held `Driving` pose cannot
+silently swallow the exit animation or drop the body to zero weight for a frame.
+
+```powershell
+& "C:\Program Files\Blender Foundation\Blender 5.1\blender.exe" -b --factory-startup --python tools/mixamo/bake_vehicle_anims.py
+```
+
+`tools/build_27_28_avatars.py` rebuilds `mixamo_samanta.glb` and
+`mixamo_indian_suit.glb` from the read-only Downloads. The scan's weights come
+from the closest clean female Rocketbox donor by inverse-distance surface vote
+and are Laplacian-smoothed over its edges; the suited man's source weights are
+smoothed over the existing edges. Vertices sharing a position across UV/material
+splits are welded for the weight solve only, so they end with identical weights
+without changing any vertex, triangle, texture or clip count.
+`tests/downloadedAvatars.test.ts` checks normalized weights, bounded neighbour
+weight jumps and split-position pairs as well as the existing budgets and rig.

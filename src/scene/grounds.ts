@@ -12,11 +12,12 @@ import { ASOGLI_PAVING, asogliWings } from './asogli.ts';
 import { bestRect, type Footprint } from './footprints.ts';
 import { GrassMask, GROWTH } from './grass.ts';
 import { flatRing, LAYER, lambert, roadStrip, seeded, single } from './kit.ts';
-import { ACCESS_HALF_WIDTH, APPROACH, BOULEVARD, BOUNDS, EAST, ROUNDABOUT, UHAS, WEST, type Point2 } from './layout.ts';
+import { ACCESS_HALF_WIDTH, APPROACH, BOULEVARD, BOUNDS, EAST, MIRAGE, ROUNDABOUT, UHAS, WEST, type Point2 } from './layout.ts';
 import { groundMaterial, pavementMaterial, type TreeSpot } from './nature.ts';
 import { OSM_CAMPUS, OSM_PITCHES, OSM_ROADS, type OsmRoad } from './osmData.ts';
 import { filletRing } from './paving.ts';
 import { perimeterPaths } from './perimeter.ts';
+import { GBALAVE_ZONE, slopedRoadStrip, terrainHeight } from './terrainField.ts';
 
 const TARMAC = 0x3d3e40; // the same as the campus and approach roads
 const CONCRETE = 0x8f8b84;
@@ -28,7 +29,7 @@ const PITCH = 0xd6dca0; // [guess] worn, yellower grass than the lawns (a tint o
 const LINE = 0xeeeee6;
 
 /** The ground the scene is drawn on: OSM's download box extended north to cover the Mirage and UHAS roads. */
-export const GROUND = { minX: -320, maxX: 580, minZ: -760, maxZ: 1500 };
+export const GROUND = { minX: -720, maxX: 580, minZ: -1350, maxZ: 1500 };
 
 /** OSM ways drawn by hand elsewhere, with more detail from the photos. */
 const BUILT_BY_HAND = new Set([
@@ -134,6 +135,8 @@ export function allRoads(): RoadLine[] {
     ...perimeterPaths().map(({ line, width }) => ({ line, width, color: CONCRETE, layer: LAYER.concrete })), // through the small gate
     // UHAS branch road from Poly Road junction to the main gate
     { line: UHAS.branchRoad as Point2[], width: UHAS.branchWidth, color: TARMAC, layer: LAYER.tarmac, carriageway: true },
+    // Back-campus road south-west from [-76.1, -704.5] to Mirage (Voradep)
+    { line: MIRAGE.road as Point2[], width: MIRAGE.roadWidth, color: TARMAC, layer: LAYER.tarmac, carriageway: true },
   ];
   return [...hand, ...osmRoadLines()];
 }
@@ -175,9 +178,11 @@ function buildRoads(scene: THREE.Scene): void {
   for (const r of osmRoadLines()) {
     if (r.color === PAVERS) continue; // paving.ts, with their kerbs (campus.ts buildCampus)
     const list = groups.get(r.color) ?? [];
-    list.push(roadStrip(r.line, r.width, r.layer));
+    const inProto = r.line.some(([x, z]) => x >= GBALAVE_ZONE.minX && x <= GBALAVE_ZONE.maxX && z >= GBALAVE_ZONE.minZ && z <= GBALAVE_ZONE.maxZ);
+    list.push(inProto ? slopedRoadStrip(r.line, r.width, r.layer, terrainHeight) : roadStrip(r.line, r.width, r.layer));
     for (const [x, z] of [r.line[0], r.line[r.line.length - 1]]) {
-      list.push(new THREE.CircleGeometry(r.width / 2, 12).toNonIndexed().rotateX(-Math.PI / 2).translate(x, r.layer, z).deleteAttribute('uv'));
+      const y = inProto ? terrainHeight(x, z) + r.layer : r.layer;
+      list.push(new THREE.CircleGeometry(r.width / 2, 12).toNonIndexed().rotateX(-Math.PI / 2).translate(x, y, z).deleteAttribute('uv'));
     }
     groups.set(r.color, list);
   }
