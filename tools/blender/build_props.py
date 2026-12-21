@@ -6,30 +6,114 @@ colour atlas, so the game can bake every chair, gallon, notebook and crate in th
   "C:/Program Files/Blender Foundation/Blender 5.1/blender.exe" -b --factory-startup --python tools/blender/build_props.py -- <abs repo root>
 
 For each model: import its 1K glTF, join its parts, decimate to the kept triangle count (keeping UV seams, so the
-photo stays on), move its UVs into its own cell of a 5 x 5 atlas (409 px cells, 6 px apart so mipmaps don't bleed),
-and set its origin at the middle of its base. Writes public/models/props.glb (one mesh per model, named by slug, no
-materials) and public/models/props-atlas.png (2048 x 2048; alpha only for the chain-link wire), and prints each
-model's size and facing. The PNG keeps the fence's cut-out alpha; everything else has alpha 1 and so is unaffected
-by the material's alpha test.
+photo stays on), move its UVs into its own cell of a 6 x 6 atlas (426 px cells, 6 px apart so mipmaps don't bleed;
+things the size of a hand share a cell four at a time, SMALL), and set its origin at the middle of its base. Writes
+source-assets/models/props.glb (one mesh per model, named by slug, no materials) and props-atlas.png beside it
+(2560 x 2560; alpha only for the chain-link wire), and prints each model's size and facing. The PNG keeps the fence's
+cut-out alpha; everything else has alpha 1 and so is unaffected by the material's alpha test. Then
+`node tools/build_assets.mjs models/props` packs both into public/.
 """
 import json, math, os, runpy, sys
 
+import bmesh
 import bpy
 import numpy as np
+from mathutils import Matrix
 
 ROOT = sys.argv[sys.argv.index('--') + 1] if '--' in sys.argv else os.getcwd()
-PROPS = runpy.run_path(os.path.join(ROOT, 'tools', 'fetch_models.py'))['PROPS']
+LISTS = runpy.run_path(os.path.join(ROOT, 'tools', 'fetch_models.py'))
+PROPS, FOUND = LISTS['PROPS'], LISTS['FOUND']
 CACHE = os.path.join(ROOT, 'tools', '.cache', 'polyhaven')
-OUT_GLB = os.path.join(ROOT, 'public', 'models', 'props.glb')
-OUT_ATLAS = os.path.join(ROOT, 'public', 'models', 'props-atlas.png')
+OUT_GLB = os.path.join(ROOT, 'source-assets', 'models', 'props.glb')
+OUT_ATLAS = os.path.join(ROOT, 'source-assets', 'models', 'props-atlas.png')
+FOUND_CACHE = os.path.join(ROOT, 'tools', '.cache', 'found_2026-12-19')
 NEW_CACHE = os.path.join(ROOT, 'tools', '.cache', 'polyhaven_27_28')
-ATLAS, GRID = 2048, 5
+ATLAS, GRID = 2560, 6
 CELL = ATLAS // GRID
 PAD = 6
 
+# Things the size of a hand or a book: a quarter of a cell each, so the atlas has room for tables, sofas and cars.
+SMALL = {'yellow_onion', 'sweet_potato', 'lemon', 'food_avocado_01', 'bookHardcover', 'bookSoftcover', 'magazine', 'rat',
+         'pot_enamel_01', 'all_purpose_cleaner', 'power_box_01', 'binder', 'rim', 'old_tyre', 'potted_plant_04', 'bread_loaf', 'flat_tv', 'woven_sack'}
+
+
+class Cells:
+    """Hands out squares of the atlas: (left, top, side) in pixels, small things four to a cell."""
+
+    def __init__(self):
+        self.next = 0
+        self.quarters = []
+
+    def take(self, small=False):
+        if small and self.quarters:
+            return self.quarters.pop(0)
+        assert self.next < GRID * GRID, 'no atlas cell left'
+        x, y = self.next % GRID * CELL, self.next // GRID * CELL
+        self.next += 1
+        if not small:
+            return x, y, CELL
+        h = CELL // 2
+        self.quarters = [(x + h, y, h), (x, y + h, h), (x + h, y + h, h)]
+        return x, y, h
+
+
+cells = Cells()
+
+
+def into_cell(ob, img, name, alpha_img=None, recolour=None):
+    """Moves a model's UVs into a square of the atlas and copies its colour map (and cut-out) there."""
+    x, y, side = cells.take(name in SMALL)
+    n = side - 2 * PAD
+    u0, v0 = (x + PAD) / ATLAS, 1 - (y + side - PAD) / ATLAS  # UV v is up, the atlas rows go down
+    for d in ob.data.uv_layers.active.data:
+        u, v = d.uv
+        d.uv = (u0 + min(max(u, 0.0), 1.0) * n / ATLAS, v0 + min(max(v, 0.0), 1.0) * n / ATLAS)
+    while len(ob.data.uv_layers) > 1:
+        ob.data.uv_layers.remove(ob.data.uv_layers[1])
+
+    def pixels(image):
+        small = image.copy()
+        small.scale(n, n)
+        px = np.empty(n * n * 4, np.float32)
+        small.pixels.foreach_get(px)
+        bpy.data.images.remove(small)
+        return px.reshape(n, n, 4)
+
+    px = pixels(img)
+    if recolour:
+        lin = np.where(px[..., :3] <= 0.04045, px[..., :3] / 12.92, ((px[..., :3] + 0.055) / 1.055) ** 2.4)
+        lum = lin @ np.array([0.2126, 0.7152, 0.0722], np.float32)
+        lum = lum / max(float(np.percentile(lum, 70)), 1e-4)  # the photo's typical surface becomes the new colour
+        rgb = np.clip(lum[..., None] * np.array(recolour, np.float32), 0, 1)
+        px[..., :3] = np.where(rgb <= 0.0031308, rgb * 12.92, 1.055 * rgb ** (1 / 2.4) - 0.055)
+    r0, c0 = ATLAS - (y + side) + PAD, x + PAD  # Blender images are bottom-up, like UV v
+    r1, c1 = r0 + n, c0 + n
+    atlas[r0:r1, c0:c1, :3] = px[..., :3]
+    if alpha_img:
+        atlas[r0:r1, c0:c1, 3] = np.clip(pixels(alpha_img)[..., 0], 0, 1)
+    # Bleed the edge pixels into the padding, colour and alpha.
+    atlas[r0 - PAD:r0, c0:c1] = atlas[r0:r0 + 1, c0:c1]
+    atlas[r1:r1 + PAD, c0:c1] = atlas[r1 - 1:r1, c0:c1]
+    atlas[r0 - PAD:r1 + PAD, c0 - PAD:c0] = atlas[r0 - PAD:r1 + PAD, c0:c0 + 1]
+    atlas[r0 - PAD:r1 + PAD, c1:c1 + PAD] = atlas[r0 - PAD:r1 + PAD, c1 - 1:c1]
+
+# A glTF's vertices are split along its seams, and cutting it down pulls those edges apart: joined again first. (The
+# pictures' own seams stay: they belong to the faces' corners. Not for everything: the tool chest's thin drawers fold up.)
+WELD = {'old_tyre', 'barrel_03', 'potted_plant_04', 'security_light', 'satellite_dish', 'bread_loaf'}
+
+# Woven from strands, which cutting down tears apart: a plain shell with the weave baked on instead (weave_shell.py).
+SHELL = {'wicker_basket_01'}
+weave_shell = runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'weave_shell.py'))['weave_shell']
+
+# Files with several versions of a thing in them: the one to take.
+ONLY = {'exterior_aircon_unit': 'exterior_aircon_unit'}  # the other one is rusted through
+
 # Colours changed to what Ho has, keeping each photo's light and dark: Poly Haven's jerrycan is red, but the gallons
 # Ghanaians carry water in are yellow (old cooking-oil gallons, "Kufuor gallons").
-RECOLOUR = {'plastic_jerrycan': (0.86, 0.62, 0.035)}  # linear yellow
+RECOLOUR = {
+    'plastic_jerrycan': (0.86, 0.62, 0.035),  # linear yellow
+    'sofa_02': (0.15, 0.062, 0.028),  # brown leather: the photo is so dark a green that indoors it was a black shape [guess]
+}
 
 # The user's own 27–28 November downloads, local prototype use only, no redistribution claim. One atlas cell per
 # model family; the triangle budget is the finished, joined mesh (build report), not the raw source.
@@ -60,15 +144,67 @@ DOWNLOADED = [
 
 report = {}
 
+
+def colour_map(objs):
+    """The picture that feeds a material's base colour."""
+    for o in objs:
+        for slot in o.material_slots:
+            for node in slot.material.node_tree.nodes if slot.material and slot.material.node_tree else []:
+                if node.type != 'BSDF_PRINCIPLED' or not node.inputs['Base Color'].is_linked:
+                    continue
+                todo = [node.inputs['Base Color'].links[0].from_node]
+                while todo:
+                    n = todo.pop()
+                    if n.type == 'TEX_IMAGE' and n.image:
+                        return n.image
+                    todo += [link.from_node for i in n.inputs for link in i.links]
+    return None
+
+
+def weld(ob):
+    bm = bmesh.new()
+    bm.from_mesh(ob.data)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=max(ob.dimensions) * 1e-5)
+    bm.to_mesh(ob.data)
+    bm.free()
+
+
+def quarter_turn(objs):
+    """Turns each object a quarter about x, at its own origin."""
+    for o in objs:
+        at = Matrix.Translation(o.matrix_world.translation)
+        o.matrix_world = at @ Matrix.Rotation(math.pi / 2, 4, 'X') @ at.inverted() @ o.matrix_world
+    bpy.context.view_layer.update()
+
+
 bpy.ops.wm.read_factory_settings(use_empty=True)
 atlas = np.zeros((ATLAS, ATLAS, 4), np.float32)
 atlas[..., 3] = 1
 kept = []
 
-for k, (slug, tris, _what, _where) in enumerate(PROPS):
+models = [(slug, tris, os.path.join(CACHE, slug, f'{slug}.gltf'), None) for slug, tris, _what, _where in PROPS]
+models += [(f[0], f[2], os.path.join(FOUND_CACHE, f[0], f'{f[0]}.glb'), f[1]) for f in FOUND]
+for slug, tris, path, metres in models:
     before = set(bpy.data.objects)
-    bpy.ops.import_scene.gltf(filepath=os.path.join(CACHE, slug, f'{slug}.gltf'))
+    old_images = set(bpy.data.images)
+    bpy.ops.import_scene.gltf(filepath=path)
     objs = [o for o in bpy.data.objects if o not in before and o.type == 'MESH']
+    if slug in ONLY:
+        for o in [o for o in objs if o.name != ONLY[slug]]:
+            objs.remove(o)
+            bpy.data.objects.remove(o)
+    if slug == 'power_box_01':  # its door is modelled standing open
+        door = next(o for o in objs if o.name.startswith('power_box_01_door'))
+        door.rotation_mode = 'QUATERNION'
+        door.rotation_quaternion = (1, 0, 0, 0)
+        bpy.context.view_layer.update()
+    if slug == 'old_tyre':  # modelled standing on its tread: laid flat, to pile
+        quarter_turn(objs)
+    if slug == 'metal_tool_chest':  # modelled with its lid up: shut, so a smaller one can stand on it
+        leaf = next(o for o in objs if o.name.startswith('metal_tool_chest_hinge_lid'))  # the hinge's half on the lid: behind it
+        objs.remove(leaf)
+        bpy.data.objects.remove(leaf)
+        quarter_turn([o for o in objs if o.name.startswith('metal_tool_chest_lid')])
     # The colour map, before the materials go.
     img = None
     for o in objs:
@@ -77,6 +213,9 @@ for k, (slug, tris, _what, _where) in enumerate(PROPS):
                 for n in slot.material.node_tree.nodes:
                     if n.type == 'TEX_IMAGE' and n.image and '_diff_' in n.image.name.lower() + (n.image.filepath or '').lower():
                         img = n.image
+    if metres:  # Sketchfab: one material, whose pictures have no telling names; shown at its own scale
+        img = colour_map(objs) or max(set(bpy.data.images) - old_images, key=lambda i: i.size[0] * i.size[1])
+        print('COLOUR', slug, img.name, tuple(img.size))
     if img is None:
         raise RuntimeError(f'{slug}: no colour map found')
     bpy.ops.object.select_all(action='DESELECT')
@@ -88,11 +227,20 @@ for k, (slug, tris, _what, _where) in enumerate(PROPS):
     ob = bpy.context.view_layer.objects.active
     for o in [o for o in bpy.data.objects if o not in before and o != ob]:
         bpy.data.objects.remove(o)
+    if metres:  # its parents carry the file's own axes and size
+        world = ob.matrix_world.copy()
+        ob.parent = None
+        ob.matrix_world = Matrix.Scale(metres, 4) @ world
     ob.parent = None
     bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
     ob.data.materials.clear()
     start = sum(len(p.vertices) - 2 for p in ob.data.polygons)
-    if start > tris:
+    if slug in WELD:
+        weld(ob)
+    if slug in SHELL:
+        ob, img = weave_shell(ob, img, 2 * (CELL - 2 * PAD))
+        bpy.context.view_layer.objects.active = ob
+    elif start > tris:
         m = ob.modifiers.new('decimate', 'DECIMATE')
         m.decimate_type = 'COLLAPSE'
         m.ratio = tris / start
@@ -113,40 +261,7 @@ for k, (slug, tris, _what, _where) in enumerate(PROPS):
     tall = vs[vs[:, 2] > 0.75 * vs[:, 2].max()]
     back_y = float(tall[:, 1].mean()) if len(tall) else 0.0
 
-    # UVs into cell k.
-    cx, cy = k % GRID, k // GRID
-    u0 = (cx * CELL + PAD) / ATLAS
-    v0 = 1 - ((cy + 1) * CELL - PAD) / ATLAS  # UV v is up, the atlas rows go down
-    span = (CELL - 2 * PAD) / ATLAS
-    uv = ob.data.uv_layers.active.data
-    for d in uv:
-        u, v = d.uv
-        d.uv = (u0 + min(max(u, 0.0), 1.0) * span, v0 + min(max(v, 0.0), 1.0) * span)
-    while len(ob.data.uv_layers) > 1:
-        ob.data.uv_layers.remove(ob.data.uv_layers[1])
-
-    # Its colour map into the cell (Blender images are bottom-up, like UV v).
-    src = img.copy()
-    src.scale(CELL - 2 * PAD, CELL - 2 * PAD)
-    px = np.empty((CELL - 2 * PAD) * (CELL - 2 * PAD) * 4, np.float32)
-    src.pixels.foreach_get(px)
-    px = px.reshape(CELL - 2 * PAD, CELL - 2 * PAD, 4)
-    if slug in RECOLOUR:
-        lin = np.where(px[..., :3] <= 0.04045, px[..., :3] / 12.92, ((px[..., :3] + 0.055) / 1.055) ** 2.4)
-        lum = lin @ np.array([0.2126, 0.7152, 0.0722], np.float32)
-        lum = lum / max(float(np.percentile(lum, 70)), 1e-4)  # the photo's typical surface becomes the new colour
-        rgb = np.clip(lum[..., None] * np.array(RECOLOUR[slug], np.float32), 0, 1)
-        px[..., :3] = np.where(rgb <= 0.0031308, rgb * 12.92, 1.055 * rgb ** (1 / 2.4) - 0.055)
-    row0 = ATLAS - (cy + 1) * CELL + PAD  # bottom-up row of the cell's lowest pixel
-    col0 = cx * CELL + PAD
-    atlas[row0:row0 + CELL - 2 * PAD, col0:col0 + CELL - 2 * PAD] = px
-    # Bleed the edge pixels into the padding.
-    r0, r1, c0, c1 = row0, row0 + CELL - 2 * PAD, col0, col0 + CELL - 2 * PAD
-    atlas[r0 - PAD:r0, c0:c1] = atlas[r0:r0 + 1, c0:c1]
-    atlas[r1:r1 + PAD, c0:c1] = atlas[r1 - 1:r1, c0:c1]
-    atlas[r0 - PAD:r1 + PAD, c0 - PAD:c0] = atlas[r0 - PAD:r1 + PAD, c0:c0 + 1]
-    atlas[r0 - PAD:r1 + PAD, c1:c1 + PAD] = atlas[r0 - PAD:r1 + PAD, c1 - 1:c1]
-    bpy.data.images.remove(src)
+    into_cell(ob, img, slug, recolour=RECOLOUR.get(slug))
 
     ob.name = slug
     ob.data.name = slug
@@ -156,12 +271,12 @@ for k, (slug, tris, _what, _where) in enumerate(PROPS):
     # Sizes in glTF terms: x across, y up, z = -Blender y.
     print(f'PROP {slug}: {start} -> {n} triangles, size x {size[0]:.3f} y {size[2]:.3f} z {size[1]:.3f}, '
           f'tall part toward glTF z {-back_y:+.3f}')
-    report[slug] = {'tris': n, 'size': [round(float(v), 4) for v in (size[0], size[2], size[1])], 'source': 'Poly Haven'}
+    report[slug] = {'tris': n, 'size': [round(float(v), 4) for v in (size[0], size[2], size[1])], 'source': 'Sketchfab, CC BY 4.0' if metres else 'Poly Haven'}
 
 # ------------------------------------------------------------------------------- the user's 27–28 November downloads
 # The source .blends carry their own relative texture paths; point each new image at the extracted file before
 # reading its pixels. Nothing from tools/.cache is ever copied into public/ wholesale.
-for k, (name, source, objects, tris) in enumerate(DOWNLOADED, start=len(PROPS) + 1):
+for name, source, objects, tris in DOWNLOADED:
     blend = os.path.join(NEW_CACHE, source, f'{source}.blend')
     if not os.path.isfile(blend):
         raise FileNotFoundError(f'{blend}: run tools/build_27_28_assets.py extract first')
@@ -231,39 +346,7 @@ for k, (name, source, objects, tris) in enumerate(DOWNLOADED, start=len(PROPS) +
         v.co = (v.co[0] + shift[0], v.co[1] + shift[1], v.co[2] + shift[2])
     vs = vs + shift
 
-    cx, cy = k % GRID, k // GRID
-    u0 = (cx * CELL + PAD) / ATLAS
-    v0 = 1 - ((cy + 1) * CELL - PAD) / ATLAS
-    span = (CELL - 2 * PAD) / ATLAS
-    uv = ob.data.uv_layers.active.data
-    for d in uv:
-        u, v = d.uv
-        d.uv = (u0 + min(max(u, 0.0), 1.0) * span, v0 + min(max(v, 0.0), 1.0) * span)
-    while len(ob.data.uv_layers) > 1:
-        ob.data.uv_layers.remove(ob.data.uv_layers[1])
-
-    src = img.copy()
-    src.scale(CELL - 2 * PAD, CELL - 2 * PAD)
-    px = np.empty((CELL - 2 * PAD) * (CELL - 2 * PAD) * 4, np.float32)
-    src.pixels.foreach_get(px)
-    px = px.reshape(CELL - 2 * PAD, CELL - 2 * PAD, 4)
-    row0 = ATLAS - (cy + 1) * CELL + PAD
-    col0 = cx * CELL + PAD
-    atlas[row0:row0 + CELL - 2 * PAD, col0:col0 + CELL - 2 * PAD, :3] = px[..., :3]
-    if alpha_img:
-        aimg = alpha_img.copy()
-        aimg.scale(CELL - 2 * PAD, CELL - 2 * PAD)
-        apx = np.empty((CELL - 2 * PAD) * (CELL - 2 * PAD) * 4, np.float32)
-        aimg.pixels.foreach_get(apx)
-        atlas[row0:row0 + CELL - 2 * PAD, col0:col0 + CELL - 2 * PAD, 3] = np.clip(apx.reshape(CELL - 2 * PAD, CELL - 2 * PAD, 4)[..., 0], 0, 1)
-        bpy.data.images.remove(aimg)
-    bpy.data.images.remove(src)
-    # Bleed colour *and* alpha into the padding.
-    r0, r1, c0, c1 = row0, row0 + CELL - 2 * PAD, col0, col0 + CELL - 2 * PAD
-    atlas[r0 - PAD:r0, c0:c1] = atlas[r0:r0 + 1, c0:c1]
-    atlas[r1:r1 + PAD, c0:c1] = atlas[r1 - 1:r1, c0:c1]
-    atlas[r0 - PAD:r1 + PAD, c0 - PAD:c0] = atlas[r0 - PAD:r1 + PAD, c0:c0 + 1]
-    atlas[r0 - PAD:r1 + PAD, c1:c1 + PAD] = atlas[r0 - PAD:r1 + PAD, c1 - 1:c1]
+    into_cell(ob, img, name, alpha_img)
 
     ob.name = name
     ob.data.name = name
@@ -275,12 +358,11 @@ for k, (name, source, objects, tris) in enumerate(DOWNLOADED, start=len(PROPS) +
                     'source': f'user download: {source}', 'licence': "user's download; local prototype use only; no redistribution claim"}
 
 # ------------------------------------------------------------------------------- the Blender-made models
-# Things no library has (ghana_models.py). They are plain colours: the cell after the photo props becomes a palette
-# of 8 x 8 swatches, and every face takes the middle of its material's swatch.
+# Things no library has (ghana_models.py). They are plain colours: the next free cell becomes a palette of 8 x 8
+# swatches, and every face takes the middle of its material's swatch. (Until 2026-12-19 the palette was painted over the
+# chain-link fence's own cell.)
 MADE = runpy.run_path(os.path.join(ROOT, 'tools', 'blender', 'ghana_models.py'))['MADE']
-PALETTE = len(PROPS) + len(DOWNLOADED)  # the photo cells are all filled before the plain-colour swatches
-assert PALETTE < GRID * GRID, 'no atlas cell left for the palette'
-pcx, pcy = PALETTE % GRID, PALETTE // GRID
+pcx, pcy = (v // CELL for v in cells.take()[:2])
 SW = 8
 SWATCH = CELL / SW
 swatches = {}
@@ -290,6 +372,7 @@ def swatch_uv(hexcolor):
     if hexcolor not in swatches:
         n = len(swatches)
         swatches[hexcolor] = (n % SW, n // SW)
+    assert len(swatches) <= SW * SW, 'more colours than swatches'
     i, j = swatches[hexcolor]
     return (pcx * CELL + (i + 0.5) * SWATCH) / ATLAS, 1 - (pcy * CELL + (j + 0.5) * SWATCH) / ATLAS
 
@@ -326,7 +409,7 @@ for hexcolor, (i, j) in swatches.items():
     x0 = int(pcx * CELL + i * SWATCH)
     top = int(pcy * CELL + j * SWATCH)
     atlas[ATLAS - top - int(SWATCH):ATLAS - top, x0:x0 + int(SWATCH), :3] = rgb
-print('palette', len(swatches), 'colours')
+print('palette', len(swatches), 'colours;', cells.next, 'of', GRID * GRID, 'cells used,', len(cells.quarters), 'quarters free')
 
 # Remove everything else (cameras, empties from the imports), then export.
 for o in list(bpy.data.objects):

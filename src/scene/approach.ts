@@ -5,11 +5,9 @@
 // Roads at an angle are flat ribbons and never solid; anything solid out here is an axis-aligned box.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { blockers, boxes, flatRing, flats, lambert, LAYER, roadStrip, single, withSeats, type BoxSpec } from './kit.ts';
-import { ACCESS_HALF_WIDTH, APPROACH, BOUNDS, EAST, LANES, MIRAGE, STREET, UHAS, WEST, type Point2 } from './layout.ts';
-import { containerMaterial, groundMaterial, pavementMaterial, paversMaterial, plasterMaterial, type TreeSpot } from './nature.ts';
-import { GBALAVE_EAST_LINE, slopedRoadStrip, terrainHeight } from './terrainField.ts';
-import { PROP_MODELS, RealProps } from './realProps.ts';
+import { boxes, flatRing, flats, lambert, LAYER, roadStrip, single, type BoxSpec } from './kit.ts';
+import { ACCESS_HALF_WIDTH, APPROACH, BOUNDS, EAST, LANES, STREET, TOWN, WEST, type Point2 } from './layout.ts';
+import { groundMaterial, pavementMaterial, type TreeSpot } from './nature.ts';
 import { buildShops } from './shops.ts';
 import { offsetLine } from './street.ts';
 import { buildStreetVehicles } from './vehicles.ts';
@@ -22,11 +20,10 @@ const LINE_YELLOW = 0xf0c441;
 export function buildApproach(scene: THREE.Scene): void {
   buildRoads(scene);
   buildGateRoute(scene);
-  buildMirage(scene);
+  buildPolySigns(scene);
   buildCampusLand(scene);
   buildShops(scene);
   buildStreetVehicles(scene, roadCentreX);
-  buildUHASRoad(scene);
 }
 
 /** Samples dashed segments along a polyline. */
@@ -83,6 +80,9 @@ export function sidewalkBand(): [number, number] {
   return [half + d.offset + d.width / 2 + d.lip, half + 2.7];
 }
 
+/** [photo] [osm] The roads in APPROACH that are packed laterite, not tarmac: both arms of Wudake Avenue. */
+export const LATERITE: readonly Point2[][] = [APPROACH.wudakeNW, APPROACH.wudakeS];
+
 /** The roads named in APPROACH with their widths: Poly Road, Gbalave Street and both arms of Wudake Avenue. */
 export function approachRoads(): [Point2[], number][] {
   const a = APPROACH;
@@ -95,21 +95,12 @@ function buildRoads(scene: THREE.Scene): void {
   // ribbon overlaps it at the same height, so it is the same asphalt (a plain colour here flickered against it).
   scene.add(flats('approach split tarmac', [{ x: 0, z: a.splitEnd / 2, w: 2 * ACCESS_HALF_WIDTH, d: a.splitEnd }], 0xffffff, LAYER.tarmac, pavementMaterial('asphalt')));
 
-  // Split Gbalave Street at (238.8, -114.6): flat west of the junction (campus wall), sloped east of it.
-  const flatGbalave: Point2[] = a.gbalave.slice(0, 6);
-  const flatRoads: [Point2[], number][] = [
-    [a.road, a.roadWidth],
-    [flatGbalave, a.sideRoadWidth],
-    [a.wudakeNW, a.sideRoadWidth],
-    [a.wudakeS, a.sideRoadWidth],
-    [MIRAGE.road, MIRAGE.roadWidth],
-  ];
-  const tarmacGeos = flatRoads.map(([line, width]) => roadStrip(line, width, LAYER.tarmac));
-  tarmacGeos.push(slopedRoadStrip(GBALAVE_EAST_LINE, a.sideRoadWidth, LAYER.tarmac, terrainHeight));
-  const shoulderGeos = flatRoads.map(([line, width]) => roadStrip(line, width + 2 * a.shoulder, LAYER.earth));
-  shoulderGeos.push(slopedRoadStrip(GBALAVE_EAST_LINE, a.sideRoadWidth + 2 * a.shoulder, LAYER.earth, terrainHeight));
-  scene.add(single('approach roads', mergeGeometries(tarmacGeos), pavementMaterial('asphalt')));
-  scene.add(single('approach shoulders', mergeGeometries(shoulderGeos), groundMaterial('earth', 0xffffff, 1.15)));
+  const roads = approachRoads();
+  // Both arms of Wudake Avenue are packed laterite, not tarmac: OSM, the satellite and the user's Nogora photos
+  // (20 December 2026) all show red earth. Their shoulders' strip (the same packed earth) covers them.
+  const tarred = roads.filter(([line]) => !LATERITE.includes(line));
+  scene.add(single('approach roads', mergeGeometries(tarred.map(([line, width]) => roadStrip(line, width, LAYER.tarmac))), pavementMaterial('asphalt')));
+  scene.add(single('approach shoulders', mergeGeometries(roads.map(([line, width]) => roadStrip(line, width + 2 * a.shoulder, LAYER.earth))), groundMaterial('earth', 0xffffff, 1.15)));
 
   // Paths from each pedestrian gate beside the split carriageways, out to where Poly Road narrows. [guess]
   const path = { z: a.splitEnd / 2 + 0.1, w: 2.6, d: a.splitEnd - 0.2 };
@@ -145,9 +136,8 @@ function buildRoads(scene: THREE.Scene): void {
 }
 
 /**
- * The campus half of the route to Mirage: flat arrows and small boards on the paths that already lead out through
- * the main gate. Nothing here is solid — the wall still decides where the campus ends, and the player walks or
- * drives through a real gate opening before the existing Mirage signs take over on Poly Road.
+ * The way out to town: flat arrows and small boards on the paths that lead out through the main gate, to Poly Road
+ * (and up it to Mawuli School). Nothing here is solid: the wall still decides where the campus ends.
  */
 function buildGateRoute(scene: THREE.Scene): void {
   const y = LAYER.lines + 0.06;
@@ -180,9 +170,9 @@ function buildGateRoute(scene: THREE.Scene): void {
       scene.add(single('gate route text', plane, new THREE.MeshBasicMaterial({ map: tex })));
     }
   };
-  label('GATE / MIRAGE ↑', pathX[1], -12, 3.2, 0.72);
-  label('GATE / MIRAGE ↑', pathX[0], -44, 3.2, 0.72);
-  label('MIRAGE ↑', pathX[1], 24, 2.8, 0.7);
+  label('MAIN GATE ↑', pathX[1], -12, 3.2, 0.72);
+  label('MAIN GATE ↑', pathX[0], -44, 3.2, 0.72);
+  label('POLY ROAD ↑', pathX[1], 24, 2.8, 0.7);
   scene.add(boxes('gate route posts', posts, 0x6b6b6b));
   scene.add(boxes('gate route boards', boards, 0xf4f0e8));
 }
@@ -230,208 +220,36 @@ export const APPROACH_TREES: TreeSpot[] = [
   { x: 10.0, z: 102, kind: 'palm', size: 1.2 },
   { x: 10.8, z: 128, kind: 'palm', size: 1.15 },
   { x: 11.6, z: 152, kind: 'shade', size: 1.1 },
-  // [guess] Shade trees along the extended Poly Road to Mirage and the UHAS branch
-  { x: 26, z: 560, kind: 'shade', size: 1.2 }, { x: 14, z: 640, kind: 'shade', size: 1.0 },
-  { x: 28, z: 720, kind: 'shade', size: 1.15 }, { x: 16, z: 800, kind: 'shade', size: 1.25 },
-  { x: 30, z: 880, kind: 'shade', size: 1.0 }, { x: 18, z: 960, kind: 'shade', size: 1.1 },
-  { x: 32, z: 1040, kind: 'shade', size: 1.2 }, { x: 20, z: 1120, kind: 'shade', size: 1.0 },
-  // Palms flanking the UHAS approach road, [guess] in the university style
-  { x: 55, z: 1235, kind: 'palm', size: 1.1 }, { x: 85, z: 1265, kind: 'palm', size: 1.2 },
-  { x: 115, z: 1295, kind: 'palm', size: 1.1 }, { x: 145, z: 1325, kind: 'palm', size: 1.15 },
-  { x: 175, z: 1350, kind: 'palm', size: 1.2 }, { x: 205, z: 1372, kind: 'palm', size: 1.1 },
 ];
 
 /**
- * The UHAS branch road: tarmac with packed-earth shoulders from the Poly Road junction to the UHAS main gate,
- * and a landmark gate (two pillars and a sign) at the campus end. The road itself is also in allRoads()
- * (grounds.ts) so trees, grass and the minimap know about it; this draws the visible surface.
+ * Direction boards on Poly Road's east shoulder, read by someone driving out of town (+z). [guess] the boards; the
+ * directions are real: Poly Street ends at Sogakofe Road (TOWN.sogakofeJunction), Mawuli School up it to the left.
+ * "HO LIVING" is the housing showroom on the corner (showroom.ts). Text is optional outside a browser.
  */
-function buildUHASRoad(scene: THREE.Scene): void {
-  const line = UHAS.branchRoad;
-  const width = UHAS.branchWidth;
-  scene.add(single('uhas road', roadStrip(line, width, LAYER.tarmac), pavementMaterial('asphalt')));
-  scene.add(single('uhas road shoulders', roadStrip(line, width + 2 * APPROACH.shoulder, LAYER.earth), groundMaterial('earth', 0xffffff, 1.15)));
-
-  // Landmark gate at the UHAS end: two pillars, a low wall either side and a sign board facing the road.
-  const [gx, gz] = UHAS.branchRoad[1];
-  // Direction the road arrives (pointing from junction to gate), as a yaw (+z = 0)
-  const [jx, jz] = UHAS.branchRoad[0];
-  const yaw = Math.atan2(gx - jx, gz - jz);
-  const side = { x: Math.cos(yaw), z: -Math.sin(yaw) }; // unit across the road
-  const pillars: THREE.BufferGeometry[] = [];
-  const walls: THREE.BufferGeometry[] = [];
-  for (const s of [-1, 1]) {
-    const px = gx + side.x * (width / 2 + 1.6) * s - Math.sin(yaw) * 2;
-    const pz = gz + side.z * (width / 2 + 1.6) * s - Math.cos(yaw) * 2;
-    pillars.push(new THREE.BoxGeometry(1.2, 5.5, 1.2).rotateY(-yaw).translate(px, 2.75, pz));
-    const wx = px + side.x * 4 * s;
-    const wz = pz + side.z * 4 * s;
-    walls.push(new THREE.BoxGeometry(7, 2.4, 0.3).rotateY(-yaw).translate(wx, 1.2, wz));
-  }
-  // Pillars: white with the UHAS blue cap; walls: white
-  const pillarMat = lambert({ color: 0xf4f0e8 });
-  const wallMat = lambert({ color: 0xefeae0 });
-  scene.add(single('uhas gate pillars', mergeGeometries(pillars), pillarMat));
-  scene.add(single('uhas gate walls', mergeGeometries(walls), wallMat));
-  // Sign across the top of the pillars
-  const sign = canvasTextureSign('UNIVERSITY OF HEALTH AND ALLIED SCIENCES', 0x1d5fb4, 0xffffff);
-  if (sign) {
-    const board = new THREE.PlaneGeometry(9, 1.2).rotateY(-yaw + Math.PI).translate(gx - Math.sin(yaw) * 1.2, 5.0, gz - Math.cos(yaw) * 1.2);
-    scene.add(single('uhas gate sign', board, new THREE.MeshBasicMaterial({ map: sign })));
-  }
-}
-
-/**
- * Mirage: the Ho bypass junction on the real Poly Road. The road data is untouched; this draws a compact
- * roundabout over the existing centreline, painted arrows along the road, and an east-side stop, shelter and
- * shop/pub-like landmark. Only ground-standing posts and the landmark body are solid; the island is paint.
- */
-function buildMirage(scene: THREE.Scene): void {
+function buildPolySigns(scene: THREE.Scene): void {
   const a = APPROACH;
-  const { x: mx, z: mz } = MIRAGE;
-  const shoulder = MIRAGE.roadWidth / 2 + a.shoulder;
-  const [r0, r1] = MIRAGE.road;
-  const mirageRoadX = (z: number) => r0[0] + ((z - r0[1]) / (r1[1] - r0[1])) * (r1[0] - r0[0]);
   const eastX = (z: number) => roadCentreX(z) + a.roadWidth / 2 + a.shoulder + 1;
-  const mirageEastX = (z: number) => mirageRoadX(z) + shoulder + 1;
-
-  const disc = (r: number, y: number): THREE.BufferGeometry => {
-    const ring: number[] = [];
-    const steps = 48;
-    for (let i = 0; i < steps; i++) {
-      const t = (i * Math.PI * 2) / steps;
-      ring.push(mx + Math.cos(t) * r, mz + Math.sin(t) * r);
-    }
-    return flatRing(ring, y);
-  };
-
-  // Each paint layer sits a centimetre above the last so it covers the old centre dashes without flickering.
-  const yTarmac = LAYER.lines + 0.01;
-  const yBorder = yTarmac + 0.01;
-  const yIsland = yBorder + 0.01;
-  const yGiveWay = yIsland + 0.01;
-  const yArrow = yGiveWay + 0.01;
-
-  scene.add(single('mirage roundabout tarmac', disc(10.5, yTarmac), pavementMaterial('asphalt')));
-  scene.add(single('mirage island border', disc(5, yBorder), lambert({ color: LINE_WHITE })));
-  scene.add(single('mirage island', disc(4.2, yIsland), lambert({ color: 0x4f9a63 })));
-  scene.add(flats('mirage markings', [
-    { x: mx - 1.5, z: mz + 11.4, w: 0.35, d: 1.5, color: LINE_WHITE },
-    { x: mx + 1.5, z: mz + 11.4, w: 0.35, d: 1.5, color: LINE_WHITE },
-    { x: mx - 1.5, z: mz - 11.4, w: 0.35, d: 1.5, color: LINE_WHITE },
-    { x: mx + 1.5, z: mz - 11.4, w: 0.35, d: 1.5, color: LINE_WHITE },
-  ], LINE_WHITE, yGiveWay));
-
-  // Painted direction chevrons along Poly Road and on the back-campus road to Mirage.
-  const arrows: THREE.BufferGeometry[] = [];
-  for (const z of [90, 210, 330, 450]) {
-    const x = roadCentreX(z);
-    arrows.push(roadStrip([[x - 1.15, z - 1.3], [x, z + 0.7]], 0.3, yArrow));
-    arrows.push(roadStrip([[x + 1.15, z - 1.3], [x, z + 0.7]], 0.3, yArrow));
-  }
-  for (const z of [-800, -950, -1100]) {
-    const x = mirageRoadX(z);
-    arrows.push(roadStrip([[x - 1.15, z + 1.3], [x, z - 0.7]], 0.3, yArrow));
-    arrows.push(roadStrip([[x + 1.15, z + 1.3], [x, z - 0.7]], 0.3, yArrow));
-  }
-  const jx = a.junction.x;
-  const jz = a.junction.z;
-  arrows.push(roadStrip([[jx - 4.5, jz + 1.2], [jx - 1.4, jz + 1.2]], 0.3, yArrow));
-  arrows.push(roadStrip([[jx - 1.4, jz + 1.2], [jx + 0.4, jz - 1.4]], 0.3, yArrow));
-  scene.add(single('mirage arrows', mergeGeometries(arrows), lambert({ color: LINE_WHITE })));
-
-  // Direction boards on the east shoulder. Text is optional outside a browser; posts and boards are not.
   const boards: BoxSpec[] = [];
-  const label = (text: string, z: number, w: number, h: number, bg: number, x = eastX(z)) => {
+  const posts: BoxSpec[] = [];
+  const label = (text: string, z: number, w: number, h: number, bg: number) => {
+    const x = eastX(z);
     const y = 2.35;
     boards.push({ x, z, w: 0.18, d: w, h, y });
-    scene.add(boxes('mirage direction posts', [
-      { x, z: z - w * 0.38, w: 0.16, d: 0.16, h: y, y: 0 },
-      { x, z: z + w * 0.38, w: 0.16, d: 0.16, h: y, y: 0 },
-    ], 0x6b6b6b, { solid: true }));
+    posts.push({ x, z: z - w * 0.38, w: 0.16, d: 0.16, h: y, y: 0 }, { x, z: z + w * 0.38, w: 0.16, d: 0.16, h: y, y: 0 });
     const tex = canvasTextureSign(text, bg, 0xffffff);
     if (tex) {
       const plane = new THREE.PlaneGeometry(w, h).rotateY(-Math.PI / 2).translate(x - 0.11, y + h / 2, z);
-      scene.add(single('mirage direction text', plane, new THREE.MeshBasicMaterial({ map: tex })));
+      scene.add(single('poly road direction text', plane, new THREE.MeshBasicMaterial({ map: tex })));
     }
   };
-  label('UHAS ↑', 90, 3.4, 0.9, 0x1d5fb4);
+  label('MAWULI SCHOOL ↑', 90, 3.4, 0.9, 0x1d5fb4);
   label('HO LIVING ↑', 270, 3.2, 0.8, 0x2f7d4f);
-  label('HTU / GATE ↓', 460, 3.2, 0.8, 0x8a5a2b);
-  label('HTU / BACK GATE ↑', mz + 10, 3.4, 0.72, 0x8a5a2b, mirageEastX(mz + 10));
-  label('MIRAGE · VORADEP', mz - 10, 3.4, 0.72, 0x1d5fb4, mirageEastX(mz - 10));
-  scene.add(boxes('mirage direction boards', boards, 0xf4f0e8));
-
-  // Stop board and shelter: beyond the shoulder, clear of the street pole planned at z≈504.
-  const stopZ = mz - 15;
-  const stopX = mx + shoulder + 6.5;
-  scene.add(boxes('mirage stop board', [
-    { x: stopX, z: stopZ, w: 0.2, d: 3.8, h: 1.2, y: 1.8, color: 0xd98b16 },
-  ], 0xd98b16));
-  scene.add(boxes('mirage stop board posts', [
-    { x: stopX, z: stopZ - 1.4, w: 0.16, d: 0.16, h: 1.8, y: 0 },
-    { x: stopX, z: stopZ + 1.4, w: 0.16, d: 0.16, h: 1.8, y: 0 },
-  ], 0x6b6b6b, { solid: true }));
-  const stopTex = canvasTextureSign('MIRAGE STOP', 0xd98b16, 0x1a1a1a);
-  if (stopTex) {
-    const plane = new THREE.PlaneGeometry(3.6, 1).rotateY(-Math.PI / 2).translate(stopX - 0.12, 2.4, stopZ);
-    scene.add(single('mirage stop text', plane, new THREE.MeshBasicMaterial({ map: stopTex })));
-  }
-
-  const shelterZ = mz - 11;
-  const shelterX = mx + shoulder + 9.5;
-  // The photo pavers under the bench: a visual pad, still non-solid, so the earth shoulder stays walkable.
-  scene.add(flats('mirage shelter paving', [{ x: shelterX, z: shelterZ, w: 5.2, d: 4.4 }], 0xffffff, LAYER.paving + 0.01, paversMaterial()));
-  scene.add(boxes('mirage shelter', [
-    { x: shelterX, z: shelterZ, w: 5.2, d: 4.4, h: 0.18, y: 2.6, color: 0x2f6d43 },
-    { x: shelterX, z: shelterZ - 1.2, w: 4.6, d: 0.45, h: 0.12, y: 0.55, color: 0x9c8460 },
-  ], 0xffffff, { material: containerMaterial() }));
-  scene.add(boxes('mirage shelter posts', [
-    { x: shelterX - 2.2, z: shelterZ - 1.8, w: 0.16, d: 0.16, h: 2.6, y: 0 },
-    { x: shelterX + 2.2, z: shelterZ - 1.8, w: 0.16, d: 0.16, h: 2.6, y: 0 },
-    { x: shelterX - 2.2, z: shelterZ + 1.8, w: 0.16, d: 0.16, h: 2.6, y: 0 },
-    { x: shelterX + 2.2, z: shelterZ + 1.8, w: 0.16, d: 0.16, h: 2.6, y: 0 },
-  ], 0x6b6b6b, { solid: true }));
-
-  // A small shop/pub-like landmark, visual only: no doors, interiors, trade entries or NPCs.
-  const pubX = mx + shoulder + 14;
-  const pubZ = mz + 20;
-  scene.add(boxes('mirage landmark', [
-    { x: pubX, z: pubZ, w: 7.5, d: 9, h: 3.2, y: 0, color: 0xd7c5a7 },
-  ], 0xffffff, { solid: true, material: plasterMaterial() }));
-  scene.add(boxes('mirage landmark roof', [
-    { x: pubX, z: pubZ, w: 7.9, d: 9.4, h: 0.22, y: 3.2, color: 0x8b5a2b },
-  ], 0xffffff));
-  scene.add(boxes('mirage landmark awning', [
-    { x: pubX - 3.8, z: pubZ, w: 0.18, d: 6, h: 0.85, y: 2.35, color: 0x7a3e2e },
-  ], 0xffffff, { material: containerMaterial() }));
-  const pubTex = canvasTextureSign('MIRAGE', 0x7a3e2e, 0xffffff);
-  if (pubTex) {
-    const plane = new THREE.PlaneGeometry(5.8, 0.72).rotateY(-Math.PI / 2).translate(pubX - 3.92, 2.35, pubZ);
-    scene.add(single('mirage landmark sign', plane, new THREE.MeshBasicMaterial({ map: pubTex })));
-  }
-
-  // Real props from props.glb, placed east of the shoulder. Seats keep their support and seat marker with the
-  // builder (as everywhere else), while the prop meshes themselves stay visual.
-  const chairAt = { x: shelterX - 1.4, z: shelterZ + 0.7 };
-  const stoolAt = { x: shelterX + 1.5, z: shelterZ + 0.5 };
-  const seatSupports = blockers('mirage prop seats', [
-    { ...chairAt, w: 0.5, d: 0.5, h: 0.45, y: 0 },
-    { ...stoolAt, w: 0.42, d: 0.42, h: PROP_MODELS.stool.size[1], y: 0 },
-  ]);
-  withSeats(seatSupports, [
-    { ...chairAt, y: 0.45, yaw: Math.PI },
-    { ...stoolAt, y: PROP_MODELS.stool.size[1], yaw: Math.PI },
-  ]);
-  scene.add(seatSupports);
-
-  const props = new RealProps();
-  props.add('chair', { ...chairAt, y: 0.05, rotY: Math.PI });
-  props.add('stool', { ...stoolAt, y: 0.05 });
-  props.add('crate', { x: stopX + 0.9, z: stopZ + 1.2, y: 0.04 });
-  props.add('gallon', { x: shelterX - 1.8, z: shelterZ - 1.4, y: 0.04 });
-  props.add('basket', { x: pubX - 3.1, z: pubZ - 4, y: 0.04 });
-  props.addTo(scene, 'mirage props');
+  const [, jz] = TOWN.sogakofeJunction;
+  // At the corner itself: further back real houses stand 5 m from the road's middle, and a post in one drops the house.
+  label('← MAWULI SCH · SOGAKOFE →', jz - 10, 4.2, 0.8, 0x1d5fb4);
+  scene.add(boxes('poly road direction posts', posts, 0x6b6b6b, { solid: true }));
+  scene.add(boxes('poly road direction boards', boards, 0xf4f0e8));
 }
 
 /** A canvas-texture sign board: text centred on a coloured plate. Returns null outside a browser. */

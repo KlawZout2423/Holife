@@ -28,7 +28,7 @@ Each car is made in five steps:
   4. finish: every face's UVs point at its finish's cell in a small palette texture (colour; roughness and
      metalness; clear coat), so one material draws the whole car with exact, crisp colours at any distance. Ambient
      occlusion from Cycles goes into the vertex colours (times the bus's painted livery).
-  5. export one material, the body, four wheels about their own hubs and the seat empties as public/models/<key>.glb.
+  5. export one material, the body, four wheels about their own hubs and the seat empties as source-assets/models/<key>.glb.
 """
 
 import bpy
@@ -46,7 +46,8 @@ from mathutils import Matrix, Vector
 fbximp.blen_read_light = lambda *a, **k: None
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUT = os.path.join(ROOT, "public", "models")
+# the plain model; `node tools/build_assets.mjs models/<key>.glb` then packs it into public/models
+OUT = os.path.join(ROOT, "source-assets", "models")
 CACHE = os.path.join(ROOT, "tools", ".cache", "cars")
 DOWNLOADS = os.environ.get("HOLIFE_DOWNLOADS", r"C:\Users\Eugene\Downloads")
 ARGS = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
@@ -183,8 +184,12 @@ PLAN = {
         wheel_objects=lambda n: n.startswith("w_f") or n.startswith("w_r"),
         cabin_objects=lambda n: "(int)" in n or "steering" in n,
         steering_objects=lambda n: "steering" in n,
-        # the passenger door at the front on the kerb side (the right), ahead of the front wheel
-        door_region=dict(outer=0.95, z=(2.98, 3.98), y=(0.35, 2.4), sides=(-1,)),
+        # the passenger door at the front on the kerb side (the right), ahead of the front wheel. [measured 2026-12-19]
+        # its outline (glTF z, y) follows the model's own shut lines: straight up behind, leaning with the windscreen
+        # pillar in front. A plain box from z 2.98 to 3.98 took 23 cm of the bus's side along with the door.
+        door_region=dict(outer=0.95, sides=(-1,), outline=[
+            (3.215, 0.32), (3.97, 0.32), (3.985, 0.5), (4.01, 0.95), (4.01, 1.5), (4.0, 1.8), (3.93, 2.2), (3.84, 2.39),
+            (3.215, 2.39)]),
         lens_below=0.95,
         lens_ends=0.0,  # the coach's windscreen is its nose
         cabin_box=None,  # its interior is a shell of its own, facing in
@@ -439,11 +444,67 @@ def pieces_of(key, spec, meshes):
     return {k: v for k, v in out.items() if v}
 
 
+def in_polygon(z, y, ring):
+    hit = False
+    for (z0, y0), (z1, y1) in zip(ring, ring[1:] + ring[:1]):
+        if (y0 > y) != (y1 > y) and z < z0 + (y - y0) / (y1 - y0) * (z1 - z0):
+            hit = not hit
+    return hit
+
+
+def door_cut_outline(key, r, pieces):
+    """A door whose shut lines are not a plain box (the coach's): the outer skin on that side is sliced along each edge
+    of the outline in turn, then the faces inside the outline become the door."""
+    ring = r["outline"]
+    (z0, z1), (y0, y1) = [(min(p[k] for p in ring), max(p[k] for p in ring)) for k in (0, 1)]
+    for side in r["sides"]:
+        bm = bmesh.new()
+        bm.from_mesh(pieces["body"].data)
+
+        def skin():
+            """The faces of the outer skin that reach into the door's box."""
+            out = []
+            for f in bm.faces:
+                xs, zs, ys = [side * v.co.x for v in f.verts], [-v.co.y for v in f.verts], [v.co.z for v in f.verts]
+                if max(xs) > r["outer"] and max(zs) > z0 - 0.01 and min(zs) < z1 + 0.01 and max(ys) > y0 - 0.01 and min(ys) < y1 + 0.01:
+                    out.append(f)
+            return out
+
+        def cut(co, no):
+            faces = skin()
+            geom = list({*faces, *(e for f in faces for e in f.edges), *(v for f in faces for v in f.verts)})
+            bmesh.ops.bisect_plane(bm, geom=geom, dist=1e-5, plane_co=co, plane_no=no)
+
+        cut((side * r["outer"], 0, 0), (1, 0, 0))
+        for (za, ya), (zb, yb) in zip(ring, ring[1:] + ring[:1]):
+            length = math.hypot(zb - za, yb - ya)
+            # glTF (z, y) is Blender (-y, z): the plane holds the edge and the x axis
+            cut((0, -za, ya), (0, (yb - ya) / length, (zb - za) / length))
+        bm.to_mesh(pieces["body"].data)
+        bm.free()
+
+        glass = {i for i, s in enumerate(pieces["body"].material_slots) if finish_of(s.material) == GLASS}
+
+        def inside(f, _mat, side=side):
+            c = f.calc_center_median()
+            if side * c.x < r["outer"] or not in_polygon(-c.y, c.z, ring):
+                return False
+            return f.material_index not in glass or abs(f.normal.x) > 0.6  # the windscreen's corner stays with the body
+
+        door = split_faces(pieces["body"], inside, "door_l" if side > 0 else "door_r")
+        if door:
+            pieces[door.name] = door
+            log(key, f"{door.name}: {len(door.data.polygons):,} faces cut from the body")
+
+
 def door_cut(key, spec, pieces):
     """Doors cut out of a one-piece body (the R8, the coach): the faces inside the door's box on that side, glass only
     where it faces sideways (so the windscreen's corners stay with the body)."""
     r = spec.get("door_region")
     if not r:
+        return
+    if "outline" in r:
+        door_cut_outline(key, r, pieces)
         return
     (z0, z1), (y0, y1) = r["z"], r["y"]
     # slice the body along the door's straight shut lines first, so no triangle straddles them: cut by face centres

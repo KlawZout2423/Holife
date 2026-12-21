@@ -39,11 +39,21 @@ export function angleTo(a: number, b: number): number {
 }
 
 /**
+ * How a slope changes the speed of somebody on foot: `climb` is the rise per metre the way they go. [tobler] his hiking
+ * function, exp(-3.5 |climb + 0.05|) over its value on the level: a 10% climb takes 30% off a walk, and a gentle
+ * downhill quickens it a little. Halved here, so a hill is felt without being a chore.
+ */
+export function hillPace(climb: number): number {
+  const real = Math.exp(-3.5 * (Math.abs(climb + 0.05) - 0.05));
+  return Math.min(1.06, Math.max(0.65, 1 + (real - 1) / 2));
+}
+
+/**
  * Advances `s` by dt and returns the ground move it wants (before collision). Turns towards the intent at a rate
  * that falls with speed, speeds up or slows down towards the gait's speed, and slows right down for a turn of
- * more than about 90°, so turning back on yourself is a pivot rather than a skid.
+ * more than about 90°, so turning back on yourself is a pivot rather than a skid. `pace`: hillPace for the slope.
  */
-export function stepLocomotion(s: Locomotion, intent: MoveIntent | null, dt: number): { dx: number; dz: number } {
+export function stepLocomotion(s: Locomotion, intent: MoveIntent | null, dt: number, pace = 1): { dx: number; dz: number } {
   let target = 0;
   if (intent && (intent.x !== 0 || intent.z !== 0)) {
     const want = Math.atan2(-intent.x, -intent.z);
@@ -54,7 +64,7 @@ export function stepLocomotion(s: Locomotion, intent: MoveIntent | null, dt: num
     s.heading = angleTo(0, s.heading + turn);
     // Full speed while roughly facing the way you want to go; brake for a sharp turn.
     const facing = Math.min(1, Math.max(0.2, ((Math.cos(off - turn) + 1) / 2) * 1.4));
-    target = GAIT_SPEED[intent.gait] * facing;
+    target = GAIT_SPEED[intent.gait] * facing * pace;
   }
   const rate = target > s.speed ? ACCEL : BRAKE;
   s.speed = target > s.speed ? Math.min(target, s.speed + rate * dt) : Math.max(target, s.speed - rate * dt);

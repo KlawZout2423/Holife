@@ -12,7 +12,8 @@ import { CAR_SPECS } from './scene/vehicleSpecs.ts';
 import { newTrafficState, trafficControls, type TrafficState } from './vehicleTraffic.ts';
 import type { StaffCars } from './scene/staffCars.ts';
 import { inWindow, rosterFor, ROUTINE, type Place, type Roster, type Role } from './routine.ts';
-import { kekeStep, newAIKeke, type AIKeke, type Traffic } from './kekeAI.ts';
+import { kekeStep, newAIKeke, newRoad, driveToTarget, type AIKeke, type AIRoad, type Traffic } from './kekeAI.ts';
+import { FARES } from './fares.ts';
 import { driverSenses } from './kekeRoute.ts';
 import { allRoads } from './scene/grounds.ts';
 import { LAYER } from './scene/kit.ts';
@@ -21,6 +22,7 @@ import type { FaresGame } from './faresGame.ts';
 import { isFemaleModel, worldFareStops } from './faresGame.ts';
 import { DRAW_FAR } from './crowdView.ts';
 import { SHOP_INTERIORS, SHOP_POSTS } from './scene/shops.ts';
+import { lifestyleGoalFor } from './npcLife.ts';
 import { boardingOf, taken, type Seat } from './seating.ts';
 import type { WorldInfo } from './world.ts';
 
@@ -48,13 +50,21 @@ export interface RoutinePlan {
   earnings: ReadonlyMap<number, number>;
 }
 
+export interface PassengerDriveRequest {
+  kekeIndex: number;
+  target: { x: number; z: number } | null;
+  braking?: boolean;
+}
+
 export interface RoutineGame {
-  plan(hours: number, me: { x: number; z: number }, dt?: number): RoutinePlan;
+  plan(hours: number, me: { x: number; z: number }, dt?: number, passengerRide?: PassengerDriveRequest | null): RoutinePlan;
   update(dt: number, hours: number, me: { x: number; z: number }): void;
   /** Hail and stop the nearest AI keke within 18 m so a walking player can board it. */
   hailKeke(x: number, z: number): boolean;
   /** Index of the nearest moving/active AI keke within 18 m that can be hailed right now, or null. */
   nearestHailableKeke(x: number, z: number): number | null;
+  /** Index of the AI keke that owns a passenger seat, or null if it isn't an AI keke passenger seat. */
+  kekeIndexOfSeat(seat: Seat | null): number | null;
 }
 
 /** Walking points on the map, used where a role stands or starts a run. */
@@ -135,6 +145,8 @@ export function createRoutineGame(opts: RoutineGameOpts): RoutineGame {
   const staff: (Agent | null)[] = staffCars.spots.map(() => null);
   const drivers: (Agent | null)[] = [];
   const ai: AIKeke[] = [];
+  let passengerRoad: AIRoad = newRoad();
+  let passengerGoalKey = '';
   const traffic: TrafficState[] = vehicles ? vehicles.spots.map(() => newTrafficState()) : [];
   const ledger = new Map<number, number>();
   // The AI drivers' sense of the town (kekeRoute.ts): a route grid round everything that never moves, and a look at
@@ -178,6 +190,7 @@ export function createRoutineGame(opts: RoutineGameOpts): RoutineGame {
     let bestD = 18;
     for (const i of aiIndices()) {
       if (i === hailedIdx && hailedTimer > 0) continue;
+      if (ai[i]?.state === 'carrying' || ai[i]?.state === 'boarding') continue;
       const s = kekes.spots[i];
       const d = Math.hypot(s.x - x, s.z - z);
       if (d < bestD) {
@@ -540,8 +553,8 @@ export function createRoutineGame(opts: RoutineGameOpts): RoutineGame {
     });
   }
 
-  /** Give the roster's free students a real destination, a stand at the end, then another errand. */
-  function townspeopleAt(roster: Roster): void {
+  /** Give the roster's free students a real destination, a stand at the end, then their household lifestyle errand. */
+  function townspeopleAt(roster: Roster, h: number): void {
     const place = roster.places.student;
     const at = place ? townPlace(place) : null;
     for (const a of free('student')) {
@@ -558,7 +571,9 @@ export function createRoutineGame(opts: RoutineGameOpts): RoutineGame {
       }
       if (previous && errandClock < previous.until) continue;
       const trip = (previous?.trips ?? 0) + 1;
-      if (at && sendErrand(a, at, trip)) errands.set(a.id, { outbound: true, until: 0, trips: trip });
+      const target = trip === 1 ? at : lifestyleGoalFor(a.id, a.role ?? 'student', isFemaleModel(a.model), h);
+      const sent = (target && sendErrand(a, target, trip)) || (at && target !== at && sendErrand(a, at, trip));
+      if (sent) errands.set(a.id, { outbound: true, until: 0, trips: trip });
     }
     for (const id of errands.keys()) if (!crowd.agents.some((a) => a.id === id)) errands.delete(id);
   }
@@ -576,7 +591,7 @@ export function createRoutineGame(opts: RoutineGameOpts): RoutineGame {
   }
 
   return {
-    plan(hours, meNow, dt = lastDt): RoutinePlan {
+    plan(hours, meNow, dt = lastDt, passengerRide = null): RoutinePlan {
       Object.assign(me, meNow);
       lastDt = dt;
       const h = h24(hours);
@@ -605,6 +620,53 @@ export function createRoutineGame(opts: RoutineGameOpts): RoutineGame {
         if (!aiIndices().includes(i)) {
           controls.push(null); // a parked spare
           engine.push(false);
+          continue;
+        }
+        if (passengerRide && i === passengerRide.kekeIndex) {
+          const cur = ai[i];
+          if (cur && cur.rider !== null) {
+            riders.alight(cur.rider);
+            riders.release(cur.rider);
+            ai[i] = newAIKeke();
+          }
+          const spot = kekes!.spots[i];
+          const m = kekes!.motions[i];
+          if (passengerRide.braking) {
+            controls.push(Math.abs(m.speed) <= 0.2 ? parked : { pedal: m.speed > 0 ? -0.8 : 0.8, steer: 0, handbrake: false });
+          } else if (!passengerRide.target) {
+            passengerGoalKey = '';
+            controls.push(parked);
+          } else {
+            const key = `${i}:${passengerRide.target.x.toFixed(1)},${passengerRide.target.z.toFixed(1)}`;
+            if (key !== passengerGoalKey) {
+              passengerGoalKey = key;
+              passengerRoad = newRoad();
+            }
+            controls.push(
+              driveToTarget(
+                passengerRoad,
+                {
+                  id: i,
+                  dt,
+                  x: spot.x,
+                  z: spot.z,
+                  yaw: spot.yaw,
+                  speed: m.speed,
+                  hit: m.hit,
+                  blocked: m.blocked,
+                  bench: kekes!.seats[i],
+                  obstacles: world.colliders,
+                  solid: solidFor(spot),
+                  routes: senses?.routes,
+                  traffic: onRoad.filter((o) => o.who !== spot).map((o) => o.t),
+                  active: true,
+                },
+                passengerRide.target,
+                FARES.dropReach,
+              ),
+            );
+          }
+          engine.push(true);
           continue;
         }
         if (i === hailedIdx && hailedTimer > 0) {
@@ -671,7 +733,7 @@ export function createRoutineGame(opts: RoutineGameOpts): RoutineGame {
       staffAt(h);
       driversAt(h);
       shopkeepersAt(h);
-      townspeopleAt(rosterFor(hours, me));
+      townspeopleAt(rosterFor(hours, me), h);
       alertGuards(dt, meNow);
     },
     hailKeke(x, z): boolean {
@@ -683,6 +745,15 @@ export function createRoutineGame(opts: RoutineGameOpts): RoutineGame {
     },
     nearestHailableKeke(x, z): number | null {
       return findHailable(x, z);
+    },
+    kekeIndexOfSeat(seat): number | null {
+      if (!seat || !kekes) return null;
+      const b = boardingOf(seat);
+      if (!b || b.driver) return null;
+      for (const i of aiIndices()) {
+        if (kekes.seats[i]?.includes(seat)) return i;
+      }
+      return null;
     },
   };
 }

@@ -193,22 +193,28 @@ export class NightLights {
 
   /**
    * One frame: each lamp towards on or off for this darkness (0 day .. 1 night), and the real lights onto the lit
-   * lamps nearest `focus` (the player).
+   * lamps nearest `focus` (the player). Optional `powerAt(x, z, kind)` scales lamp output (0..1) for ECG dumsor.
    */
-  update(dt: number, darkness: number, focus: { x: number; z: number }): void {
+  update(
+    dt: number,
+    darkness: number,
+    focus: { x: number; z: number },
+    powerAt?: (x: number, z: number, kind: LampKind) => number,
+  ): void {
     let changed = false;
     let any = false;
     for (let i = 0; i < this.lamps.length; i++) {
       const l = this.lamps[i];
       const was = this.level[i];
-      const want = darkness >= (was > 0 ? l.on - 0.08 : l.on) ? 1 : 0;
-      if (want !== was || this.flicker[i] > 0) {
-        let v = was + Math.sign(want - was) * dt * 3;
+      const base = darkness >= (was > 0 ? l.on - 0.08 : l.on) ? 1 : 0;
+      const want = base * (powerAt ? powerAt(l.x, l.z, l.kind) : 1);
+      if (Math.abs(want - was) > 1e-3 || this.flicker[i] > 0) {
+        let v = Math.abs(want - was) <= dt * 3 ? want : was + Math.sign(want - was) * dt * 3;
         // a fluorescent tube blinks a couple of times before it stays on
-        if (l.kind === 'shop' && want === 1 && was === 0) this.flicker[i] = 0.7;
+        if (l.kind === 'shop' && want > 0.5 && was === 0) this.flicker[i] = 0.7;
         if (this.flicker[i] > 0) {
           this.flicker[i] = Math.max(0, this.flicker[i] - dt);
-          v = this.flicker[i] > 0 ? (Math.sin(this.flicker[i] * 40 + i) > 0.2 ? 1 : 0.05) : 1;
+          v = this.flicker[i] > 0 ? (Math.sin(this.flicker[i] * 40 + i) > 0.2 ? want : 0.05 * want) : want;
         }
         this.level[i] = Math.max(0, Math.min(1, v));
         changed = true;
@@ -217,10 +223,11 @@ export class NightLights {
     }
     this.drawn.visible = any;
     if (changed) this.recolor();
+    const campusGlow = powerAt ? powerAt(0, -40, 'porch') : 1;
     for (const g of this.glowing) {
-      const want = darkness >= (g.level > 0 ? g.on - 0.08 : g.on) ? 1 : 0;
-      if (want === g.level) continue;
-      g.level = Math.max(0, Math.min(1, g.level + Math.sign(want - g.level) * dt * 0.8));
+      const want = (darkness >= (g.level > 0 ? g.on - 0.08 : g.on) ? 1 : 0) * (0.2 + 0.8 * campusGlow);
+      if (Math.abs(want - g.level) <= 1e-3) continue;
+      g.level = Math.abs(want - g.level) <= dt * 0.8 ? want : Math.max(0, Math.min(1, g.level + Math.sign(want - g.level) * dt * 0.8));
       g.material.emissiveIntensity = g.level * g.strength;
     }
     this.pick -= dt;

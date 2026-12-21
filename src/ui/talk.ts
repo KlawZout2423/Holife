@@ -27,6 +27,13 @@ const CSS = `
   background: rgba(255, 255, 255, .1); color: #fff; font: 14px system-ui, sans-serif; display: flex; justify-content: space-between; gap: 8px; }
 #ho-talk .opts button:hover { background: rgba(255, 255, 255, .18); }
 #ho-talk .opts button .cost { color: #fde68a; white-space: nowrap; font-weight: 600; }
+#ho-talk .ask { display: flex; gap: 6px; margin-top: 8px; }
+#ho-talk .ask input { flex: 1; min-width: 0; border-radius: 9px; border: 1px solid rgba(255, 255, 255, .2);
+  background: rgba(255, 255, 255, .08); color: #fff; padding: 6px 10px; font: 14px system-ui, sans-serif; outline: none; }
+#ho-talk .ask input:focus { border-color: rgba(147, 197, 253, .75); }
+#ho-talk .ask button { border: 0; border-radius: 9px; padding: 6px 12px; cursor: pointer;
+  background: #2563eb; color: #fff; font: 600 13px system-ui, sans-serif; }
+#ho-talk .ask button:disabled { opacity: .55; cursor: default; }
 `;
 
 export interface TalkCard {
@@ -40,6 +47,7 @@ export interface TalkCard {
   /** What you said last, and anything you couldn't do. */
   you?: string;
   note?: string;
+  busy?: boolean;
   options: readonly { id: string; label: string; cost?: string }[];
 }
 
@@ -53,6 +61,7 @@ export class TalkView {
   /** What the buttons do (castGame.ts sets them). */
   onTalk: () => void = () => {};
   onPick: (id: string) => void = () => {};
+  onAsk: (text: string) => void = () => {};
 
   constructor() {
     if (!document.getElementById('ho-talk-css')) {
@@ -69,8 +78,16 @@ export class TalkView {
     this.cardEl.id = 'ho-talk';
     document.body.appendChild(this.cardEl);
     this.cardEl.addEventListener('click', (e) => {
-      const b = (e.target as HTMLElement).closest('button');
+      const b = (e.target as HTMLElement).closest('button[data-id]') as HTMLElement | null;
       if (b?.dataset.id) this.onPick(b.dataset.id);
+    });
+    this.cardEl.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const input = this.cardEl.querySelector<HTMLInputElement>('.ask input');
+      const text = input?.value.trim() ?? '';
+      if (!text) return;
+      input!.value = '';
+      this.onAsk(text);
     });
   }
 
@@ -103,7 +120,11 @@ export class TalkView {
       ${c.note ? `<div class="note">${esc(c.note)}</div>` : ''}
       <div class="opts">${c.options
         .map((o, i) => `<button data-id="${esc(o.id)}"><span><kbd>${i + 1}</kbd>${esc(o.label)}</span>${o.cost ? `<span class="cost">${esc(o.cost)}</span>` : ''}</button>`)
-        .join('')}</div>`;
+        .join('')}</div>
+      <form class="ask">
+        <input type="text" placeholder="Ask ${esc(c.name)} anything…" maxlength="200" ${c.busy ? 'disabled' : ''} />
+        <button type="submit" ${c.busy ? 'disabled' : ''}>${c.busy ? '…' : 'Send'}</button>
+      </form>`;
     this.cardEl.style.display = 'block';
   }
 

@@ -79,10 +79,12 @@ export function readFirstDay(storage: StorageLike | null): FirstDayState {
   try {
     const raw = JSON.parse(storage?.getItem(FIRST_DAY_KEY) ?? 'null') as Partial<FirstDayState> | null;
     if (!raw || typeof raw !== 'object') return fresh();
+    const dept = typeof raw.deptName === 'string' && raw.deptName ? raw.deptName : 'Octagon (IT)';
     return {
       stage: STAGES.includes(raw.stage as FirstDayStage) ? (raw.stage as FirstDayStage) : 'idle',
       leadUnlocked: raw.leadUnlocked === true,
-      deptName: typeof raw.deptName === 'string' && raw.deptName ? raw.deptName : 'Octagon (IT)',
+      // Saves from before 2026-12-17 named the desk "HTU Admissions Desk · Ho Living"; it is the Ho Living office.
+      deptName: dept === 'HTU Admissions Desk · Ho Living' ? 'Ho Living office' : dept,
       elapsed: 0,
       duesPaid: raw.duesPaid === true,
       roomId: typeof raw.roomId === 'string' ? raw.roomId : '',
@@ -118,14 +120,24 @@ export function writeFirstDay(storage: StorageLike | null, state: FirstDayState)
 export const TITLE_DURATION = 5.5;
 export const LEAD_HOLD_DURATION = 10;
 
+export interface FirstDayWorld {
+  /**
+   * The way from Senior Kwame to the desk, as he would say it after "<desk> is ...": e.g. "up Poly Road past Nogora
+   * Junction, on your left". Without it he sends you through the gate (a department on campus).
+   */
+  way?: string;
+}
+
 export class FirstDayStory {
   state: FirstDayState;
   private readonly storage: StorageLike | null;
   private readonly playerName: () => string;
+  private readonly way: string;
 
-  constructor(storage: StorageLike | null, playerName: () => string = () => 'Freshman') {
+  constructor(storage: StorageLike | null, playerName: () => string = () => 'Freshman', world: FirstDayWorld = {}) {
     this.storage = storage;
     this.playerName = playerName;
+    this.way = world.way ?? '';
     this.state = readFirstDay(storage);
   }
 
@@ -200,6 +212,18 @@ export class FirstDayStory {
   /** Dialogue when talking to Senior Kwame, the admissions clerk, or the housing contact in the current stage. */
   dialogueFor(npc: 'senior' | 'clerk'): FirstDayDialogue | null {
     const name = this.playerName();
+    if (npc === 'senior' && (this.state.stage === 'title' || this.state.stage === 'bus_run')) {
+      // The first person you meet: why the first job, and how to get to it.
+      return {
+        speaker: 'Senior Kwame',
+        role: 'Level 300 · HTU Student',
+        line: `Ei, ${name}, you just reached Ho? Woezor! Dues and a room both cost money, so take this one: the transport office is short of a driver for the HTU bus today, and it pays.`,
+        choices: [
+          { id: 'how', label: 'How do I get to the bus park?' },
+          { id: 'ok', label: "I'm on my way." },
+        ],
+      };
+    }
     if (npc === 'senior' && this.state.stage === 'senior_gate') {
       return {
         speaker: 'Senior Kwame',
@@ -213,8 +237,8 @@ export class FirstDayStory {
     }
     if (npc === 'clerk' && (this.state.stage === 'find_dept' || this.state.stage === 'confirm_reg')) {
       return {
-        speaker: 'Madam Akosua',
-        role: `${this.state.deptName} · Admissions Desk`,
+        speaker: 'Madam Efua',
+        role: `HTU freshers' desk · ${this.state.deptName}`,
         line: `Welcome to HTU, ${name}. I have your provisional admission file here — let's confirm your registration.`,
         choices: [
           { id: 'confirm', label: 'Confirm my registration details' },
@@ -224,8 +248,8 @@ export class FirstDayStory {
     }
     if (npc === 'clerk' && this.state.stage === 'dues') {
       return {
-        speaker: 'Madam Akosua',
-        role: `${this.state.deptName} · Admissions Desk`,
+        speaker: 'Madam Efua',
+        role: `HTU freshers' desk · ${this.state.deptName}`,
         line: `You're cleared, ${name}. The registration dues are ${(DUES / 100).toFixed(2)} cedis. Pay now and classes start tomorrow.`,
         choices: [
           { id: 'pay', label: `Pay dues (GH₵ ${(DUES / 100).toFixed(2)})` },
@@ -249,14 +273,25 @@ export class FirstDayStory {
 
   /** Handle a player dialogue choice. The adapter spends money on `pay` and opens the modal on `rooms`. */
   pickChoice(npc: 'senior' | 'clerk', choiceId: string): { reply: string; nextStage: FirstDayStage | null } {
+    if (npc === 'senior' && (this.state.stage === 'title' || this.state.stage === 'bus_run')) {
+      const reply =
+        choiceId === 'how'
+          ? "Defiat Hostel, east of here: follow the blue marker on your map. It's far to walk, so stop a keke: stand by the road and press H when one comes."
+          : 'Go well! Drive gently: the students report a rough driver, and then the run pays nothing.';
+      return { reply, nextStage: null };
+    }
     if (npc === 'senior' && this.state.stage === 'senior_gate') {
       this.state.stage = 'find_dept';
       this.state.elapsed = 0;
       this.save();
-      const reply =
-        choiceId === 'dept'
-          ? `Straight through the gate and follow the walkway to ${this.state.deptName}. Check in there before the desk closes.`
-          : `No stress, first day is always like that. Head through the gate to ${this.state.deptName} and confirm your registration.`;
+      const dept = this.state.deptName;
+      const reply = this.way
+        ? choiceId === 'dept'
+          ? `Freshers confirm registration at the ${dept} this week. It's ${this.way}. Check in before the desk closes.`
+          : `No stress, first day is always like that. Freshers register at the ${dept} this week: ${this.way}.`
+        : choiceId === 'dept'
+          ? `Straight through the gate and follow the walkway to ${dept}. Check in there before the desk closes.`
+          : `No stress, first day is always like that. Head through the gate to ${dept} and confirm your registration.`;
       return { reply, nextStage: 'find_dept' };
     }
 
@@ -331,13 +366,15 @@ export class FirstDayStory {
       case 'senior_gate':
         return {
           title: 'Ask a student for directions',
-          sub: 'Talk to Senior Kwame near the HTU entrance',
+          sub: 'Talk to Senior Kwame on Poly Road, where you arrived',
           color: '#f6c628',
         };
       case 'find_dept':
         return {
           title: 'Find your department office',
-          sub: `Head to ${this.state.deptName} and confirm your registration`,
+          sub: this.way
+            ? `${this.state.deptName}: ${this.way}. Confirm your registration there`
+            : `Head to ${this.state.deptName} and confirm your registration`,
           color: '#f6c628',
         };
       case 'confirm_reg':

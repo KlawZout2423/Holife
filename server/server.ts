@@ -1,6 +1,7 @@
 import { WebSocketServer, WebSocket } from 'ws';
-import type { Server as HttpServer, IncomingMessage } from 'node:http';
+import { createServer as createHttpServer, type Server as HttpServer, type IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
+import { handleNpcReplyRequest } from './ai.ts';
 import {
   cleanLook,
   cleanModelIndex,
@@ -219,9 +220,25 @@ export function createMultiplayerServer(options: ServerOptions = {}) {
   };
 }
 
-// Direct CLI execution (npm run server): a standalone server for a built game hosted elsewhere.
+// Direct CLI execution (npm run server): a standalone HTTP + WebSocket server for a built game hosted elsewhere.
 if (process.argv[1]?.endsWith('server.ts') || process.argv[1]?.endsWith('server.js')) {
   const port = Number(process.env.PORT) || 3000;
-  console.log(`[HoLife] Starting standalone multiplayer server on port ${port}...`);
-  createMultiplayerServer({ port });
+  const httpServer = createHttpServer((req, res) => {
+    const path = new URL(req.url ?? '/', 'http://localhost').pathname;
+    if (path === '/api/npc-reply') {
+      handleNpcReplyRequest(req, res);
+      return;
+    }
+    if (path === '/health') {
+      res.writeHead(200, { 'Content-Type': 'text/plain' });
+      res.end('ok');
+      return;
+    }
+    res.writeHead(404, { 'Content-Type': 'text/plain' });
+    res.end('Not found');
+  });
+  createMultiplayerServer({ server: httpServer });
+  httpServer.listen(port, () => {
+    console.log(`[HoLife] Standalone multiplayer + AI server listening on port ${port}...`);
+  });
 }

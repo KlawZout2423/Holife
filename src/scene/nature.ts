@@ -166,7 +166,7 @@ function earthTexture(): THREE.CanvasTexture | null {
 }
 
 /** Large, soft light and dark patches (one tile is 170 m), so the detail textures never line up in a grid. */
-function macroTexture(): THREE.CanvasTexture | null {
+export function macroTexture(): THREE.CanvasTexture | null {
   if (macroTex !== undefined) return macroTex;
   const size = 128;
   const n = fbm(size, 3, 4, 31);
@@ -187,45 +187,97 @@ const GROUND_SHADER = {
     #endif
     vGroundXZ = (modelMatrix * groundWorld).xz;`,
   fragmentHead: `varying vec2 vGroundXZ; uniform sampler2D groundDetail; uniform sampler2D groundMacro; uniform float groundTile; uniform float groundMacroAmount;
-    uniform sampler2D groundPhoto; uniform sampler2D groundPhotoBump; uniform vec3 groundPhotoMean; uniform float groundPhotoTile; uniform float groundPhotoAmount; uniform float groundPhotoBumpAmount;`,
+    uniform sampler2D groundPhoto; uniform sampler2D groundPhotoBump; uniform sampler2D groundPhotoArm; uniform vec3 groundPhotoMean; uniform float groundPhotoTile; uniform float groundPhotoAmount; uniform float groundPhotoBumpAmount;
+    uniform sampler2D groundGravel; uniform sampler2D groundGravelBump; uniform sampler2D groundGravelArm; uniform vec3 groundGravelMean; uniform float groundGravelAmount; uniform float groundGravelTile;
+    uniform vec3 groundEarthColor; uniform float groundEarthContrast; uniform vec3 groundDustTint;
+    uniform sampler2D groundTracks; uniform vec3 groundTracksMean; uniform float groundTracksAmount;`,
   fragment: `
     vec2 gp = vGroundXZ / groundTile;
     vec3 gd = mix(texture2D(groundDetail, gp).rgb, texture2D(groundDetail, mat2(0.8, -0.6, 0.6, 0.8) * gp * 0.37 + 0.31).rgb, 0.35);
     float gm = texture2D(groundMacro, vGroundXZ / 170.0).r;
-    // The photo's grain and cracks on top of the painted patches, divided by its own mean so the colours hold; two
-    // turned scales mixed so its 2 m tile doesn't show.
+    float gmMid = texture2D(groundMacro, vGroundXZ / 38.0 + vec2(0.23, 0.61)).r;
+    float gmFine = texture2D(groundMacro, vGroundXZ / 14.0 + vec2(0.71, 0.19)).r;
+    // [Poly Haven] Bare earth from real scans, each at its real size: red_dirt_mud_01, Ho's laterite with its fine
+    // gravel; dry_ground_rocks, the pale dust and pebbles lying over it in drifts; muddy_tracks, the darker ground the
+    // tyres pack. Each is divided by its own mean and laid on the measured colour of the Nogora road (groundEarthColor),
+    // so the colour is the road's while the light and dark, grain and stones are the photos'. Two turned scales of each
+    // so no tile shows. Grass keeps its painted texture (groundPhotoAmount 0).
+    float gmSmall = texture2D(groundMacro, vGroundXZ / 6.0 + vec2(0.37, 0.83)).r;
     vec2 pp = vGroundXZ / groundPhotoTile;
-    vec3 ph = mix(texture2D(groundPhoto, pp).rgb, texture2D(groundPhoto, mat2(0.6, 0.8, -0.8, 0.6) * pp * 0.53 + 0.17).rgb, 0.4);
-    gd *= mix(vec3(1.0), ph / groundPhotoMean, groundPhotoAmount);
+    vec2 ppRot = mat2(0.6, 0.8, -0.8, 0.6) * pp * 0.53 + 0.17;
+    vec3 ph = mix(texture2D(groundPhoto, pp).rgb, texture2D(groundPhoto, ppRot).rgb, 0.4);
+    vec2 grUv = vGroundXZ / groundGravelTile;
+    vec2 grRot = mat2(0.8, -0.6, 0.6, 0.8) * grUv * 0.59 + 0.41;
+    vec3 gr = mix(texture2D(groundGravel, grUv).rgb, texture2D(groundGravel, grRot).rgb, 0.38);
+    float dustMix = smoothstep(0.42, 0.74, gmMid * 0.55 + gmFine * 0.3 + gmSmall * 0.15) * groundGravelAmount;
+    vec3 earthRatio = mix(ph / groundPhotoMean, gr / groundGravelMean * groundDustTint, dustMix);
+    vec2 trUv = vGroundXZ / 2.4;
+    vec3 tr = texture2D(groundTracks, trUv).rgb / groundTracksMean;
+    float trackMix = smoothstep(0.56, 0.84, 1.0 - gmMid * 0.6 - gm * 0.4) * groundTracksAmount;
+    earthRatio = mix(earthRatio, earthRatio * mix(vec3(1.0), tr, 0.75) * 0.84, trackMix);
+    // The scans' ambient occlusion (ARM red): the gaps between grains and round the stones.
+    float aoSand = mix(texture2D(groundPhotoArm, pp).r, texture2D(groundPhotoArm, ppRot).r, 0.4);
+    float aoGravel = mix(texture2D(groundGravelArm, grUv).r, texture2D(groundGravelArm, grRot).r, 0.38);
+    float earthAo = mix(1.0, mix(aoSand, aoGravel, dustMix), 0.7);
+    vec3 earth = groundEarthColor * max(vec3(0.0), 1.0 + groundEarthContrast * (earthRatio - 1.0)) * earthAo;
+    gd = mix(gd, earth, groundPhotoAmount);
     diffuseColor.rgb *= gd * (1.0 - groundMacroAmount + 2.0 * groundMacroAmount * gm);`,
   normal: `
-    vec2 gb = texture2D(groundPhotoBump, vGroundXZ / groundPhotoTile).xy * 2.0 - 1.0;
+    vec2 gbSand = texture2D(groundPhotoBump, vGroundXZ / groundPhotoTile).xy * 2.0 - 1.0;
+    vec2 gbGravel = texture2D(groundGravelBump, vGroundXZ / groundGravelTile).xy * 2.0 - 1.0;
+    vec2 gb = mix(gbSand, gbGravel, dustMix); // dustMix: worked out with the colour above
     vec3 gn = (vec4(normal, 0.0) * viewMatrix).xyz;
     gn = normalize(gn + vec3(gb.x, 0.0, gb.y) * groundPhotoBumpAmount); // as surfAlong does for flat ground
     normal = normalize((viewMatrix * vec4(gn, 0.0)).xyz);`,
 };
 
 /**
- * [User's 28 Nov download] gravelly_sand, 2.48 m (measured from its .blend's one-metre plane): Ho's loose sandy earth
- * with gravel, now the main bare ground. The older red_laterite_soil_stones stays on wall feet and red verges.
- * Grass has no photo yet (its blades are grass.ts).
+ * Bare earth from three real scans with their normal and occlusion maps (GROUND_SHADER says how they are laid), so the
+ * untarred roads and lots have grain, stones and ruts rather than one flat colour. [Poly Haven] red_dirt_mud_01 1.5 m,
+ * dry_ground_rocks 4 m, muddy_tracks 2.4 m; tools/fetch_textures.py says why each.
  */
-const EARTH_PHOTO = { folder: 'textures/gravelly_sand/', tile: 2.48, amount: 0.85, bump: 0.7 };
+const EARTH_PHOTO = { folder: 'textures/red_dirt_mud_01/', tile: 1.5, amount: 1, bump: 1.4 };
+const DUST_PHOTO = { folder: 'textures/dry_ground_rocks/', tile: 4 };
+/**
+ * [photo] The colour of the bare road, picked so that drawn in the game's light and look (look.ts) it comes out as the
+ * user's photos of the Nogora road measure: about sRGB 165, 110, 68 (hue 26 degrees, saturation 0.6), on the road strips
+ * (brightness 1.15). Found by rendering in the game's sun, sky and look and measuring. The 16:42 build came out at
+ * saturation 0.87, "like soup". `contrast` scales the scans' own light and dark; `dust` is how much paler
+ * and greyer the dust drifts are than the laterite.
+ */
+export const EARTH_TONE = { color: 0x8b634c, contrast: 1.25, dust: [1.1, 1.15, 1.2] as const };
 const earthPhoto = {
   photo: { value: null as THREE.Texture | null },
   bump: { value: null as THREE.Texture | null },
+  arm: { value: null as THREE.Texture | null },
   mean: { value: new THREE.Vector3(1, 1, 1) },
   amount: { value: 0 },
   bumpAmount: { value: 0 },
+  gravel: { value: null as THREE.Texture | null },
+  gravelBump: { value: null as THREE.Texture | null },
+  gravelArm: { value: null as THREE.Texture | null },
+  gravelMean: { value: new THREE.Vector3(1, 1, 1) },
+  gravelAmount: { value: 0 },
+  tracks: { value: null as THREE.Texture | null },
+  tracksMean: { value: new THREE.Vector3(1, 1, 1) },
+  tracksAmount: { value: 0 },
 };
 let earthPhotoAsked = false;
 
-/** The laterite photo's uniforms, its pictures loading in the background (flat white and no bumps till then). */
+/** The multi-layer earth textures, loading in the background (flat white and no bumps till then). */
 function earthPhotoUniforms(): typeof earthPhoto {
   if (!earthPhotoAsked && typeof document !== 'undefined') {
     earthPhotoAsked = true;
-    earthPhoto.photo.value = solidTexture(0xffffff, THREE.SRGBColorSpace);
-    earthPhoto.bump.value = solidTexture(0x8080ff, THREE.NoColorSpace);
+    const white = solidTexture(0xffffff, THREE.SRGBColorSpace);
+    const flatN = solidTexture(0x8080ff, THREE.NoColorSpace);
+    const fullAo = solidTexture(0xffffff, THREE.NoColorSpace);
+    earthPhoto.photo.value = white;
+    earthPhoto.bump.value = flatN;
+    earthPhoto.arm.value = fullAo;
+    earthPhoto.gravel.value = white;
+    earthPhoto.gravelBump.value = flatN;
+    earthPhoto.gravelArm.value = fullAo;
+    earthPhoto.tracks.value = white;
     sharedPhoto(`${EARTH_PHOTO.folder}diff.jpg`, true, (tex) => {
       earthPhoto.mean.value = averageLinear(tex.image as HTMLImageElement);
       earthPhoto.photo.value = tex;
@@ -234,6 +286,25 @@ function earthPhotoUniforms(): typeof earthPhoto {
     sharedPhoto(`${EARTH_PHOTO.folder}nor.jpg`, false, (tex) => {
       earthPhoto.bump.value = tex;
       earthPhoto.bumpAmount.value = EARTH_PHOTO.bump;
+    });
+    sharedPhoto(`${EARTH_PHOTO.folder}arm.jpg`, false, (tex) => {
+      earthPhoto.arm.value = tex;
+    });
+    sharedPhoto(`${DUST_PHOTO.folder}diff.jpg`, true, (tex) => {
+      earthPhoto.gravelMean.value = averageLinear(tex.image as HTMLImageElement);
+      earthPhoto.gravel.value = tex;
+      earthPhoto.gravelAmount.value = 1;
+    });
+    sharedPhoto(`${DUST_PHOTO.folder}nor.jpg`, false, (tex) => {
+      earthPhoto.gravelBump.value = tex;
+    });
+    sharedPhoto(`${DUST_PHOTO.folder}arm.jpg`, false, (tex) => {
+      earthPhoto.gravelArm.value = tex;
+    });
+    sharedPhoto('textures/muddy_tracks/diff.jpg', true, (tex) => {
+      earthPhoto.tracksMean.value = averageLinear(tex.image as HTMLImageElement);
+      earthPhoto.tracks.value = tex;
+      earthPhoto.tracksAmount.value = 0.65;
     });
   }
   return earthPhoto;
@@ -278,10 +349,23 @@ export function groundMaterial(kind: 'grass' | 'earth', tint = 0xffffff, brightn
     const none = kind === 'grass';
     shader.uniforms.groundPhoto = none ? { value: ep.photo.value } : ep.photo;
     shader.uniforms.groundPhotoBump = none ? { value: ep.bump.value } : ep.bump;
+    shader.uniforms.groundPhotoArm = none ? { value: ep.arm.value } : ep.arm;
     shader.uniforms.groundPhotoMean = none ? { value: new THREE.Vector3(1, 1, 1) } : ep.mean;
     shader.uniforms.groundPhotoTile = { value: EARTH_PHOTO.tile };
     shader.uniforms.groundPhotoAmount = none ? { value: 0 } : ep.amount;
     shader.uniforms.groundPhotoBumpAmount = none ? { value: 0 } : ep.bumpAmount;
+    shader.uniforms.groundGravel = none ? { value: ep.gravel.value } : ep.gravel;
+    shader.uniforms.groundGravelBump = none ? { value: ep.gravelBump.value } : ep.gravelBump;
+    shader.uniforms.groundGravelArm = none ? { value: ep.gravelArm.value } : ep.gravelArm;
+    shader.uniforms.groundGravelMean = none ? { value: new THREE.Vector3(1, 1, 1) } : ep.gravelMean;
+    shader.uniforms.groundGravelAmount = none ? { value: 0 } : ep.gravelAmount;
+    shader.uniforms.groundGravelTile = { value: DUST_PHOTO.tile };
+    shader.uniforms.groundEarthColor = { value: new THREE.Color(EARTH_TONE.color) }; // linear, as the shader works
+    shader.uniforms.groundEarthContrast = { value: EARTH_TONE.contrast };
+    shader.uniforms.groundDustTint = { value: new THREE.Vector3(...EARTH_TONE.dust) };
+    shader.uniforms.groundTracks = none ? { value: ep.tracks.value } : ep.tracks;
+    shader.uniforms.groundTracksMean = none ? { value: new THREE.Vector3(1, 1, 1) } : ep.tracksMean;
+    shader.uniforms.groundTracksAmount = none ? { value: 0 } : ep.tracksAmount;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\n${GROUND_SHADER.vertexHead}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n${GROUND_SHADER.vertex}`);
@@ -420,7 +504,7 @@ function plasterTexture(): THREE.CanvasTexture | null {
 // ---------------------------------------------------------------------------------------------------------
 // Photo textures for the hard surfaces (Poly Haven, CC0: see public/textures/CREDITS.md)
 
-type SurfaceKind = 'asphalt' | 'asphaltWorn' | 'concrete' | 'plaster' | 'blocks' | 'container' | 'pavers';
+type SurfaceKind = 'asphalt' | 'asphaltWorn' | 'concrete' | 'plaster' | 'blocks' | 'container' | 'pavers' | 'planks' | 'wood' | 'sand' | 'chippings';
 
 interface Photo {
   /** The painted texture: shown until the photo arrives, and the colour the photo is matched to. */
@@ -434,6 +518,8 @@ interface Photo {
   keepPainted?: boolean;
   /** How much of the photo's own light/dark variation to keep, 0..1 (its stains, worn patches). */
   contrast: number;
+  /** How much lighter than the painted texture it is shown (1 = the same). */
+  lift?: number;
   /** How strongly the normal map tilts the light, 0 = flat. */
   bump: number;
   /** How far up the foot of a wall red earth is splashed, 0..1: rain throws laterite up the bottom half metre. */
@@ -444,11 +530,12 @@ interface Photo {
  * [User's 28 Nov download] asphalt_02, 3 m (measured from its .blend): the main tarmac. The earlier asphalt_01 is kept
  * only as `asphaltWorn` for broken ramps and pothole rims, so both photos earn their place without a second road kit.
  * [Poly Haven] concrete_floor_02 2 m, painted_plaster_wall 2 m (tools/fetch_textures.py says why each). The plaster is
- * near-white paint over cement render, so the paint colours chosen for the buildings hold.
+ * near-white paint over cement render, so the paint colours chosen for the buildings hold. Sun-bleached tarmac is a
+ * mid grey, about what the photo measures; the painted one it stands in for was half as light and went black in shade.
  */
 export const PHOTOS: Record<SurfaceKind, Photo> = {
-  asphalt: { painted: asphaltTexture, paintedTile: 6, folder: 'textures/asphalt_02/', tile: 3, contrast: 1.8, bump: 1.6 },
-  asphaltWorn: { painted: asphaltTexture, paintedTile: 6, folder: 'textures/asphalt_01/', tile: 2.08, contrast: 1.8, bump: 1.6 },
+  asphalt: { painted: asphaltTexture, paintedTile: 6, folder: 'textures/asphalt_02/', tile: 3, contrast: 1.05, bump: 0.45, lift: 1.9 },
+  asphaltWorn: { painted: asphaltTexture, paintedTile: 6, folder: 'textures/asphalt_01/', tile: 2.08, contrast: 1.8, bump: 1.6, lift: 1.9 },
   concrete: { painted: concreteTexture, paintedTile: 2, folder: 'textures/concrete_floor_02/', tile: 2, contrast: 0.6, bump: 0.8 },
   plaster: { painted: plasterTexture, paintedTile: 4, folder: 'textures/painted_plaster_wall/', tile: 2, contrast: 1.1, bump: 1.1, splash: 1 },
   // Bare sandcrete blocks and their mortar courses: how most compound walls in Ho are left.
@@ -457,6 +544,16 @@ export const PHOTOS: Record<SurfaceKind, Photo> = {
   container: { painted: concreteTexture, paintedTile: 2, folder: 'textures/container_side/', tile: 1.94, contrast: 1.0, bump: 1.4, splash: 0.5 },
   // HTU's grey interlocking concrete pavers on the walkways, drives and forecourts (campus.ts, grounds.ts).
   pavers: { painted: paversTexture, paintedTile: 1.8, folder: 'textures/patterned_concrete_pavers/', tile: 1.8, contrast: 0.9, bump: 1.0 },
+  // [Poly Haven] weathered_planks 2 m: upright boards gone dark in the sun, as board-built drinking spots and kiosks are
+  // (the Nogora Junction Pub). Its boards run up the photo, so they stand upright on a wall. The paint is the vertex colour.
+  planks: { painted: plasterTexture, paintedTile: 4, folder: 'textures/weathered_planks/', tile: 2, contrast: 1.35, bump: 1.3 },
+  // [Poly Haven] rough_wood 0.5 m, laid on at 0.75 m so its cracks run long: the split grey-brown wood of the electricity
+  // poles, and of posts, rafters and fascia boards.
+  wood: { painted: plasterTexture, paintedTile: 4, folder: 'textures/rough_wood/', tile: 0.75, contrast: 1.0, bump: 1.1 },
+  // [User's 28 Nov download] gravelly_sand 2.48 m: building sand, heaped where a house is going up.
+  sand: { painted: plasterTexture, paintedTile: 4, folder: 'textures/gravelly_sand/', tile: 2.48, contrast: 1.2, bump: 1.2 },
+  // [Poly Haven] gravel_floor_02 2 m: grey quarry chippings, heaped beside the same works.
+  chippings: { painted: plasterTexture, paintedTile: 4, folder: 'textures/gravel_floor_02/', tile: 2, contrast: 1.0, bump: 1.4 },
 };
 
 /**
@@ -502,7 +599,7 @@ function surface(kind: SurfaceKind): Surface | null {
     detail: { value: painted },
     tile: { value: photo.paintedTile },
     mean: { value: target.clone() },
-    target: { value: target },
+    target: { value: target.clone().multiplyScalar(photo.lift ?? 1) },
     contrast: { value: 1 },
     bump: { value: flat },
     bumpTile: { value: photo.tile },
@@ -708,6 +805,17 @@ export function stage1ContainerMaterial(tint = 0xffffff, brightness = 1, vertexC
   return registerStage1Material(m);
 }
 
+/**
+ * A photographed material on any shape, laid on in world space: `planks` for board walls and decks, `wood` for poles,
+ * posts and rafters, `sand` and `chippings` for heaps. The vertex colours (or `tint`) are its colour; the photo's grain,
+ * gaps, cracks and stones lie over it.
+ */
+export function photoMaterial(kind: 'planks' | 'wood' | 'sand' | 'chippings', tint = 0xffffff, brightness = 1, vertexColors = false): THREE.MeshLambertMaterial {
+  const s = surface(kind);
+  if (!s) return lambert({ color: tint, vertexColors });
+  return surfaceMaterial(s, tint, brightness, vertexColors);
+}
+
 /** Bare sandcrete block walls (compounds.ts), on any box face; `vertexColors` multiplies in each vertex's colour. */
 export function blockMaterial(tint = 0xffffff, brightness = 1, vertexColors = false): THREE.MeshLambertMaterial {
   const s = surface('blocks');
@@ -724,14 +832,17 @@ export function blockMaterial(tint = 0xffffff, brightness = 1, vertexColors = fa
 export const SHEETS = {
   zinc: { folder: 'textures/corrugated_iron/', tile: 1.12, bump: 1.2 },
   span: { folder: 'textures/box_profile_metal_sheet/', tile: 2, bump: 1.0 },
+  // [Poly Haven] rusty_corrugated_iron 2 m: zinc gone wholly to rust, on the oldest houses (nogora.ts).
+  rusty: { folder: 'textures/rusty_corrugated_iron/', tile: 2, bump: 1.2 },
 } as const;
-export type SheetKind = keyof typeof SHEETS;
+/** The kinds the town's roofs are drawn in (footprints.ts); `rusty` is only for hand-built houses. */
+export type SheetKind = 'zinc' | 'span';
 
 /**
  * A roof of `kind` sheets, coloured by its vertices. The photo is divided by its own mean colour, so on average a
  * roof shows the colour its vertices were given, with the photo's ridges, dents and streaks on top.
  */
-export function sheetMaterial(kind: SheetKind): THREE.MeshLambertMaterial {
+export function sheetMaterial(kind: keyof typeof SHEETS): THREE.MeshLambertMaterial {
   const def = SHEETS[kind];
   if (typeof document === 'undefined') return lambert({ vertexColors: true });
   const m = lambert({ vertexColors: true, map: solidTexture(0xffffff, THREE.SRGBColorSpace), normalMap: solidTexture(0x8080ff, THREE.NoColorSpace) });

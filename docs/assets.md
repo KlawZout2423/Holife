@@ -5,8 +5,8 @@ why that one. The rule (23 November 2026): use the best real asset there is for 
 library has it (Ghanaian windows, a keke, a polytank), model it in Blender at real size; people are Microsoft
 Rocketbox. Nothing ships that the game doesn't show.
 
-Sources and licences: Poly Haven is CC0 (public domain). SRTM elevation is public domain (USGS/NASA). Sentinel-2
-cloudless 2016 by EOX IT Services GmbH is CC BY 4.0 (credit below). Microsoft Rocketbox is MIT. OpenStreetMap
+Sources and licences: Poly Haven is CC0 (public domain). SRTM elevation is public domain (USGS/NASA). Copernicus
+Sentinel-2 data is free to use with credit (below). Microsoft Rocketbox is MIT. OpenStreetMap
 data is ODbL. Everything made in Blender here is the project's own.
 
 ## Sky, sun and land
@@ -17,7 +17,8 @@ data is ODbL. Everything made in Blender here is the project's own.
 | The sun | The real sun over the HTU gate at 09:33 GMT, 23 November: 47.9° up, bearing 130.6° (south-east) | Computed (`sky.ts` `solarPosition`, NOAA formula) | Chosen so it stands exactly where the sky photo's own sun is (47.9°, measured by `tools/hdr_sun.py`); the photo is turned to put its sun on that bearing. Light, shading and the bright patch of sky all agree, and agree with Ho. The old light came from the east-north-east, where the November sun never is at this latitude. |
 | Haze and fog | The sky photo's own horizon colour | Measured from the photo | The town's fog, the distant land's haze and the sky's horizon are one colour, so they meet without a line. |
 | The Ho hills, Mount Adaklu, the plains to the Volta | Real elevation, 24 km round, with the Earth's curve | SRTM (Mapzen/Tilezen Terrarium tiles) | Their real heights and places: the hills rise 2-3° over the north and north-west skyline 3-5 km off, Adaklu 434 m above the town 11 km south-south-east. These replace a ring of green cones. |
-| The colour of that land | Satellite picture, 24 m a pixel | Sentinel-2 cloudless 2016, EOX (CC BY 4.0) | Real forest, farmland and town. The 2017 layer is blank over Ghana and later years are non-commercial. |
+| The colour of that land | Satellite picture of 8 December 2026, 24 m a pixel | Sentinel-2, Copernicus (open archive on AWS) | Ho as it is now, not a 2016 blend: one cloud-free pass, so it shows this year's roads and the dry season's browns. `python -P tools/terrain_extract.py --list` finds newer passes. |
+| The ground on the minimap | The same pass, 10 m a pixel | Sentinel-2, Copernicus | The newest picture of the town that may ship with the game. Sharper ones (Google, Esri) may not be copied, and Esri's is from March 2019. |
 
 `tools/terrain_extract.py` fetches and resamples both onto the scene's axes; `src/scene/terrain.ts` draws it.
 `src/scene/sky.ts` has the sun, the light and the sky.
@@ -26,12 +27,14 @@ data is ODbL. Everything made in Blender here is the project's own.
 
 | Real thing | Asset | Source | Why this one |
 | --- | --- | --- | --- |
-| Walls of houses and HTU blocks | *Painted Plaster Wall* photo, 2 m tile, tinted to each building's paint | Poly Haven, Amal Kumar | Ho builds in sandcrete block rendered in cement and painted. A near-white paint photo keeps every colour already chosen. |
-| Red earth up the foot of walls | Shader: laterite colour over the bottom 0.2-0.75 m, varying along the wall | Own | Rain throws red laterite up every wall in Ho. |
+| Walls of houses, shops and HTU blocks | Eleven photos packed into one sheet (`public/textures/walls/`, `tools/build_walls.py`) and laid on by one material (`wallKit.ts`): fresh and older paint, flaking, peeling, damp, cement, bare block, roll-up shutters new and rusty, tiles, roofing sheets. Only their light, dark and relief are kept; each building keeps its own paint. Most also have a darker band painted round the foot | Poly Haven, CC0, authors in `public/textures/CREDITS.md` | Ho builds in sandcrete block rendered in cement and painted. The user said the shops looked like coloured cards, then that the first version had too much staining: so walls are mostly clean paint, with faint rain streaks and flaking on a few only. |
+| Red earth up the foot of walls | Shader (`wallKit.ts`): a faint laterite colour over the bottom 0.1-0.5 m, varying along the wall | Own | Rain throws red laterite up every wall in Ho. |
+| Shop fronts on Poly Road | Built in code (`shops.ts`) with the wall kit: a front 12 cm thick with real holes in it, piers, parapets and copings, lean-tos on posts or a cast slab, sills and hoods, downpipes, name boards printed and stretched in steel frames. The shutters, air conditioners, meter boxes, water tanks, counters and the goods on the aprons are models (`realProps.ts`) | Own, [guess] which businesses | What a row of shops in Ho is made of. The user asked for real things instead of flat pictures. |
+| Windows and doors up close | Built in code (`realOpenings.ts`): frames, louvre blades, sliding sashes, timber slats, burglar bars, steel doors with a grille, glass that reflects the sky photo. On the shops always; on houses only within 34 m of the eye (`nearOpenings.ts`), over the picture on the wall. In the rooms you can walk into, the insides of their windows with daylight on the blades, and curtains at home | Own | The town has about 43,000 windows: as pictures they cost nothing, and only the nearest few hundred are ever seen well enough to need more. |
 | Older town roofs | *Corrugated Iron* photo, corrugations running down each slope | Poly Haven, Dimitrios Savva, Jenelle van Heerden | Galvanised "zinc" sheets, rusted brown or still grey. |
 | Newer house roofs, HTU blocks, the octagon | *Box Profile Metal Sheet* photo, made neutral grey and tinted | Poly Haven, Amal Kumar | Long-span aluminium roofing in its box profile: red, blue, green, grey. |
 | Flat roofs | *Concrete Floor 02* photo | Poly Haven, Rob Tuytel | Concrete slab roofs. |
-| Windows | Blender-made, rendered into an atlas (`public/textures/openings/atlas.jpg`) | Own (`tools/blender/build_openings.py`) | No library has Ghanaian windows. Four kinds: frosted naco louvres behind black burglar-proof bars with the usual diamond pattern and a print curtain inside (older houses), bronze sliding windows behind bars (newer houses), green wooden louvre shutters (older houses), clear louvres behind white bars (HTU blocks). |
+| Windows | Blender-made, rendered into an atlas (`public/textures/openings/atlas.jpg`) | Own (`tools/blender/build_openings.py`) | No library has Ghanaian windows. Four kinds: frosted naco louvres behind black burglar-proof bars with the usual diamond pattern and a print curtain inside (older houses), bronze sliding windows behind bars (newer houses), green wooden louvre shutters (older houses), clear louvres behind white bars (HTU blocks). Blender had nothing to reflect in the glass, so it came out black; `tools/openings_glass.py` paints the sky in. |
 | Doors | Same atlas | Own | Painted steel security doors with a grille (most houses, in green, blue, maroon, grey, black or cream), mahogany panel doors, and the campus blocks' aluminium double doors. |
 | Which building gets which | A long-span roof means a newer house: sliding windows. Rusted zinc means older: louvres or shutters. | `openings.ts` | Roofs, windows and doors tell the same story about a house's age. |
 | GCB Bank | Built in code (`modern.ts`) from the user's photo of GCB's branch design (24 Nov 2026): white fascia with a yellow line, a white canopy with downlights over glass doors, two "cash" ATMs in charcoal panels between yellow strips, the yellow panels, a welcome board, perforated screens, the lit sign box (yellow eagle, blue letters) on the corner, lit bollards, a paved forecourt | Own, [photo] look, [guess] sizes | Ghana's new bank branches are aluminium composite panels and glass, not painted block. The sign art is drawn in code, not copied from GCB's files. |
@@ -47,12 +50,20 @@ data is ODbL. Everything made in Blender here is the project's own.
 | The Norfolk Island pine by the gate-side walkways | Built in code (`afeti.ts` norfolkPine): a trunk and whorls of flat, drooping branch sprays | Own, [photo] the user's close shot at night and the 2021 photo from the boulevard | The tree kit (`trees.ts`) has shade trees and palms only; a Norfolk pine's tiers are its whole look and are simple to build. A CC0 araucaria model would be the step up. |
 | The Asogli Complex's outside windows, its tower's name, its arches, its railings | The auditorium's glazing sheet (`afeti.ts` Glazing) for its windows and glass doors, lit after dark; "V / ASOGLI COMPLEX" drawn in code on the tower; the loggias' arches real openings in the wall with round heads cut by a drawn alpha map, the ground floor's arched windows drawn with fanlights and grilles; the ground floor corridors' white railings a drawn texture of bars (`asogli.ts`) | Own, [photo] the user's photos at night (2026-11-25) and 2021, the drone shot | The same aluminium windows as the auditorium, so the two read as one campus; the photos show both full of lit rooms in the evening. Open arches and corridors with depth, not painted ones: the block is seen from every side across the boulevard. |
 | Drapes and the cloth round the columns | Tapering cloths in the university's blue and in white, hung from the walkways' railings (`afeti.ts` drape), blue cloth round the columns | Own, [photo] the user's close shots at night (2026-11-25) | They were up when the user took the photos (for a ceremony): part of how the building looks to them now. |
+| Board walls and decks | *Weathered Planks*, 2 m tile, contrast 1.35 | Poly Haven | The Nogora Junction Pub is built of dark, sun-worn upright boards (user's photos 1, 15, 16); flat black boxes read as "drawing". Its deck and a gate up the road use it too. |
+| Poles, posts, rafters, fascias | *Rough Wood*, 0.5 m, laid at 0.75 m | Poly Haven | The ECG electricity poles are split, grey-brown treated wood (photos 2, 10, 16). Any colour in `nogora.ts` `WOODEN` takes it. |
+| Rusted roofs | *Rusty Corrugated Iron*, 2 m (`SHEETS.rusty`) | Poly Haven | Old zinc gone wholly to rust: the old house on the junction's left corner and the hostel's lean-tos (`nogora.ts` `RUSTY`). |
+| Overhead lines | Thin dark rods, 2.2 cm, along each sagging span, plus the old 1-pixel line so they stay seen from afar | Own | The user asked for real cables, not drawn lines. |
 
 ## Ground
 
 | Real thing | Asset | Source | Why this one |
 | --- | --- | --- | --- |
-| Bare earth | *Gravelly Sand 2K*, 2.48 m tile (measured from `gravelly_sand_2k.blend`), baked to 1K `diff.jpg`/`nor.jpg` by `tools/build_27_28_assets.py ground` | User's download, `C:\Users\Eugene\Downloads\gravelly_sand_2k.blend.zip`; licence unverified | Ho's loose sandy earth and gravel on shoulders, bare lots and worn campus edges. The photograph now carries the whole bare-earth surface, with the existing macro patches still over it. Local prototype use only; no redistribution claim. |
+| Bare earth | Three scans laid on together (`nature.ts` `GROUND_SHADER`, `EARTH_PHOTO`, `DUST_PHOTO`): *Red Dirt Mud 01* 1.5 m (the laterite and its fine gravel), *Dry Ground Rocks* 4 m (pale dust and pebbles in drifts), *Muddy Tracks* 2.4 m (packed darker tracks), with their normal and occlusion maps; the colour is `EARTH_TONE`, measured from the user's photos | Poly Haven | The user (2026-12-20, beside photos of the Nogora road): the ground's tone "should not look too like soup". The 16:42 build drew a painted canvas colour that the game's look pushed to saturation 0.87; the photos measure hue 26 degrees, saturation about 0.6. Now the scans carry the grain, stones and dust, and one measured colour carries the hue. |
+| Laterite roads | The bare-earth scans above, packed: 1.15 times brighter (`groundMaterial('earth', 0xffffff, 1.15)`) | Poly Haven | Most side roads in Ho, and both arms of Wudake Avenue at Nogora Junction (`approach.ts` `LATERITE`, 21 December 2026): OSM, the satellite and the user's photos show red earth there, not the tarmac the game had. |
+| Building sand, heaped | *Gravelly Sand 2K*, 2.48 m tile | User's download (see below) | No longer the main ground; the sand heap at Nogora Junction. |
+| Quarry chippings, heaped | *Gravel Floor 02*, 2 m tile | Poly Haven | The grey chippings heap at the junction's works. |
+| Small stones and grass on bare earth near you | *Namaqualand Stones 01* (five single stones, 7-15 cm) and *Grass Bermuda 01* (three clumps of its sprigs, cut out with its own Alpha map), built by `tools/build_ground_clutter.mjs`; scattered in patches within 26 m (grass within 18 m) by `groundClutter.ts` | Poly Haven, CC0; `public/models/ground/CREDITS.md` | The user (2026-12-20): "the way those stuffs are on the [ground] I don't like them, get a better one". The first scatter drew each scan sheet whole, so stones and grass stood in rows; the grass had no cut-out and drew as black cards, and twigs read as black worms. Now single stones and round clumps, lit like the town, no twigs and no big stones (the user had those removed). The stones take the road's own red-brown, a quarter brighter, as the loose stones in the user's photo 10 do (darker, they read as holes). |
 | Red earth on wall feet | *Red Laterite Soil Stones*, 2 m tile | Poly Haven, Amal Kumar | Kept as the red photo splashed up wall feet and used for red earth accents; it no longer has to stand in for every bare patch. |
 | Roads | *Asphalt 02 4K*, 3 m tile (measured from `asphalt_02_4k.blend`), baked to 1K `diff.jpg`/`nor.jpg` by `tools/build_27_28_assets.py ground` | User's download, `C:\Users\Eugene\Downloads\asphalt_02_4k.blend.zip`; licence unverified | The new tarmac on Poly Road, campus drives, Gbalave Street and the Mirage road. Local prototype use only; no redistribution claim. |
 | Worn tarmac | *Asphalt 01*, 2.08 m tile | Poly Haven | Retained for speed ramps and pothole rims only, so both road photos are visible without a second road kit. |
@@ -60,6 +71,11 @@ data is ODbL. Everything made in Blender here is the project's own.
 | HTU's walks, drives, car parks and the auditorium's forecourt | *Patterned Concrete Pavers*, 1.8 m tile, matched to a grey with a little rose in it; white-painted kerbs in code (`paving.ts`) | Poly Haven | The user's drone photo of the forecourt, and the user (2026-11-25): the paving is "not red but kind of greyish", grey zig-zag interlocking concrete pavers as laid all over Ghana, between white kerbs. The user's own photos the same evening, measured against the white kerbs beside them, have a touch of red in the grey. |
 | Globe lamps and bins by the walks | Shaped in code (`paving.ts`): a white globe on a dark post, a blue drum with a black lid | Own | From the 2021 photo of the walks across the lawn. Lit after dark (`nightLights.ts`, kind `globe`). |
 | Lawns | Painted in code, with grass tufts round the player | Own | No CC0 grass photo matches the campus's mixed lawn yet (open question). |
+
+Moved out of `public/` on 20-21 December 2026, unused, kept in `tools/.cache/` (which git ignores): `gravel_road`,
+`mud_cracked_dry_03` and `dirt_aerial_02` (Antigravity's downloads of 20 December; the earth shader no longer reads the
+first, and never read the other two), the unused arm, disp and nor maps beside `muddy_tracks`, `gravelly_sand` and
+`red_laterite_soil_stones`, and the twigs model `branches.glb` (`tools/.cache/ground/`).
 
 ## The street
 
@@ -74,13 +90,25 @@ data is ODbL. Everything made in Blender here is the project's own.
 | Gas | *Small LPG Tank* | Poly Haven | Chop bars cook on gas. |
 | Drinks | *Plastic Crate 01*, stacked | Poly Haven | Crates of minerals and beer at a drinking spot. |
 | Sellers' stools | *Wooden Stool 01* | Poly Haven | |
-| Produce | *Yellow Onion*, *Sweet Potato*, *Lemon* (for citrus), *Avocado*, heaped in basins and *Wicker Basket 01* | Poly Haven | What table-top sellers heap up, with the Blender-made tomatoes, peppers and garden eggs below. |
+| Produce | *Yellow Onion*, *Sweet Potato*, *Lemon* (for citrus), *Avocado*, heaped in basins and *Wicker Basket 01* (a plain shell with its weave baked on, `tools/blender/weave_shell.py`: cutting the strands down left loose shards) | Poly Haven | What table-top sellers heap up, with the Blender-made tomatoes, peppers and garden eggs below. |
 | Coal pot | Blender-made (`tools/blender/ghana_models.py`): a bowl on a waisted stand with an air door and three lugs, charcoal glowing round the pot on it | Own | The charcoal stove every food seller cooks on; no library has one. |
 | Polytank | Blender-made: a black 1,000-litre tank, ribbed, domed, with a screw lid and an outlet | Own | On a stand in the back corner of most compounds. |
 | Tomatoes, scotch bonnets, garden eggs, yam | Blender-made, plain colours from the props atlas's palette | Own | The commonest things on a Ho seller's table, which no CC0 library has. Peppers come yellow and red; yam lies in front of the table. |
-| Khebab grill, umbrellas, benches, poles | Built in code | Own | Candidates for Blender next. |
+| Tables and benches of sellers and chop bars | *Wooden Table 02*; *Wooden Table 01* at sitting height for the backless benches | Poly Haven | Plain timber, as made by any roadside carpenter. They took the place of plain coloured boxes on 19 December 2026, after the user asked for real assets there. |
+| Chop bar counter | *Wooden Table 03*, a worn sideboard | Poly Haven | Food is served off whatever solid cupboard there is. |
+| Khebab grill | *Barrel Stove*, two side by side with glowing coals | Poly Haven | Khebab is grilled over cut oil drums. |
+| Kiosk provisions, cartons | *Long Life Food*, *All Purpose Cleaner*, *Cardboard Box 01* | Poly Haven | Tinned tomatoes, sardines, milk and washing liquid on the counter, and the carton they came in. |
+| Bread on kiosk counters, sacks by table-top sellers | *Banana bread*, at the size of a tea loaf; *textile sack* | alban; swjeta (Sketchfab, CC BY 4.0) | Bread is sold at every kiosk; maize and gari come in woven sacks. |
+| Security lights, television dishes | *Security Light*; *P05c Eng C Satellite Dish* | Poly Haven; Arcine (Sketchfab, CC BY 4.0) | For shop fronts and houses (`shops.ts`). |
+| Chest freezer, loudspeaker (drinking spots) | Blender-made (`tools/blender/ghana_models.py`) | Own | At the back of every spot; no CC0 library has a plain one. |
+| Air conditioner units, meter boxes on shop walls | *Exterior Aircon Unit* (the clean one), *Power Box 01* (its door shut) | Poly Haven | On nearly every shop front in Ho. |
+| Furniture indoors | *Sofa 02* recoloured brown, *Television 02*, *Painted Wooden Cabinet*, the tables above; Blender-made bed, wardrobe and monitor | Poly Haven and own | Homes, offices and classrooms (`interiors.ts`). |
+| The Ho Living showroom's furniture | The tables, sofa, bed, wardrobe, stool, counter and monitors above; *Led Tv*; *Potted Plant 04*, an aloe, scaled up to stand on the floor | Poly Haven, own, and Daniyal Malik (Sketchfab, CC BY 4.0) | The first job sends you there, and it was coloured boxes. The steel cabinet and the fridge are still built in code: no library has plain ones. |
+| Lecture-room tables (Asogli Complex, the Octagon, Automobile Department), the Octagon labs' benches and screens, the guard room's desk and chair | *Wooden Table 02* stretched to each table, *Plastic Monobloc Chair 01* | Poly Haven | One model a table, as there are about a hundred. |
+| Workshop tools (Automobile Department) | *Metal Tool Chest* with its lid shut, a small one on a big one; *Old Tyre* laid flat in piles; *Barrel 03*; the timber table as a workbench | Poly Haven | The red chest, dead tyres and oil drums of any fitting shop. The engines on stands are built in code. |
+| Umbrellas, poles | Built in code | Own | Candidates for Blender next. |
 | Kekes | Blender-made (`tools/build_keke.py`, `public/models/keke.glb`) | Own (another session, 23 Nov) | Ho's three-wheel taxis. |
-| Motorbike | Downloaded Ducati XDiavel S, converted locally by `tools/build_ducati_glb.py` to `public/models/motorbike.glb` (Blender 5.1, one embedded-livery material, ~26k triangles, four moving nodes) | User's download, `C:\Users\Eugene\Downloads\ducati-xdiavel-s.zip` (`source/xdiavel.fbx` + factory PNGs); licence unverified | The player rides the real red/black XDiavel, badges and all. Its nose is already Blender -y, so glTF exports it at +z; the diffuse map is packed into the GLB, tyres/glass are darkened in the vertex colours, and the fork/bars and two wheels keep their own pivots. Local prototype use only; no redistribution claim. The earlier `tools/build_motorbike.py` prototype is superseded. |
+| Motorbike | Downloaded Ducati XDiavel S, converted by `tools/build_ducati_glb.py` to `source-assets/models/motorbike.glb`, then packed into `public/models` (Blender 5.1, one material with an embedded atlas, 31,303 triangles: the download's own, not cut down) | User's download, `C:\Users\Eugene\Downloads\ducati-xdiavel-s.zip` (`source/xdiavel.fbx` + factory PNGs); licence unverified | The player rides an XDiavel S. Redone 19 December 2026: the bodywork, engine and tyres now each wear their own picture from the download (all had worn the engine's, which left the tank mottled), painted red where the download's paint mask says [guess: the colour]; the metre-long light-beam cards are gone, and the lamp lenses light up after dark. The rider's points (saddle, grips, footpegs) are measured on the model's faces; before, the rider sat in the tank and held the air ahead of the bars. |
 | Saloons, hatchbacks, taxis | Built in code (`cars.ts`): lofted bodies sized as a Toyota Corolla and a Vitz, with current-model details (slim LED headlamps with a light strip, a wide black grille with a chrome bar, ten-spoke two-tone alloys, body-coloured mirrors, a fin aerial); taxis in Ghana's orange-yellow corners | Own | |
 | SUVs | Same, sized as a Toyota RAV4 (2019 on): 4.6 m, high bonnet, upright tailgate, roof rails, a light bar across the back | Own, [guess] | The commonest new private car on Ho's roads. |
 | Pickups | Same, sized as a Toyota Hilux double cab: 5.33 m, its bed under a black cover, side steps, a chrome rear bumper | Own, [guess] | The workhorse of every Ghanaian town. |
@@ -90,10 +118,11 @@ data is ODbL. Everything made in Blender here is the project's own.
 
 The three cars are decimated to 11k-20k triangles each, bake their source materials into one vertex-coloured material,
 and carry separate wheel nodes plus seat empties. They are driven in code (`vehicleSpecs.ts`, `vehicleFleets.ts`,
-`driving.ts`) with front +z, ground y = 0 and real-metre dimensions. No licence is asserted for these three files.
+`driving.ts`) with front +z, ground y = 0 and real-metre dimensions. The coach's door is cut along the
+model's own shut lines (19 December 2026): a plain box had taken 23 cm of the bus's side along with it. No licence is asserted for these three files.
 
-The props are cut down to 60-900 triangles and share one colour atlas (`tools/blender/build_props.py`,
-`public/models/props.glb`, `props-atlas.jpg`), so all of them bake into one mesh per 48 m square near the camera.
+The props are cut down to 60-1,260 triangles and share one colour atlas (`tools/blender/build_props.py`,
+`public/models/props.glb`, `props-atlas.webp`), so all of them bake into one mesh per 48 m square near the camera.
 `public/models/PROPS-CREDITS.md` lists each one.
 
 ## Trees
@@ -119,6 +148,17 @@ flat surfaces share a height where they overlap (they would flicker).
 | The Rector | MPFB (MakeHuman) build | Own | |
 | A young student who dresses fly (`fly_male_01.glb`, avatar "Student (Fly)") | MPFB body (MakeHuman young African male skin, brown eyes, brows, lashes) with clothes, twists and jewellery made in Blender: oversized cream tee with a kente band and trims, black cargo joggers, white/black/gold high-tops, gold chain, watch, studs. Clips: Rocketbox (idle, cool walk, run, sprint, sit, wave, cool talk, cool dance) and CMU mocap (13_42 jump, 01_02 climb, 79_06 handshake) retargeted onto the MPFB game rig | Own build; MakeHuman assets CC0; Rocketbox MIT; CMU Graphics Lab Motion Capture Database (free for any use) | The user asked for a custom fly young man who sits, jumps, climbs, shakes hands, talks, waves and walks. Built by `HoLife-rocketbox-spike/tools/fly_a_body.py`, `fly_b_outfit.py` (cloth-draped garments, baked normals, one 2048 atlas), `fly_c_anims.py` (retarget, jump cut at take-off and touch-down, climb root path out, GLB). 34.8k triangles, 4.8 MB: one player, not a crowd. The tee below the waist takes the joggers' weights (smoothed), so the legs don't come through it; four hem bones swing on springs in the game (character.ts). |
 
+## Animals
+
+| Real thing | Asset | Source | Why this one |
+| --- | --- | --- | --- |
+| Goats about the compounds and verges | *Goat*, scaled to a West African dwarf goat (about 0.6 m tall with its horns), 2,200 triangles | Sketchfab, hendrikReyneke (CC BY 4.0) | Goats wander and graze all over Ho. The model came without bones: `tools/build_animals.mjs` adds them and makes its standing, walking and grazing. Brown, black, white and tan. |
+| Hens | *chicken*, scaled to a real hen, 1,734 triangles | Sketchfab, polyplant3d (CC BY 4.0) | A brown village hen. Bones, walking and pecking made as for the goat. |
+| Town dogs | *Lowpoly Dog Walk*, 1,812 triangles | Sketchfab, timesen (CC BY 4.0) | Short-haired, lean, ears up and tail up, like the town's dogs. It came nearly black with its own walk; the coat is made tan and a standing clip added. |
+
+How many there are, where they live, their hours and their mix of coats are guesses (`src/animals.ts`,
+`src/animalsView.ts`). Their credits are in `public/models/ANIMALS-CREDITS.md`.
+
 ## The 27–28 November downloads
 
 Licence for every download in this section: **user’s download; local prototype use only; no redistribution claim**. No
@@ -130,9 +170,9 @@ below is converted locally by `tools/build_27_28_assets.py` (and the Blender hel
 
 | File | Bytes | Real tile | Where it is used |
 | --- | ---: | ---: | --- |
-| `public/textures/gravelly_sand/diff.jpg` | 429,811 | 2.48 m | Main bare earth everywhere (`src/scene/nature.ts` `EARTH_PHOTO`): untarred shoulders, lots, dusty campus edges. |
-| `public/textures/gravelly_sand/nor.jpg` | 673,392 | 2.48 m | OpenGL normal map for the same surface. |
-| `public/textures/asphalt_02/diff.jpg` | 501,870 | 3 m | Main tarmac (`nature.ts` `PHOTOS.asphalt`): Poly Road, Gbalave Street, campus drives, the Mirage road. |
+| `public/textures/gravelly_sand/diff.jpg` | 429,811 | 2.48 m | The sand heap at Nogora Junction (`nature.ts` `PHOTOS.sand`, `nogora.ts` heaps). Until 20 December 2026 it was the main bare earth. |
+| `public/textures/gravelly_sand/nor.jpg` | 673,392 | 2.48 m | OpenGL normal map for the same heap. |
+| `public/textures/asphalt_02/diff.jpg` | 501,870 | 3 m | Main tarmac (`nature.ts` `PHOTOS.asphalt`): Poly Road, Gbalave Street, Sogakofe Road, SSNIT Road, campus drives. |
 | `public/textures/asphalt_02/nor.jpg` | 506,972 | 3 m | OpenGL normal map for the same surface. |
 
 The tile sizes were read from the source `.blend` files; `asphalt_01` remains only on speed ramps and pothole rims
@@ -174,6 +214,19 @@ the main gate or a bus lane.
 `src/scene/scopedEnvironments.ts` hands these only to opt-in materials and fades them with `DayClock`. The real Ho
 sky remains `scene.background` and **`scene.environment` stays unset**; no stage-1 material gets a blanket env map.
 
+### Moves people borrow
+
+`public/models/anim/mixamo-life.glb` (3.7 MB, 26 clips) is baked from the user's Mixamo downloads of 29 November by
+`tools/mixamo/bake_anims.py`, onto the same Rocketbox rig. The Rocketbox models have no moves of their own beyond
+walking and sitting, so they borrow these (`BORROWED_MOVES` in `src/character.ts`). It arrives some time after the game
+starts; until then a body just goes without.
+
+| Move | Clip | Why this one |
+| --- | --- | --- |
+| Talk, wave | `Talking`, `Waving` | |
+| Climb | `ClimbUp`, first 3.4 s | It stands still after that. |
+| Jump: rise, flight, landing | `JumpDown2`, 0.63-0.8 s, 0.8-1.3 s, 1.3-1.48 s | Upright in the air, down on bent knees. Not `Jumping`: that one is a vault over one hand, with the body 67 degrees over on its side. |
+
 ### Vehicle and seating animations
 
 `public/models/anim/mixamo-drive.glb` is 992,848 B. It is skeleton-only, 80 bones, authored at 30 fps, and retargeted
@@ -199,26 +252,27 @@ Procedural poses remain the fallback.
 
 ### Static vehicle and interior detail
 
-`public/models/27-28-static.glb` is 6,220,444 B: five baked families, one atlas material and one mesh each, all buffers
-and images embedded, no external URIs. It is built by `tools/blender/build_27_28_static.py` and placed by
-`src/scene/downloadedDetails.ts` as visual street life only. `tests/downloadedDetails.test.ts` checks the real GLB,
-the triangle ceilings, the embedded atlases, the clearance and that the runtime holder adds no geometry.
+`public/models/27-28-static.glb` is 3.8 MB: five baked families, one atlas material and one mesh each, all buffers
+and images embedded, no external URIs. It is built by `tools/blender/build_27_28_static.py` (colours by
+`tools/blender/atlas_bake.py`) and placed by `src/scene/downloadedDetails.ts`. `tests/downloadedDetails.test.ts` and
+`tests/decorShapes.test.ts` check the real GLB: triangle ceilings, embedded atlases, and that what's solid and what's
+sat on match the models' real shapes.
 
-| Mesh | Source (bytes, source triangles) | Final triangles / atlas | Final size (m) | Placement (scene x, y, z), yaw |
+| Mesh | Source (bytes, source triangles) | Final triangles / atlas | Final size, w × l × h (m) | Placement (scene x, y, z), yaw |
 | --- | --- | --- | --- | --- |
-| `cityCoach` | `a_long_city_bus_full_interior.glb` 40,163,300 / 872,374 | 16,999 / 2048 | 3.010 × 18.213 × 3.493 | (-47.72, 0.06, -191.11), 1.618 |
-| `vwCrafter` | `volkswagen_crafter.glb` 44,791,808 / 996,074 | 11,656 / 1024 | 1.774 × 5.551 × 1.839 | (-13.26, 0.06, -192.73), 1.618 |
-| `workVan` | `van_with_interior_free_raw_scan.glb` 88,243,348 / 2,490,365 | 12,748 / 1024 | 2.093 × 5.602 × 2.199 | (-7.77, 0.06, -192.99), 1.618 |
-| `gmcYukon` | `gmc-yukon.zip` 33,848,935 → inner GLB 26,500,844 / 386,139 | 13,600 / 1024 | 2.519 × 5.513 × 2.005 | (-60.56, 0.06, -198.02), 1.618 |
-| `farmhouseSet` | `wip_-_interior_environment_farm_house.glb` 40,892,684 / 106,297 | 23,800 / 1024 | 5.8 × 7.0 × 3.3 | (-52.45, 0.04, -206.51), 0.047 |
+| `cityCoach` | `a_long_city_bus_full_interior.glb` 40,163,300 / 872,374 | 19,259 / 2048 | 3.03 × 18.23 × 3.43 | (-47.72, 0.06, -191.11), 1.618 |
+| `vwCrafter` | `volkswagen_crafter.glb` 44,791,808 / 996,074 | 17,453 / 1024 | 1.83 × 5.63 × 2.02 | (-13.26, 0.06, -192.73), 1.618 |
+| `workVan` | `van_with_interior_free_raw_scan.glb` 88,243,348 / 2,490,365 | 14,463 / 1024 | 2.11 × 5.60 × 2.05 | (-44.80, 0.02, -273.74), 0.047 |
+| `gmcYukon` | `gmc-yukon.zip` 33,848,935 → inner GLB 26,500,844 / 386,139 | 15,516 / 1024 | 2.52 × 5.51 × 2.01 | (-7.07, 0.06, -193.03), 1.618 |
+| `farmhouseSet` | `wip_-_interior_environment_farm_house.glb` 40,892,684 / 106,297 (its low table and three chairs) | 4,548 / 1024 | 2.38 × 1.70 × 1.01 | (20.37, 0.30, 131.76), 1.281 |
 
-The Crafter's loose panels stopped collapse decimation near 250k triangles, so that family uses a closed 7.5 cm voxel
-proxy before the final collapse; its silhouette and merged steering wheel survive. The steering wheel came from
-`steering-wheel-l505.zip` (27,192,881 B; inner `Sketchfab.fbx` 822,592 B, 29,048 triangles, six materials, 18 external
-images of which only 12 had matching ZIP basenames). Its six Normal maps were absent, so no texture was invented: it
-was scaled to a real 0.41 m wheel, given a plain dark finish and merged into the Crafter bake. The farmhouse source's
-`Asset_Model_Rifle` was omitted; this is a university workshop detail, not a weapon. No fleet order, bus route, seat,
-collider, ground height or gate lane was changed.
+Redone on 19 December 2026: the first bake lost the places of the parts inside the Crafter and the farmhouse (they came
+out as heaps), squashed the van scan (it had been scanned standing 33° askew) and left black shreds where the sheet
+metal folded. The baker now puts every part where the download has it, drops faces that can't be seen from outside,
+and carries each model's own colours into its atlas. The van is a real wreck, without a roof or wheels, so it stands in
+the workshop yard by the rusting car. The farmhouse is a whole furnished house with a European fireplace and a rifle on
+the wall: only its low table and three chairs are used, at their real size, in a house by Nogora Junction. The loose
+steering wheel (`steering-wheel-l505.zip`) is no longer used: the Crafter has its own, behind dark glass.
 
 ### Downloaded sounds
 
@@ -295,41 +349,42 @@ GLB sources embed `asset.copyright = "CC0 1.0, https://tevy.dev"` but bundled no
 `public/models/NOV29-CREDITS.md` records the exact source filenames and the two sound checksums. Raw sources and the
 intermediate decoded GLBs stay in `tools/.cache/nov29_decor/`; only the baked output is shipped.
 
-### Nineteen GLBs as visual decoration
+### Eighteen GLBs as visual decoration
 
-`public/models/29-nov-decor.glb` is 9,895,916 B: nineteen families, one baked material and one mesh per family, all
-buffers/images embedded, no external URIs, no animations/cameras/lights/skins and no
-`extensionsUsed`/`extensionsRequired`. The Meshopt/KTX2 decoding and atlas bake happen offline through
-`tools/decode_tevy_compressed_glbs.mjs` and `tools/blender/build_29_nov_decor.py`; the app ships no runtime decoder.
-`src/scene/nov29Decor.ts` places visual copies only: the holder writes `userData.decor`, adds no geometry in Node and
-creates no collider, seat, floor, ground height, indoor record, route, trade item, ball or score. `scene.environment`
-remains unset.
+`public/models/29-nov-decor.glb` is 7.0 MB: eighteen families (the nineteenth, `trafficSignal` from
+`horizontal-traffic-signal-v1-lod1.glb`, was taken out on 21 December 2026: the user's photos show no traffic light at
+Nogora Junction, where it stood as a guess), one baked material and one mesh per family, all
+buffers/images embedded, no external URIs, no animations/cameras/lights/skins. The sources' Meshopt/KTX2 decoding and
+the atlas bake happen offline through `tools/decode_tevy_compressed_glbs.mjs`, `tools/blender/build_29_nov_decor.py` and
+`tools/blender/atlas_bake.py`. `src/scene/nov29Decor.ts` places them, with solid outlines and seats measured on the
+models (`tests/decorShapes.test.ts`) and kept clear of walls, doors and each other (`tests/interiors.test.ts`).
+Rebaked on 19 December 2026 in their own colours and shapes, then set up again at their real size: the first bake had
+left several in heaps, and the game brightened their black faces to hide it.
 
-| Family | Source GLB | Final triangles | Atlas | Final size (m) | Placement (x, y, z), yaw, scale |
+| Family | Source GLB | Final triangles | Atlas | Final size, w × d × h (m) | Placement (x, y, z), yaw |
 | --- | --- | ---: | ---: | --- | --- |
-| `apartmentBlock` | `apartment-block-v2-lod0.glb` | 13,120 | 1024 | 30.240 × 22.320 × 17.300 | (50.00, 0.00, -1100.00), π, 1 |
-| `billboardTower` | `billboard-tower-v2-lod0.glb` | 5,740 | 512 | 13.448 × 14.270 × 3.885 | (-35.00, 0.00, 210.00), 0.027, 1 |
-| `movingBoxes` | `cardboard-moving-boxes-v1-lod0.glb` | 3,690 | 512 | 0.714 × 1.143 × 0.496 | shop bay 1 stock (-7.15, 0.30, 103.90), 0.071, 0.8 |
-| `cornerSofa` | `corner-sofa-v1-lod0.glb` | 16,400 | 1024 | 2.821 × 0.920 × 1.918 | room (172.87, 0.30, -451.98), 0, 0.7 |
-| `drainChannel` | `covered-drain-channel-2-m-v1-lod0.glb` | 270 | 512 | 2.000 × 0.362 × 0.420 | pavement edge (-12.00, 0.00, 145.00), 0.071, 1 |
-| `cubiclePod` | `cubicle-pod-v2-lod0.glb` | 14,759 | 1024 | 3.140 × 1.233 × 2.937 | office (184.03, 0.30, -266.36), -0.9, 0.5 |
-| `doubleBed` | `double-bed-v1-lod0.glb` | 6,560 | 512 | 1.828 × 1.151 × 2.116 | residence (44.83, 0.30, -386.54), 0.08, 0.8 |
-| `footballGoal` | `football-goal-v1-lod0.glb` | 4,920 | 512 | 7.560 × 2.580 × 2.205 | OSM pitch end (269.93, 0.00, -469.39), 2.801, 0.9 |
-| `footballPitch` | `football-pitch-v1-lod0.glb` | 882 | 1024 | 111.000 × 0 × 74.005 | OSM pitch centre (254.90, 0.00, -426.98), 2.801, 1 |
-| `glassShelter` | `glass-bus-shelter-v1-lod1.glb` | 6,559 | 1024 | 4.638 × 2.500 × 1.661 | Mirage stop shoulder (24.35, 0.00, 500.00), 0.033, 1 |
-| `groceryShelves` | `grocery-shelf-run-v2-lod0.glb` | 11,480 | 1024 | 2.545 × 2.270 × 1.044 | shop bay 5 stock (-5.59, 0.30, 124.90), 0.071, 0.7 |
-| `trafficSignal` | `horizontal-traffic-signal-v1-lod1.glb` | 1,664 | 512 | 5.204 × 6.060 × 0.656 | street edge (-22.00, 0.00, 230.00), 0.027, 1 |
-| `newsstand` | `newsstand-kiosk-v1-lod0.glb` | 2,876 | 512 | 3.282 × 2.520 × 1.780 | shop-strip scenery (-22.00, 0.00, 170.00), 0.027, 1 |
-| `laserPrinter` | `office-laser-printer-v1-lod0.glb` | 3,278 | 512 | 0.400 × 0.239 × 0.360 | office (178.60, 0.30, -262.05), -0.9, 1 |
-| `produceDisplay` | `produce-display-v2-lod0.glb` | 9,840 | 1024 | 2.450 × 2.150 × 1.275 | shop bay 7 stock (-4.67, 0.30, 137.41), 0.071, 0.6 |
-| `rooftopCondensers` | `rooftop-condenser-pair-v1-lod0.glb` | 316 | 512 | 2.800 × 1.200 × 1.800 | measured 4.3 m roof (81.00, 4.30, -93.00), 0, 1 |
-| `rooftopDish` | `rooftop-satellite-dish-large-v1-lod0.glb` | 748 | 512 | 1.880 × 2.367 × 2.000 | measured 4.3 m roof (79.00, 4.30, -92.00), 0.5, 1 |
-| `storefront` | `storefront-module-v2-lod0.glb` | 1,348 | 512 | 12.000 × 6.000 × 2.710 | shop-strip backdrop (-12.00, 0.00, 95.00), 0.071, 0.4 |
-| `wallClock` | `wall-clock-v1-lod0.glb` | 3,106 | 512 | 0.300 × 0.300 × 0.042 | office wall (173.17, 2.50, -257.74), -0.9, 1 |
+| `apartmentBlock` | `apartment-block-v2-lod0.glb` | 15,520 | 2048 | 30.24 × 17.30 × 22.32 | plot on the side street behind Mirage: (27.20, 0.00, -1093.20), 0.741 |
+| `billboardTower` | `billboard-tower-v2-lod0.glb` | 6,789 | 1024 | 13.45 × 3.88 × 14.27 | Poly Road, east side: (13.40, 0.00, 81.00), -1.971 |
+| `movingBoxes` | `cardboard-moving-boxes-v1-lod0.glb` | 3,903 | 512 | 0.71 × 0.50 × 1.14 | third open shop, back corner: (-6.03, 0.30, 139.30), 1.571 |
+| `cornerSofa` | `corner-sofa-v1-lod0.glb` | 19,400 | 1024 | 2.82 × 1.92 × 0.92 | hall of building 492862956, by its door: (174.65, 0.30, -454.23), -0.892, mirrored |
+| `drainChannel` | `covered-drain-channel-2-m-v1-lod0.glb` | 270 | 512 | 2.00 × 0.42 × 0.36 | lid over the Poly Road east gutter, sunk to the kerb: (9.69, -0.24, 132.00), 1.642 |
+| `cubiclePod` | `cubicle-pod-v2-lod0.glb` | 17,460 | 1024 | 3.14 × 2.94 × 1.23 | office 1157509486: (183.40, 0.30, -265.86), -0.900 |
+| `doubleBed` | `double-bed-v1-lod0.glb` | 7,760 | 512 | 1.80 × 2.10 × 1.12 | last room of hostel 517495029: (53.53, 0.30, -404.62), -0.767 |
+| `footballGoal` | `football-goal-v1-lod0.glb` | 5,448 | 1024 | 7.56 × 2.21 × 2.58 | OSM pitch end: (269.93, 0.04, -469.39), 2.801, scale 0.9 |
+| `footballPitch` | `football-pitch-v1-lod0.glb` | 882 | 1024 | 111.00 × 74.01 × 0.00 | OSM pitch centre: (254.90, 0.04, -426.98), 2.801 |
+| `glassShelter` | `glass-bus-shelter-v1-lod1.glb` | 7,758 | 1024 | 4.64 × 1.66 × 2.50 | Mawuli School stop's shoulder, facing Sogakofe Road: (195.29, 0.00, 765.99), 1.904 |
+| `groceryShelves` | `grocery-shelf-run-v2-lod0.glb` | 13,580 | 1024 | 2.54 × 1.03 × 2.27 | first open shop, back wall: (-8.24, 0.30, 104.25), 1.571 |
+| `newsstand` | `newsstand-kiosk-v1-lod0.glb` | 2,874 | 512 | 3.28 × 1.78 × 2.52 | Poly Road east walkway, south of Nogora Junction's kiosks: (13.30, 0.00, 127.50), -1.500 |
+| `laserPrinter` | `office-laser-printer-v1-lod0.glb` | 3,880 | 512 | 0.40 × 0.36 × 0.24 | on the office pod's desk: (183.08, 1.04, -266.03), -0.900 |
+| `produceDisplay` | `produce-display-v2-lod0.glb` | 11,625 | 1024 | 2.45 × 1.29 × 2.15 | second open shop, back wall: (-6.55, 0.30, 125.25), 1.571 |
+| `rooftopCondensers` | `rooftop-condenser-pair-v1-lod0.glb` | 316 | 512 | 2.80 × 1.80 × 1.20 | bank's 4.3 m roof: (81.00, 4.30, -93.00), 0.000 |
+| `rooftopDish` | `rooftop-satellite-dish-large-v1-lod0.glb` | 700 | 512 | 1.88 × 2.00 × 2.37 | bank's 4.3 m roof: (79.00, 4.30, -92.00), 0.500 |
+| `storefront` | `storefront-module-v2-lod0.glb` | 1,174 | 1024 | 12.00 × 2.71 × 6.00 | roadside wall of house 902664946: (1.88, 0.00, 214.47), 1.503, scale 0.75 |
+| `wallClock` | `wall-clock-v1-lod0.glb` | 2,994 | 512 | 0.30 × 0.04 × 0.30 | partition over the office pod: (180.92, 2.40, -264.77), 2.243 |
 
-Final triangle total is 107,556, below the 129,450 ceiling. The flat football pitch and one goal copy sit over the
-existing OSM pitch; the four solid goalposts and cosmetic ball are unchanged. The glass shelter is only scenery at the
-existing `STOPS.mirage.z` shoulder: no new bus stop, fare prompt, seat or route. `glass-bus-shelter-v1-lod1 (1).glb`
+Final triangle total is 123,970, below the 129,450 ceiling. The flat football pitch and one goal copy sit over the
+existing OSM pitch; the four solid goalposts and cosmetic ball are unchanged. The glass shelter stands at the existing
+`STOPS.mirage` shoulder and has a bench to sit on; no bus stop, fare prompt or route is new. `glass-bus-shelter-v1-lod1 (1).glb`
 was byte-identical to the primary shelter and was not shipped, so the shelter appears once.
 
 ### 29 November UI sounds
@@ -346,6 +401,15 @@ and capped by the existing four-one-shot limit. `src/ui/toast.ts` receives the o
 the fallback with missing files or `?noaudio`. Licence: **user’s download; local prototype use only; no redistribution
 claim**.
 
+## The loading screen
+
+| Real thing | Asset | Source | Why this one |
+| --- | --- | --- | --- |
+| The HTU gate and boulevard at dusk, behind the loading screen | `public/ui/loading-gate.jpg`, 1902×984 | The game's own render, so the project's own | Players see the place they're about to walk into, with the lamps on along the boulevard, the auditorium on the left and the Asogli on the right. The empty minimap ring and a floating label were painted out of the corner. A small blurred copy is written into `index.html`, so a picture shows before the file arrives. |
+
+The screen's markup and styles are in `index.html`, so it shows before any of the game's code arrives;
+`src/ui/loading.ts` drives its bar from the start-up stages in `src/main.ts` and the files the loaders finish.
+
 ## Open questions
 
 - Lawns and plantain have no CC0 photo or model yet.
@@ -359,11 +423,13 @@ claim**.
 ## Credits
 
 - Sky: "Kloofendal 48d Partly Cloudy (Pure Sky)" by Greg Zaal, Poly Haven, CC0.
-- Land colour: Sentinel-2 cloudless - https://s2maps.eu by EOX IT Services GmbH (Contains modified Copernicus
-  Sentinel data 2016), CC BY 4.0.
+- Land colour and the minimap's ground: contains modified Copernicus Sentinel data 2026.
 - Land elevation: SRTM, courtesy of the U.S. Geological Survey, via Mapzen/Tilezen terrain tiles on AWS.
+- The town's hills: Copernicus DEM GLO-30 (© DLR e.V., © Airbus Defence and Space GmbH, provided under COPERNICUS by the
+  European Union and ESA) and ALOS World 3D 30 m (© JAXA). Full wording in `public/terrain/CREDITS.md`.
 - Textures and props: Poly Haven, CC0. Authors are listed in `public/textures/CREDITS.md` and
   `public/models/PROPS-CREDITS.md`.
+- Animals: Sketchfab, CC BY 4.0. Authors are listed in `public/models/ANIMALS-CREDITS.md`.
 - Motion capture (the fly student's jump, climb and handshake): the data used in this project was obtained from
   mocap.cs.cmu.edu; the database was created with funding from NSF EIA-0196217.
 - Every new 27–28 November download used above: user’s download; local prototype use only; no redistribution claim.

@@ -3,13 +3,16 @@
 Usage:
   blender -b --factory-startup --python tools/mixamo/bake_anims.py
 
-Optional arguments after `--`: <avatar.glb> <out.glb>. Defaults are the repo's
-male_adult_12.glb and public/models/anim/mixamo-extra.glb.
+Optional arguments after `--`: <avatar.glb> <out.glb> <set>. Defaults are the repo's
+male_adult_12.glb and public/models/anim/mixamo-extra.glb; <set> is `extra` (in/, the
+first eleven) or `life` (life/in/, the 29 November downloads, into mixamo-life.glb by
+default). The life set's jump and climb are baked in place with their root path in
+the report and in life/report.json (retarget_mixamo.py travel="root").
 
 The existing avatar GLBs are read but never written. Only the new animation GLB
 is created. Prints a REPORT block with one line per clip.
 """
-import sys, pathlib
+import json, sys, pathlib
 import bpy
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -18,9 +21,10 @@ from retarget_mixamo import bone_map, retarget  # noqa: E402
 
 argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 REPO = HERE.parent.parent
-AVATAR = pathlib.Path(argv[0]) if len(argv) > 0 else REPO / "public/models/male_adult_12.glb"
-OUT = pathlib.Path(argv[1]) if len(argv) > 1 else REPO / "public/models/anim/mixamo-extra.glb"
-SRC = HERE / "in"
+SET = argv[2] if len(argv) > 2 else "extra"
+AVATAR = pathlib.Path(argv[0]) if len(argv) > 0 and argv[0] else REPO / "public/models/male_adult_12.glb"
+OUT = pathlib.Path(argv[1]) if len(argv) > 1 and argv[1] else REPO / f"public/models/anim/mixamo-{SET}.glb"
+SRC = HERE / "in" if SET == "extra" else HERE / SET / "in"
 
 # Priority order. The 109.89 MB Jumping Down.fbx is a skinned duplicate of (1).
 CLIPS = [
@@ -36,6 +40,40 @@ CLIPS = [
     ("Receiving An Uppercut.fbx", "Uppercut"),
     ("Taunt.fbx", "Taunt"),
 ]
+
+# The 29 November downloads (life/in/): moves every body can borrow (talk, wave, jump, climb), conversation gestures,
+# sitting, being hit, and dances. Left out on purpose: the guns and rifle clips, the groin kick, smoking, the torch
+# turn and the crouch-walk. "root": the game carries the body through it (retarget_mixamo.py travel="root").
+LIFE_CLIPS = [
+    ("Jumping.fbx", "Jumping", "root"),
+    ("Jumping Down (2).fbx", "JumpDown2", "root"),
+    ("Climbing To Top.fbx", "ClimbUp", "root"),
+    ("Talking.fbx", "Talking"),
+    ("Waving.fbx", "Waving"),
+    ("Acknowledging.fbx", "Acknowledging"),
+    ("Head Gesture.fbx", "HeadGesture"),
+    ("Happy Hand Gesture.fbx", "HappyHand"),
+    ("Dismissing Gesture.fbx", "Dismissing"),
+    ("Pointing.fbx", "Pointing"),
+    ("Counting.fbx", "Counting"),
+    ("Fist Pump.fbx", "FistPump"),
+    ("Terrified.fbx", "Terrified"),
+    ("Seated Idle.fbx", "SeatedIdle"),
+    ("Dodge While Sitting.fbx", "SeatedDodge"),
+    ("Light Hit To Head.fbx", "HitLight"),
+    ("Medium Hit To Head.fbx", "HitHead"),
+    ("Fall Flat.fbx", "FallFlat"),
+    ("Punching.fbx", "Punching"),
+    ("Mma Kick.fbx", "MmaKick"),
+    ("Running To Stop.fbx", "RunToStop"),
+    ("Standing Turn Right 90.fbx", "TurnRight90"),
+    ("Flair.fbx", "Flair"),
+    ("Breakdance Ready.fbx", "BreakReady"),
+    ("Breakdance Freeze Var 3.fbx", "BreakFreeze"),
+    ("Breakdance Ending 1.fbx", "BreakEnd"),
+]
+if SET == "life":
+    CLIPS = LIFE_CLIPS
 
 
 def assign(adt, action):
@@ -61,7 +99,9 @@ bpy.context.scene.render.fps = 30
 
 baked = []
 report = []
-for filename, name in CLIPS:
+for entry in CLIPS:
+    filename, name = entry[0], entry[1]
+    travel = entry[2] if len(entry) > 2 else "horizontal"
     before_objs = set(bpy.data.objects)
     before_acts = set(bpy.data.actions)
     bpy.ops.import_scene.fbx(filepath=str(SRC / filename))
@@ -77,7 +117,7 @@ for filename, name in CLIPS:
             bpy.data.objects.remove(o, do_unlink=True)
     assign(src.animation_data_create(), act_src)
     mapping = bone_map(src, tgt)
-    action, info = retarget(src, tgt, mapping, name)
+    action, info = retarget(src, tgt, mapping, name, travel=travel)
     report.append({"clip": name, "file": filename, **info})
     baked.append((name, action))
     if src.name in bpy.data.objects:
@@ -114,5 +154,8 @@ print(f"bones: {len(tgt.data.bones)}")
 print(f"fps: {bpy.context.scene.render.fps}")
 print(f"clips: {[name for name, _ in baked]}")
 for r in report:
-    print(f"clip: {r}")
+    print(f"clip: { {k: v for k, v in r.items() if k != 'path'} }")
+if SET != "extra":
+    (HERE / SET / "report.json").write_text(json.dumps(report, indent=1))
+    print(f"report: {HERE / SET / 'report.json'}")
 print("==== END")

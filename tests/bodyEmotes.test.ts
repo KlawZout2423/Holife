@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { createGLTFLoader } from '../src/assets/gltfLoader.ts';
 import type * as THREE from 'three';
 import { CROWD_REACTIONS, GESTURE_SECONDS, performEmote, type Performer } from '../src/bodyEmotes.ts';
 import { GESTURE_ORDER, startAtZero, type Gesture } from '../src/character.ts';
@@ -96,7 +96,7 @@ test('the townspeople answer only body emotes, with clips the bundle has, and th
 test('the clip lengths the crowd waits for are the baked bundle’s own', async () => {
   const buf = readFileSync(new URL('../public/models/anim/mixamo-extra.glb', import.meta.url));
   const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer;
-  const gltf = await new Promise<{ animations: THREE.AnimationClip[] }>((ok, fail) => new GLTFLoader().parse(ab, '', ok, fail));
+  const gltf = await new Promise<{ animations: THREE.AnimationClip[] }>((ok, fail) => createGLTFLoader().parse(ab, '', ok, fail));
   // As loadGestures has them: moved to start at 0.
   const shifted = new Set<ArrayLike<number>>();
   const lengths = new Map(gltf.animations.map((c) => [c.name, startAtZero(c, shifted).duration]));

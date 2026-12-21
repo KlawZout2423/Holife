@@ -2,11 +2,12 @@
 // pool when they leave, animated from how they move exactly as the player is (CharacterBody). Only people in view
 // and within ANIMATE_FAR are animated; past DRAW_FAR nobody is drawn at all.
 import * as THREE from 'three';
-import { CharacterBody, GESTURE_FADE, loadCharacter, loadGestures, MOVES, STRIDE, type CharacterAsset, type Gesture, type Move } from './character.ts';
+import { CharacterBody, GESTURE_FADE, loadAllGestures, loadCharacter, MOVES, STRIDE, type CharacterAsset, type Gesture, type Move } from './character.ts';
 import { rng, type Agent } from './crowd.ts';
 import type { Role } from './routine.ts';
 import { dress, pickLook, restyle } from './outfits.ts';
 import { boardingOf, onCarrier3, type Boarding } from './seating.ts';
+import { rise } from './scene/hills.ts';
 
 /** Metres per cycle of the women's clips (build report); the men's are character.ts STRIDE. */
 const WOMEN = { Walk: 1.457, Run: 2.12, Sprint: 3.765 };
@@ -153,6 +154,15 @@ interface Slot {
 /** How fast people step up onto, or down off, a raised surface (m/s): a kerb's height in about a third of a second. */
 const STEP_RATE = 0.5;
 
+/**
+ * How far to lift somebody so their feet are on the ground drawn under them. Walkers are kept at y = 0, but a shopkeeper at
+ * their shop's floor: what they stand at already is taken off, or the floor counts twice and they float. People sitting
+ * down, seated or getting up keep their own height.
+ */
+export function liftOf(a: Pick<Agent, 'x' | 'y' | 'z' | 'seated' | 'scripted'>, ground: ((x: number, z: number) => number) | null): number {
+  return ground && !a.seated && !a.scripted ? ground(a.x, a.z) - a.y : 0;
+}
+
 export class CrowdView {
   private readonly scene: THREE.Scene;
   private readonly assets: (CharacterAsset | null)[] = CROWD_MODELS.map(() => null);
@@ -175,7 +185,7 @@ export class CrowdView {
         .then((asset) => (this.assets[i] = asset))
         .catch((err) => console.warn(`[HoLife] townsperson model ${m.url} failed to load; they stay away`, err));
     });
-    loadGestures()
+    loadAllGestures() // the emotes, the vehicle clips and the life bundle (the moves Rocketbox bodies borrow)
       .then((clips) => {
         this.gestures = clips;
         for (const s of this.slots.values()) s.body.setGestures(clips);
@@ -215,6 +225,7 @@ export class CrowdView {
       this.pool.set(model, free);
     }
     const cam = camera.position;
+    const eyeRise = rise(cam.x, cam.z);
     this.drawn = 0;
     for (const a of agents) {
       let slot = this.slots.get(a.id);
@@ -225,7 +236,7 @@ export class CrowdView {
         this.slots.set(a.id, slot);
       }
       const g = slot.group;
-      const lift = this.ground && !a.seated && !a.scripted ? this.ground(a.x, a.z) : 0;
+      const lift = liftOf(a, this.ground);
       slot.lift = fresh ? lift : slot.lift + Math.max(-STEP_RATE * dt, Math.min(STEP_RATE * dt, lift - slot.lift));
       g.position.set(a.x, a.y + slot.lift, a.z);
       g.rotation.y = a.yaw;
@@ -253,7 +264,7 @@ export class CrowdView {
       }
       const c = cullTarget(a);
       const d = Math.hypot(c.x - cam.x, c.z - cam.z);
-      this.sphere.center.set(c.x, c.y, c.z);
+      this.sphere.center.set(c.x, c.y + rise(c.x, c.z) - eyeRise, c.z); // as they are drawn, on the hills
       const show = d < DRAW_FAR && this.frustum.intersectsSphere(this.sphere);
       g.visible = show;
       slot.props.visible = a.role === 'footballer' && a.kit !== false;

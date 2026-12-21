@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
-import { CrowdView } from '../src/crowdView.ts';
+import { CrowdView, liftOf } from '../src/crowdView.ts';
 import { GESTURE_FADE } from '../src/character.ts';
 
 type Agent = Parameters<CrowdView['update']>[1][number];
@@ -104,4 +104,16 @@ test('talking plays the model’s own Talk move and hands the pose back when the
   view.update(1.1, [{ ...talking, still: 0 }] as unknown as Agent[], camera);
   assert.deepEqual(calls.moveStop, [GESTURE_FADE], 'the move fades back when the cue ends');
   assert.equal(slot.actingMove, null);
+});
+
+test('whoever stands has their feet on the ground drawn under them: a walker on the road, a keeper on the shop floor', () => {
+  const ground = (x: number) => (x < 0 ? 0.3 : 0.06); // a shop's floor, and tarmac
+  const who = (x: number, y: number, seated = false, scripted = false) => ({ x, y, z: 0, seated, scripted });
+  const feet = (a: ReturnType<typeof who>) => a.y + liftOf(a, ground);
+  assert.ok(Math.abs(feet(who(5, 0)) - 0.06) < 1e-9, 'a walker, kept at y = 0');
+  assert.ok(Math.abs(feet(who(-5, 0.3)) - 0.3) < 1e-9, `a keeper, kept at the floor's height, is drawn at ${feet(who(-5, 0.3))}`);
+  assert.ok(Math.abs(feet(who(5, 0.3)) - 0.06) < 1e-9, 'the keeper on the way home');
+  assert.equal(feet(who(-5, 0.45, true, true)), 0.45, 'on a seat: the height of the seat');
+  assert.equal(feet(who(-5, 0.2, false, true)), 0.2, 'stepping into a keke');
+  assert.equal(liftOf(who(-5, 0), null), 0);
 });

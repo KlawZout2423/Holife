@@ -107,3 +107,16 @@ test('lamps on the verandas and under the canopy after dark', () => {
   assert.ok(lamps.length >= 8, `${lamps.length} lamps`);
   for (const l of lamps) assert.ok(Math.hypot(l.px - l.x, l.pz - l.z) < 2 && l.y > 2 && l.y < 4, 'a lamp under a roof, its pool by it');
 });
+
+test('its tables and lab screens are real models, each table under a sitter\'s hands and on solid ground', () => {
+  const props = collected<{ name: string; p: { x: number; z: number; rotY?: number } }>('props');
+  const tables = props.filter((i) => i.name === 'table');
+  assert.ok(tables.length >= 30, `${tables.length} tables`);
+  assert.ok(props.filter((i) => i.name === 'monitor').length >= 10, 'screens in the labs');
+  const seats = collected<Seat>('seats').filter((s) => pointInRing(s.x, s.z, RING));
+  for (const { p } of tables) {
+    assert.ok(rooms.some((r) => pointInRing(p.x, p.z, r.ring)), `table at ${p.x.toFixed(1)}, ${p.z.toFixed(1)} is indoors`);
+    const near = seats.filter((s) => Math.hypot(s.x - p.x, s.z - p.z) < 1.3 && Math.cos(s.yaw - (p.rotY ?? 0)) > 0.99);
+    assert.ok(near.length >= 1, `nobody sits at the table at ${p.x.toFixed(1)}, ${p.z.toFixed(1)}, or they sit turned from it`);
+  }
+});

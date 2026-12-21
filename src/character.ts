@@ -1,6 +1,7 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { createGLTFLoader } from './assets/gltfLoader.ts';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
+import { CLIMB_UP } from './jump.ts';
 import { GAIT_SPEED, angleTo } from './locomotion.ts';
 import { registerStage1Material } from './scene/stage1Materials.ts';
 
@@ -31,9 +32,20 @@ export const GESTURE_ORDER = ['Sit2', 'BackStep', 'PickFruit', 'JumpDown', 'SitP
  */
 export const VEHICLE_GESTURE_ORDER = ['Entering Car', 'Exiting Car', 'Driving', 'Honking Horn',
   'Sleeping Idle', 'Laying Sleeping'] as const;
+/** The 29 November downloads, baked onto the same rig by tools/mixamo/bake_anims.py (set `life`). */
+export const LIFE_GESTURE_URL = 'models/anim/mixamo-life.glb';
+/**
+ * Moves for every body (BORROWED_MOVES: talk, wave, the running jump, the climb), conversation gestures, sitting,
+ * being hit, and dances. In the bundle's order.
+ */
+export const LIFE_GESTURE_ORDER = ['Jumping', 'JumpDown2', 'ClimbUp', 'Talking', 'Waving', 'Acknowledging', 'HeadGesture',
+  'HappyHand', 'Dismissing', 'Pointing', 'Counting', 'FistPump', 'Terrified', 'SeatedIdle', 'SeatedDodge', 'HitLight',
+  'HitHead', 'FallFlat', 'Punching', 'MmaKick', 'RunToStop', 'TurnRight90', 'Flair', 'BreakReady', 'BreakFreeze',
+  'BreakEnd'] as const;
 export type EmoteGesture = typeof GESTURE_ORDER[number];
-export type Gesture = EmoteGesture | typeof VEHICLE_GESTURE_ORDER[number];
-const ALL_GESTURES: readonly string[] = [...GESTURE_ORDER, ...VEHICLE_GESTURE_ORDER];
+export type LifeGesture = typeof LIFE_GESTURE_ORDER[number];
+export type Gesture = EmoteGesture | typeof VEHICLE_GESTURE_ORDER[number] | LifeGesture;
+const ALL_GESTURES: readonly string[] = [...GESTURE_ORDER, ...VEHICLE_GESTURE_ORDER, ...LIFE_GESTURE_ORDER];
 /** Seconds to crossfade a one-shot gesture in and out. */
 export const GESTURE_FADE = 0.15;
 /** A clip shorter than this (the two 2-frame poses) is held long enough to be seen at 30 FPS. */
@@ -52,6 +64,52 @@ const RIG_PROBES = ['Bip01_Spine', 'Bip01_L_Calf', 'Bip01_L_UpperArm'];
  */
 export const MOVES = ['Wave', 'Talk', 'Handshake', 'Dance', 'JumpUp', 'Fall', 'Land', 'Climb'] as const;
 export type Move = typeof MOVES[number];
+
+/**
+ * The moves a body without its own borrows from the life bundle (only the custom 'fly' student has its own): the clip,
+ * and the part of it (s) when only some is wanted. [bake] The jump is Mixamo "Jumping Down (2)", cut into the rise out
+ * of its crouch (JumpUp), the upright stretch in the air (Fall) and the landing on bent knees (Land; the clip goes on
+ * down to one knee, too much for a hop), as the fly student's are. Not its "Jumping", whatever the name: that is a vault over one hand, the body on its side in mid-air
+ * (tests/borrowedMoves.test.ts measures it). The climb is cut where it stands
+ * still (jump.ts CLIMB_UP). Handshake and Dance have no clip to borrow yet: the dances are body emotes (bodyEmotes.ts).
+ */
+export const BORROWED_MOVES: Partial<Record<Move, { readonly clip: LifeGesture; readonly from?: number; readonly to?: number }>> = {
+  Talk: { clip: 'Talking' },
+  Wave: { clip: 'Waving' },
+  JumpUp: { clip: 'JumpDown2', from: 0.63, to: 0.8 },
+  Fall: { clip: 'JumpDown2', from: 0.8, to: 1.3 },
+  Land: { clip: 'JumpDown2', from: 1.3, to: 1.48 },
+  Climb: { clip: 'ClimbUp', from: 0, to: CLIMB_UP.duration },
+};
+
+/** Cut clips, shared by every body that borrows them: by source clip, then by the cut's name. */
+const cuts = new WeakMap<THREE.AnimationClip, Map<string, THREE.AnimationClip>>();
+
+/**
+ * The part of `clip` from `from` to `to` seconds, as a clip of its own starting at 0: every track sampled exactly at
+ * both ends (so the cut is as long as asked) with its keys in between. The source's userData (its rig) is kept.
+ */
+export function cutClip(clip: THREE.AnimationClip, from: number, to: number, name: string): THREE.AnimationClip {
+  let byName = cuts.get(clip);
+  if (!byName) cuts.set(clip, (byName = new Map()));
+  const key = `${name}:${from}:${to}`;
+  const have = byName.get(key);
+  if (have) return have;
+  const tracks = clip.tracks.map((t) => {
+    const size = t.getValueSize();
+    // (three sets createInterpolant on every track at runtime; its types leave it out)
+    const it = (t as unknown as { createInterpolant(): THREE.Interpolant }).createInterpolant();
+    const times = [from, ...Array.from(t.times).filter((x) => x > from + 1e-6 && x < to - 1e-6), to];
+    const values = new Float32Array(times.length * size);
+    times.forEach((x, i) => values.set(it.evaluate(x) as ArrayLike<number>, i * size));
+    const Track = t.constructor as new (name: string, times: number[], values: Float32Array) => THREE.KeyframeTrack;
+    return new Track(t.name, times.map((x) => x - from), values);
+  });
+  const cut = new THREE.AnimationClip(name, to - from, tracks);
+  cut.userData = { ...clip.userData };
+  byName.set(key, cut);
+  return cut;
+}
 /** Seconds a move eases in over what was playing (and out again), unless it is played with its own. */
 export const MOVE_FADE = 0.2;
 
@@ -213,7 +271,7 @@ const gestureAssets = new Map<string, Promise<ReadonlyMap<Gesture, THREE.Animati
 export function loadGestures(url = GESTURE_URL): Promise<ReadonlyMap<Gesture, THREE.AnimationClip>> {
   let p = gestureAssets.get(url);
   if (!p) {
-    p = new GLTFLoader().loadAsync(url).then((gltf) => {
+    p = createGLTFLoader().loadAsync(url).then((gltf) => {
       const clips = new Map<Gesture, THREE.AnimationClip>();
       const shifted = new Set<ArrayLike<number>>();
       for (const clip of gltf.animations) {
@@ -227,10 +285,15 @@ export function loadGestures(url = GESTURE_URL): Promise<ReadonlyMap<Gesture, TH
   return p;
 }
 
-/** The emote bundle and the vehicle/sleep bundle, in one map; a clip with the same name would win from the latter. */
+/**
+ * The emote bundle, the vehicle/sleep bundle and the life bundle, in one map (a clip with the same name would win from
+ * the later one). One that fails to load leaves the others: a body without the life bundle just borrows nothing.
+ */
 export async function loadAllGestures(): Promise<ReadonlyMap<Gesture, THREE.AnimationClip>> {
-  const [emotes, vehicle] = await Promise.all([loadGestures(), loadGestures(VEHICLE_GESTURE_URL)]);
-  return new Map([...emotes, ...vehicle]);
+  const all = await Promise.allSettled([loadGestures(), loadGestures(VEHICLE_GESTURE_URL), loadGestures(LIFE_GESTURE_URL)]);
+  const ok = all.flatMap((r) => (r.status === 'fulfilled' ? [...r.value] : []));
+  if (!ok.length && all[0].status === 'rejected') throw all[0].reason;
+  return new Map(ok);
 }
 
 /**
@@ -240,7 +303,7 @@ export async function loadAllGestures(): Promise<ReadonlyMap<Gesture, THREE.Anim
 export function loadCharacter(url = CHARACTER_URL, anisotropy = 1, stride: Readonly<Record<Moving, number>> = STRIDE): Promise<CharacterAsset> {
   let p = assets.get(url);
   if (!p) {
-    p = new GLTFLoader()
+    p = createGLTFLoader()
       .loadAsync(url)
       .then((gltf) => prepare(gltf.scene, gltf.animations, anisotropy, stride))
       .catch((err) => {
@@ -652,6 +715,12 @@ const _gParent = new THREE.Quaternion();
 const _gOut = new THREE.Vector3();
 const _gFwd = new THREE.Vector3();
 
+/** [guess] Astride: how far behind the footpeg the ankle stands (m), and how far the knees point out for each metre forward. */
+const ASTRIDE = { heel: 0.08, knees: 1 };
+const _astrideFwd = new THREE.Vector3();
+const _astrideOut = new THREE.Vector3();
+const _astrideKnee = new THREE.Vector3();
+
 const _wrist = new THREE.Vector3();
 const _knuckle = new THREE.Vector3();
 const _gripAt = new THREE.Vector3();
@@ -912,14 +981,18 @@ export class CharacterBody {
     readonly hold: boolean;
     /** Going out: from what weight, how far in, over how long. */
     out: { from: number; t: number; len: number } | null;
-    /** Weight this clip started at: 1 normally, the fading pose's weight when it took over mid-fade. */
+    /** Weight this clip started at: 0 normally, the fading pose's weight when it took over mid-fade. */
     readonly from: number;
   } | null = null;
   /** Do the gestures fit this body's skeleton (gestureRigFits)? Checked when the model or the gestures change. */
   private gestureFit = true;
+  /** How far the hands are handed over to `grips`, 0..1: eased in when a held pose takes over from a clip that had them. */
+  private reach = 0;
   /** The model's own moves (MOVES) as actions, and how much of the pose each has now. */
   private readonly moveActions = new Map<Move, THREE.AnimationAction>();
   private readonly moveWeights = new Map<Move, number>();
+  /** Moves the model hasn't got, borrowed from the life bundle (BORROWED_MOVES); an action is made on first play. */
+  private readonly borrowable = new Map<Move, THREE.AnimationClip>();
   /** The move playing (the others are easing out), or null. */
   private move: { readonly name: Move; readonly action: THREE.AnimationAction; readonly loop: boolean; readonly hold: boolean } | null = null;
   /** Seconds the crossfade in hand takes: into a move, from one move to the next, or back out of them. */
@@ -957,6 +1030,13 @@ export class CharacterBody {
    */
   grips: { readonly left: THREE.Vector3; readonly right: THREE.Vector3 } | null = null;
   /**
+   * While riding astride (a motorbike), where the soles rest, in world space, or null: the feet go onto these instead
+   * of the floor, flat, with the knees out round the tank.
+   */
+  pegs: { readonly left: THREE.Vector3; readonly right: THREE.Vector3 } | null = null;
+  /** Astride, how far (radians) the body leans forward from the hips to the bars; the head stays up, looking ahead. */
+  leanOn = 0;
+  /**
    * The height of whatever is overhead at a point on the ground (a keke's roof), or null in the open. The body
    * ducks under it, just as far as it must, and straightens up again once out.
    */
@@ -987,6 +1067,8 @@ export class CharacterBody {
   private rightArm: LegBones | null = null;
   private leftHand: Hand | null = null;
   private rightHand: Hand | null = null;
+  /** The bones an astride rider leans with (low back, head): how the clip left them, and as last written. */
+  private leanBones: { bone: THREE.Object3D; base: THREE.Quaternion; written: THREE.Quaternion; share: number }[] = [];
   private readonly leftPlant: FootPlant = { planted: false, worldPos: new THREE.Vector3(), weight: 0 };
   private readonly rightPlant: FootPlant = { planted: false, worldPos: new THREE.Vector3(), weight: 0 };
 
@@ -1058,6 +1140,7 @@ export class CharacterBody {
     }
     this.moveActions.clear();
     this.moveWeights.clear();
+    this.borrowable.clear(); // lent again below if the bundle fits this model
     this.move = null;
     for (const [name, clip] of asset.moves ?? new Map<Move, THREE.AnimationClip>()) {
       const a = this.mixer.clipAction(clip);
@@ -1091,6 +1174,10 @@ export class CharacterBody {
     this.rightArm = arm('R', 'r');
     this.leftHand = handOf(model, 'L', 'l');
     this.rightHand = handOf(model, 'R', 'r');
+    this.leanBones = ([['Bip01 Spine', 'spine_01', 1], ['Bip01 Head', 'head', -HEAD_LEVEL]] as const).flatMap(([bip, mpfb, share]) => {
+      const b = bone(model, bip) ?? bone(model, mpfb);
+      return b ? [{ bone: b, base: new THREE.Quaternion(), written: new THREE.Quaternion(NaN), share }] : [];
+    });
     this.rig = duckRig(model);
     this.duck = 0;
     this.footLift.fill(0);
@@ -1115,6 +1202,22 @@ export class CharacterBody {
     this.gestures.clear();
     const first = this.gestureClips?.values().next().value;
     this.gestureFit = gestureRigFits(first?.userData.rig as Record<string, number[]> | undefined, mixer.getRoot() as THREE.Object3D);
+    // The moves this body borrows: drop the last set's (their actions too), then lend what the bundle has.
+    for (const name of this.borrowable.keys()) {
+      if (this.move?.name === name) this.move = null;
+      this.moveActions.get(name)?.stop();
+      this.moveActions.delete(name);
+      this.moveWeights.delete(name);
+    }
+    this.borrowable.clear();
+    if (!this.gestureFit || !this.gestureClips) return;
+    for (const [name, b] of Object.entries(BORROWED_MOVES) as [Move, NonNullable<(typeof BORROWED_MOVES)[Move]>][]) {
+      if (this.moveActions.has(name)) continue; // its own
+      const src = this.gestureClips.get(b.clip);
+      if (!src) continue;
+      const whole = b.from === undefined && b.to === undefined;
+      this.borrowable.set(name, whole ? src : cutClip(src, b.from ?? 0, Math.min(b.to ?? src.duration, src.duration), name));
+    }
   }
 
   /**
@@ -1125,7 +1228,7 @@ export class CharacterBody {
   playGesture(name: Gesture, opts: { hold?: boolean } = {}): boolean {
     const clip = this.gestureClips?.get(name);
     if (!clip || !this.mixer || !this.gestureFit) return false;
-    let carried = 1;
+    let carried = 0; // from nothing it fades in
     if (this.active) {
       const a = this.active;
       // A fade-out is already giving the body back: it must not block the next pose (getting out of a car asks for
@@ -1169,9 +1272,19 @@ export class CharacterBody {
     this.leftPlant.weight = this.rightPlant.weight = 0;
   }
 
-  /** Does this body's model carry the move? */
+  /** Can this body play the move: its model's own, or borrowed from the life bundle? */
   hasMove(name: Move): boolean {
-    return this.moveActions.has(name);
+    return this.moveActions.has(name) || this.borrowable.has(name);
+  }
+
+  /** Is the move borrowed (BORROWED_MOVES), not the model's own? The borrowed climb has a path of its own (jump.ts). */
+  borrowed(name: Move): boolean {
+    return this.borrowable.has(name);
+  }
+
+  /** How long the move's clip is (s), or null if this body can't play it. */
+  moveDuration(name: Move): number | null {
+    return (this.borrowable.get(name) ?? this.moveActions.get(name)?.getClip())?.duration ?? null;
   }
 
   /** The move playing now (not one easing out after it), or null. */
@@ -1195,7 +1308,14 @@ export class CharacterBody {
    * False if the model has no such move. A gesture playing is cut short.
    */
   playMove(name: Move, o: MoveOptions = {}): boolean {
-    const action = this.moveActions.get(name);
+    let action = this.moveActions.get(name);
+    const lend = this.borrowable.get(name);
+    if (!action && lend && this.mixer) {
+      action = this.mixer.clipAction(lend);
+      action.weight = 0;
+      this.moveActions.set(name, action);
+      this.moveWeights.set(name, 0);
+    }
     if (!action) return false;
     this.stopGesture();
     action.reset();
@@ -1318,7 +1438,8 @@ export class CharacterBody {
   private seatedReach(w: number): void {
     if (w <= 0.001 || !this.grips) this.letGo();
     if (w <= 0.001) return;
-    if (this.floorY !== null) {
+    if (this.pegs) this.astride(this.pegs, w);
+    else if (this.floorY !== null) {
       kneesForward(this.tilt);
       for (const leg of [this.leftLeg, this.rightLeg]) {
         if (!leg) continue;
@@ -1337,6 +1458,34 @@ export class CharacterBody {
       _gOut.negate();
       this.hold(this.rightArm, this.rightHand, this.grips.right, _gOut, w);
     }
+  }
+
+  /** Riding astride, `w` of the way: leant forward from the hips, the feet flat on the pegs, the knees round the tank. */
+  private astride(pegs: { readonly left: THREE.Vector3; readonly right: THREE.Vector3 }, w: number): void {
+    const legs = [this.leftLeg, this.rightLeg];
+    legs.forEach((leg, i) => leg?.foot.getWorldQuaternion(_footTurn[i])); // as the clip has it, flat on the ground
+    kneesForward(this.tilt);
+    _astrideFwd.copy(_kneeWay);
+    _astrideOut.subVectors(pegs.left, pegs.right).normalize();
+    for (const l of this.leanBones) {
+      // a clip that holds this bone still never writes it again: start from what it wrote, not from the last lean
+      if (l.bone.quaternion.equals(l.written)) l.bone.quaternion.copy(l.base);
+      l.base.copy(l.bone.quaternion);
+      turnInWorld(l.bone, _astrideOut, this.leanOn * l.share * w);
+      l.written.copy(l.bone.quaternion);
+    }
+    legs.forEach((leg, i) => {
+      if (!leg) return;
+      const peg = i === 0 ? pegs.left : pegs.right;
+      // the peg is under the arch: the ankle over it, a little behind
+      _footTarget.copy(peg).addScaledVector(_astrideFwd, -ASTRIDE.heel);
+      _footTarget.y += ANKLE;
+      _astrideKnee.copy(_astrideFwd).addScaledVector(_astrideOut, i === 0 ? ASTRIDE.knees : -ASTRIDE.knees);
+      solveTwoBoneIK(leg.thigh, leg.calf, leg.foot, _footTarget, w, this.tilt, _astrideKnee);
+      leg.foot.parent!.getWorldQuaternion(_duckP);
+      leg.foot.quaternion.copy(_duckP.invert().multiply(_footTurn[i]));
+      leg.foot.updateMatrixWorld(true);
+    });
   }
 
   /**
@@ -1489,10 +1638,18 @@ export class CharacterBody {
     this.root.updateMatrixWorld(true);
     this.swingHems(dt);
     if (gesturing || layer > 0.001 || this.airborne) {
-      // The baked clip decides where the feet and hands are; IK would pin them and spoil it.
+      // The baked clip decides where the feet and hands are; IK would pin them and spoil it. But a pose held at a wheel
+      // is one clip for every vehicle, and each has its wheel at its own height: there the hands go onto the real one.
       this.tilt.position.y = 0;
-      this.letGo();
+      if (this.active?.hold && this.seated && this.grips && layer <= 0.001 && !this.airborne) {
+        this.reach = Math.min(1, this.reach + dt / GESTURE_FADE);
+        this.seatedReach(s * this.reach);
+      } else {
+        this.reach = 0;
+        this.letGo();
+      }
     } else {
+      this.reach = 1;
       this.shapeLegs(dt, s);
       this.seatedReach(s);
       if (this.leftLeg && this.rightLeg && !this.seated && !this.scripted) {

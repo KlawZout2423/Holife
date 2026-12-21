@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { createGLTFLoader } from '../src/assets/gltfLoader.ts';
 import {
   CharacterBody, GESTURE_FADE, GESTURE_ORDER, GESTURE_YIELD, STRIDE, VEHICLE_GESTURE_ORDER, gestureRigFits,
   startAtZero, trimGestureTracks, type CharacterAsset, type Gesture,
@@ -56,7 +56,7 @@ test('the real bundle, trimmed: one pelvis track and the rotations per clip, and
   const load = async (path: string) => {
     const buf = readFileSync(new URL(path, import.meta.url));
     const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer;
-    return new Promise<{ animations: THREE.AnimationClip[] }>((ok, fail) => new GLTFLoader().parse(ab, '', ok, fail));
+    return new Promise<{ animations: THREE.AnimationClip[] }>((ok, fail) => createGLTFLoader().parse(ab, '', ok, fail));
   };
   const bundle = await load('../public/models/anim/mixamo-extra.glb');
   const shifted = new Set<ArrayLike<number>>();
@@ -78,7 +78,7 @@ test('the 27–28 vehicle bundle: six named clips, the right lengths, and the sa
   const load = async (path: string) => {
     const buf = readFileSync(new URL(path, import.meta.url));
     const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer;
-    return new Promise<{ animations: THREE.AnimationClip[] }>((ok, fail) => new GLTFLoader().parse(ab, '', ok, fail));
+    return new Promise<{ animations: THREE.AnimationClip[] }>((ok, fail) => createGLTFLoader().parse(ab, '', ok, fail));
   };
   const bundle = await load('../public/models/anim/mixamo-drive.glb');
   assert.deepEqual(bundle.animations.map((c) => c.name).sort(), [...VEHICLE_GESTURE_ORDER].sort());

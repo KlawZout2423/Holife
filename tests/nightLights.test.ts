@@ -24,7 +24,9 @@ test('every lamp hangs where a lamp would: over the ground, under the sky, its p
   for (const l of world.lights.lamps) {
     const g = world.ground(l.x, l.z);
     const low = l.kind === 'globe' ? 0.9 : 1.8; // paving.ts: globes on knee-to-waist-high posts by the walks
-    assert.ok(l.y - g > low && l.y - g < 9.5, `${l.kind} lamp at ${l.y.toFixed(2)} m`);
+    // nogora.ts LAMP_TOP: the hostel road's grey lamp posts measure 11.3 m in the photos, against a Jeep 1.87 m wide.
+    const high = l.kind === 'street' ? 12 : 9.5;
+    assert.ok(l.y - g > low && l.y - g < high, `${l.kind} lamp at ${l.y.toFixed(2)} m`);
     assert.ok(Math.hypot(l.px - l.x, l.pz - l.z) < 2, `${l.kind}: its pool falls by it`);
     assert.ok(l.on > 0.2 && l.on < 1, `${l.kind} comes on at darkness ${l.on}`);
   }

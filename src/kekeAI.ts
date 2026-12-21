@@ -53,8 +53,14 @@ export interface AIKeke {
   road: AIRoad;
 }
 
-function newRoad(): AIRoad {
+export function newRoad(): AIRoad {
   return { target: null, route: null, job: null, along: 0, best: Infinity, noGain: 0, pinned: 0, backing: 0, backLeft: 0, backSteer: 0, tries: 0, way: null, wayFor: 0, detourCool: 0, waiting: 0, lost: false };
+}
+
+/** Drives a keke towards `target` along roads when `solid` is provided, else obstacle-avoiding straight steer. */
+export function driveToTarget(road: AIRoad, input: KekeAIInput, target: Pt, reach: number): DriveControls {
+  if (input.solid) return drive(road, input, target, reach);
+  return avoidObstacles(input, controlsTo(input, target, reach));
 }
 
 export function newAIKeke(): AIKeke {

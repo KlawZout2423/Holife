@@ -1,10 +1,16 @@
-import { defineConfig, type Plugin } from 'vite';
+import { defineConfig, loadEnv, type Plugin } from 'vite';
 import { createMultiplayerServer } from './server/server.ts';
+import { handleNpcReplyRequest } from './server/ai.ts';
 
 function multiplayerPlugin(): Plugin {
   return {
     name: 'holife-multiplayer',
     configureServer(server) {
+      const env = loadEnv(server.config.mode, process.cwd(), '');
+      if (env.RADOXAI_API_KEY && !process.env.RADOXAI_API_KEY) process.env.RADOXAI_API_KEY = env.RADOXAI_API_KEY;
+      if (env.RADOXAI_BASE_URL && !process.env.RADOXAI_BASE_URL) process.env.RADOXAI_BASE_URL = env.RADOXAI_BASE_URL;
+      if (env.RADOXAI_MODEL && !process.env.RADOXAI_MODEL) process.env.RADOXAI_MODEL = env.RADOXAI_MODEL;
+      server.middlewares.use('/api/npc-reply', handleNpcReplyRequest);
       const http = server.httpServer;
       if (http) {
         console.log('[HoLife] Attached WebSocket multiplayer server to Vite HTTP server on /ws');

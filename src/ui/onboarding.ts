@@ -16,6 +16,7 @@ body.ho-onb-busy #ho-talk-prompt, body.ho-onb-busy .ho-toasts, body.ho-onb-busy 
 body.ho-onb-busy #ho-stall, body.ho-onb-busy #ho-robbery { visibility: hidden !important; }
 #ho-onb { position: fixed; inset: 0; z-index: 150; font: 15px/1.45 system-ui, -apple-system, sans-serif; color: #fff;
   pointer-events: none; }
+body:has(#ho-loading:not(.leaving)) #ho-onb { visibility: hidden; }
 #ho-onb > * { pointer-events: auto; }
 #ho-onb button { font: inherit; color: inherit; cursor: pointer; border: 0; }
 #ho-onb .shade { position: absolute; inset: 0; pointer-events: none;
@@ -31,7 +32,6 @@ body.ho-onb-busy #ho-stall, body.ho-onb-busy #ho-robbery { visibility: hidden !i
 #ho-onb .big.alt { background: rgba(255, 255, 255, .12); color: #fff !important; box-shadow: none; border: 1px solid rgba(255, 255, 255, .22); }
 #ho-onb .big:hover { transform: translateY(-1px); filter: brightness(1.06); }
 #ho-onb .big:disabled { opacity: .45; cursor: default; transform: none; }
-#ho-onb .keyhint { margin-top: 14px; font-size: 12px; color: rgba(255, 255, 255, .5); }
 
 #ho-onb .panel { position: absolute; top: 12px; right: 12px; bottom: 12px; width: min(380px, calc(100vw - 24px));
   overflow-y: auto; box-sizing: border-box; padding: 20px; border-radius: 18px; background: rgba(10, 14, 22, .86);
@@ -71,7 +71,6 @@ body.ho-touch #ho-onb .tap-way { display: inline; }
   #ho-onb .shade { background: linear-gradient(0deg, rgba(6, 10, 18, .85) 0%, rgba(6, 10, 18, .4) 45%, rgba(6, 10, 18, 0) 75%); }
   #ho-onb .title, #ho-onb .welcome { left: 16px; right: 16px; bottom: 16px; width: auto; }
   #ho-onb .panel { top: auto; left: 8px; right: 8px; bottom: 8px; width: auto; max-height: 56vh; padding: 16px; }
-  #ho-onb .keyhint { display: none; }
 }
 @media (max-height: 460px) {
   #ho-onb .panel { top: 8px; bottom: 8px; left: auto; right: 8px; width: min(340px, 56vw); max-height: none; }
@@ -171,6 +170,8 @@ export class OnboardingView {
   private enter(fn: () => void): void {
     this.onKey = (e) => {
       if (e.key !== 'Enter' || (e.target as HTMLElement)?.tagName === 'INPUT') return;
+      const loading = document.getElementById('ho-loading');
+      if (loading && !loading.classList.contains('leaving')) return;
       e.preventDefault();
       e.stopImmediatePropagation(); // not the chat box, which also opens on Enter
       fn();
@@ -180,7 +181,7 @@ export class OnboardingView {
 
   title(choices: readonly TitleChoice[], played: string | null, pick: (c: TitleChoice) => void): void {
     this.clear();
-    const box = el('div', 'title', `<h1>Ho <span>Life</span></h1><div class="tag">Student life at Ho Technical University, Ghana</div>`);
+    const box = el('div', 'title', `<h1>Ho <span>we dey</span></h1><div class="tag">Student life at Ho Technical University, Ghana</div>`);
     const label: Record<TitleChoice, string> = {
       start: 'Start',
       continue: `Continue${played ? `<small>${esc(played)} played</small>` : ''}`,
@@ -191,7 +192,6 @@ export class OnboardingView {
       b.addEventListener('click', () => pick(c));
       box.appendChild(b);
     });
-    box.appendChild(el('div', 'keyhint', `<kbd>Enter</kbd> ${choices[0] === 'continue' ? 'continue' : 'start'}`));
     this.root.append(el('div', 'shade'), box);
     this.enter(() => pick(choices[0]));
   }

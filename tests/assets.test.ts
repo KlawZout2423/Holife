@@ -14,9 +14,10 @@ import { DETAILS_URL } from '../src/scene/downloadedDetails.ts';
 import { NOV29_URL } from '../src/scene/nov29Decor.ts';
 import { SCOPED_ENVIRONMENTS } from '../src/scene/scopedEnvironments.ts';
 import { SKY_PHOTO } from '../src/scene/sky.ts';
-import { TERRAIN } from '../src/scene/terrainData.ts';
+import { TERRAIN, TOWN_PHOTO } from '../src/scene/terrainData.ts';
 import { CHARACTER_URL, GESTURE_URL, VEHICLE_GESTURE_URL } from '../src/character.ts';
 import { CROWD_MODELS } from '../src/crowdView.ts';
+import { ANIMALS } from '../src/animals.ts';
 import { AVATAR_OPTIONS } from '../src/network/identity.ts';
 
 const pub = (path: string) => new URL(`../public/${path}`, import.meta.url);
@@ -34,14 +35,17 @@ test('every texture, sky, land and model file the code names is in public/', () 
     ...Object.values(SCOPED_ENVIRONMENTS),
     'textures/openings/atlas.jpg',
     SKY_PHOTO.url,
+    SKY_PHOTO.envUrl,
     TERRAIN.heights,
     TERRAIN.satellite,
+    TOWN_PHOTO.url,
     'models/props.glb',
-    'models/props-atlas.png',
+    'models/props-atlas.webp',
     'models/r8.glb',
     'models/gt500.glb',
     'models/bus.glb',
     'models/motorbike.glb',
+    ...Object.values(ANIMALS).map((a) => a.url),
     DETAILS_URL,
     NOV29_URL,
     CHARACTER_URL,
@@ -80,6 +84,24 @@ test('props.glb has a mesh for every prop the game places, and nothing it does n
   for (const n of names) assert.ok(wanted.has(n), `props.glb ships ${n}, which nothing places`);
 });
 
+test('each prop is the size the game fills boxes with', () => {
+  const glb = readFileSync(pub('models/props.glb'));
+  const json = JSON.parse(glb.toString('utf8', 20, 20 + glb.readUInt32LE(12))) as {
+    nodes: { name: string; mesh?: number }[];
+    meshes: { primitives: { attributes: Record<string, number> }[] }[];
+    accessors: { min?: number[]; max?: number[] }[];
+  };
+  for (const [name, def] of Object.entries(PROP_MODELS)) {
+    const node = json.nodes.find((n) => n.name === def.mesh)!;
+    assert.ok(node, `props.glb has no ${def.mesh}`);
+    const box = json.accessors[json.meshes[node.mesh!].primitives[0].attributes.POSITION];
+    for (const k of [0, 1, 2]) {
+      const real = box.max![k] - box.min![k];
+      assert.ok(Math.abs(real - def.size[k]) < 0.02 + def.size[k] * 0.03, `${name}: ${'xyz'[k]} is ${real.toFixed(3)}, the list says ${def.size[k]}`);
+    }
+  }
+});
+
 test('window and door pictures map inside their own atlas cells', () => {
   for (const kind of Object.keys(OPENING_CELLS) as (keyof typeof OPENING_CELLS)[]) {
     const uv = openingUv(kind);
@@ -114,7 +136,7 @@ scene.traverse((o) => {
 
 test('the street has its real props: chairs, gallons, pots, gas, crates, stools, produce', () => {
   const count = (n: PropName) => streetPlaced.filter((x) => x.name === n).length;
-  for (const n of ['chair', 'gallon', 'pot', 'gas', 'crate', 'stool', 'onion'] as PropName[]) assert.ok(count(n) > 0, `no ${n} in the street`);
+  for (const n of ['chair', 'gallon', 'pot', 'gas', 'crate', 'stool', 'onion', 'table', 'bench', 'counter', 'freezer', 'speaker', 'provisions', 'carton', 'drumStove'] as PropName[]) assert.ok(count(n) > 0, `no ${n} in the street`);
   for (const { name, p } of streetPlaced) {
     assert.ok(Number.isFinite(p.x) && Number.isFinite(p.z), `${name} at a bad place`);
     assert.ok((p.y ?? 0) >= 0 && (p.y ?? 0) < 3, `${name} at height ${p.y}`);
@@ -143,8 +165,12 @@ test('every plastic chair is a place to sit, at the same spot', () => {
 
 test('stools are as high as their seats, and produce sits on the tables, not the ground', () => {
   const stoolTop = PROP_MODELS.stool.size[1];
-  for (const { p } of placed.filter((x) => x.name === 'stool')) {
-    assert.ok(world.seats.some((s) => Math.hypot(s.x - p.x, s.z - p.z) < 0.05 && Math.abs(s.y - stoolTop) < 1e-6), `stool at (${p.x}, ${p.z})`);
+  const stools = placed.filter((x) => x.name === 'stool');
+  // a stool with things on it is a table, like the one by the bed at Ho Living; every bare one is for sitting on
+  const bare = stools.filter(({ p }) => !placed.some((x) => x.name !== 'stool' && Math.hypot(x.p.x - p.x, x.p.z - p.z) < 0.2 && Math.abs((x.p.y ?? 0) - (p.y ?? 0) - stoolTop) < 0.02));
+  assert.ok(bare.length > 0 && stools.length - bare.length <= 1, `${stools.length - bare.length} of ${stools.length} stools have things on them`);
+  for (const { p } of bare) {
+    assert.ok(world.seats.some((s) => Math.hypot(s.x - p.x, s.z - p.z) < 0.05 && Math.abs(s.y - (p.y ?? 0) - stoolTop) < 1e-6), `stool at (${p.x}, ${p.z})`);
   }
   for (const { name, p } of placed.filter((x) => ['onion', 'sweetPotato', 'citrus', 'avocado'].includes(x.name))) {
     assert.ok((p.y ?? 0) > 0.7, `${name} on the ground at (${p.x}, ${p.z})`);

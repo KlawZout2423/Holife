@@ -13,6 +13,12 @@ materials; build_props.py gives every colour a swatch in the props atlas.
              (the game tints some red)
   garden_egg the Ghanaian garden egg: a small cream-and-green egg-shaped aubergine, 6 cm, with a green cap
   yam        a puna yam tuber, 42 cm long, rough brown, thicker at one end
+  chest_freezer  the white chest freezer at the back of every drinking spot: 1.0 x 0.65 x 0.9 m, a lid with its grey
+             seal and handle, a red band, the motor's grille and a lamp, on feet. [guess] sizes from the common 250 l kind
+  speaker    a floor loudspeaker as spots play highlife through: 40 x 40 x 100 cm, two cones, a horn, corner caps
+  bed        a double bed, 1.5 x 2.05 m: wooden headboard and foot, mattress, a cloth folded over the end, two pillows
+  wardrobe   a three-door wardrobe, 1.3 x 0.6 x 2.0 m, with a mirror on the middle door, handles, plinth and cornice
+  monitor    a 22 inch office screen on its stand
 """
 import math, random
 
@@ -190,6 +196,103 @@ def yam():
     return ob
 
 
+def rounded(name, size, loc, mat, r=0.02, seg=2):
+    o = box(name, size, loc, mat)
+    m = o.modifiers.new('bevel', 'BEVEL')
+    m.width, m.segments, m.limit_method = r, seg, 'NONE'
+    bpy.context.view_layer.objects.active = o
+    bpy.ops.object.modifier_apply(modifier=m.name)
+    for p in o.data.polygons:
+        p.use_smooth = len(p.vertices) < 4 or min((o.data.vertices[a].co - o.data.vertices[b].co).length for a, b in p.edge_keys) < r * 1.5
+    return o
+
+
+def disc(name, r, depth, loc, mat, segments=20, inner=None):
+    """A round piece facing the front (-y), `loc` the middle of its back."""
+    o = revolve(name, inner or [(r, 0.0), (r, depth), (r * 0.94, depth)], segments, mat)
+    o.rotation_euler = (math.pi / 2, 0, 0)
+    o.location = loc
+    bpy.context.view_layer.objects.active = o
+    bpy.ops.object.select_all(action='DESELECT')
+    o.select_set(True)
+    bpy.ops.object.transform_apply(location=True, rotation=True)
+    return o
+
+
+def chest_freezer():
+    white, grey, red = material('freezer white', 0xe9ebea), material('freezer seal', 0x6f7478), material('freezer red', 0xb3261e)
+    dark, steel = material('freezer grille', 0x2c2f31), material('freezer handle', 0xb9bdc0)
+    green = material('freezer lamp', 0x3fae4a)
+    parts = [rounded('tub', (1.0, 0.63, 0.76), (0, 0.01, 0.43), white, 0.025),
+             box('seal', (0.975, 0.6, 0.02), (0, 0.01, 0.818), grey),
+             rounded('lid', (1.0, 0.65, 0.075), (0, 0, 0.8625), white, 0.028),
+             box('band', (0.985, 0.004, 0.09), (0, -0.3065, 0.66), red),
+             box('grille', (0.22, 0.004, 0.15), (0.33, -0.3065, 0.17), dark),
+             rounded('handle', (0.24, 0.035, 0.03), (0, -0.33, 0.85), steel, 0.008, 1),
+             box('lamp', (0.03, 0.005, 0.012), (0.33, -0.3065, 0.275), green)]
+    parts += [box(f'slat {k}', (0.2, 0.008, 0.008), (0.33, -0.3095, 0.115 + k * 0.027), grey) for k in range(5)]
+    parts += [box(f'foot {x} {y}', (0.05, 0.05, 0.06), (x, y, 0.03), dark) for x in (-0.44, 0.44) for y in (-0.24, 0.26)]
+    return join('chest_freezer', parts)
+
+
+def speaker():
+    case, ring = material('speaker case', 0x1d1c1b), material('speaker ring', 0x8d9092)
+    cone, cap, steel = material('speaker cone', 0x2f2d2b), material('speaker cap', 0x55524e), material('speaker corner', 0x9a9c9d)
+    parts = [rounded('case', (0.4, 0.38, 1.0), (0, 0.01, 0.5), case, 0.012, 1)]
+    for z, r in ((0.27, 0.165), (0.63, 0.145)):
+        parts.append(disc('ring', r, 0.012, (0, -0.18, z), ring, 20, [(r, 0.0), (r, 0.012), (r * 0.9, 0.012), (r * 0.9, 0.002)]))
+        parts.append(disc('cone', r * 0.9, 0.0, (0, -0.1795, z), cone, 20, [(r * 0.9, 0.009), (r * 0.5, 0.001)]))
+        parts.append(disc('cap', r * 0.33, 0.0, (0, -0.1795, z), cap, 12, [(r * 0.33, 0.001), (r * 0.25, 0.012), (r * 0.1, 0.017)]))
+    parts.append(box('horn', (0.26, 0.012, 0.1), (0, -0.184, 0.87), cone))
+    parts.append(box('horn mouth', (0.16, 0.008, 0.045), (0, -0.192, 0.87), ring))
+    parts += [box(f'corner {x} {z}', (0.05, 0.05, 0.05), (x, -0.158, z), steel) for x in (-0.178, 0.178) for z in (0.022, 0.978)]
+    parts += [box(f'grip {x}', (0.008, 0.13, 0.04), (x, 0.01, 0.72), steel) for x in (-0.2, 0.2)]
+    return join('speaker', parts)
+
+
+def bed():
+    wood, dark = material('bed wood', 0x6f4526), material('bed wood dark', 0x54331b)
+    sheet, cloth, stripe = material('bed sheet', 0xe6e0d2), material('bed cloth', 0x2f5d8a), material('bed stripe', 0xd9a441)
+    pillow = material('pillow', 0xf1ede4)
+    # head at the back (+y), foot at the front (-y)
+    parts = [rounded('headboard', (1.5, 0.06, 0.82), (0, 0.995, 0.59), wood, 0.02, 2),
+             box('head rail', (1.5, 0.075, 0.05), (0, 0.985, 0.985), dark),
+             rounded('footboard', (1.5, 0.05, 0.42), (0, -1.0, 0.25), wood, 0.015, 1)]
+    parts += [box(f'panel {k}', (0.44, 0.012, 0.34), (-0.48 + 0.48 * k, 0.962, 0.74), dark) for k in range(3)]
+    parts += [box(f'side {x}', (0.035, 1.95, 0.16), (x, 0, 0.27), wood) for x in (-0.725, 0.725)]
+    parts += [box(f'post {x} {y}', (0.07, 0.07, h), (x, y, h / 2), dark) for x in (-0.715, 0.715) for y, h in ((0.985, 1.0), (-0.99, 0.5))]
+    parts += [rounded('mattress', (1.4, 1.9, 0.2), (0, 0.0, 0.4), sheet, 0.05, 3),
+              rounded('cloth', (1.43, 1.0, 0.2), (0, -0.46, 0.408), cloth, 0.05, 3)]
+    parts += [box(f'stripe {k}', (1.3, 0.05, 0.004), (0, -0.2 - k * 0.25, 0.509), stripe) for k in range(3)]
+    for x in (-0.35, 0.35):
+        p = rounded('pillow', (0.6, 0.38, 0.13), (x, 0.72, 0.555), pillow, 0.06, 3)
+        parts.append(p)
+    return join('bed', parts)
+
+
+def wardrobe():
+    wood, panel, dark = material('wardrobe wood', 0x7b4d2a), material('wardrobe panel', 0x8c5a33), material('wardrobe dark', 0x4a2c17)
+    glass, brass = material('wardrobe mirror', 0x9fb2bb), material('wardrobe brass', 0xc09a48)
+    parts = [box('carcase', (1.26, 0.55, 1.86), (0, 0.01, 1.0), wood), box('plinth', (1.22, 0.53, 0.08), (0, 0.01, 0.04), dark),
+             rounded('cornice', (1.3, 0.6, 0.07), (0, 0, 1.965), dark, 0.015, 1)]
+    for k in range(3):
+        x = (k - 1) * 0.415
+        parts.append(rounded(f'door {k}', (0.4, 0.022, 1.78), (x, -0.275, 1.0), wood, 0.006, 1))
+        if k == 1:
+            parts.append(box('mirror', (0.3, 0.006, 1.4), (x, -0.288, 1.05), glass))
+        else:
+            parts += [box(f'panel {k} {z}', (0.28, 0.01, h), (x, -0.288, z), panel) for z, h in ((0.55, 0.72), (1.4, 0.8))]
+        parts.append(box(f'handle {k}', (0.014, 0.025, 0.12), (x + (0.165 if k < 1 else -0.165), -0.298, 1.0), brass))
+    return join('wardrobe', parts)
+
+
+def monitor():
+    case, glass, stand = material('monitor case', 0x1b1c1e), material('monitor screen', 0x23303f), material('monitor stand', 0x2b2d30)
+    parts = [rounded('case', (0.5, 0.035, 0.31), (0, 0, 0.265), case, 0.006, 1), box('screen', (0.475, 0.003, 0.268), (0, -0.0185, 0.272), glass),
+             box('neck', (0.05, 0.03, 0.14), (0, 0.025, 0.08), stand), rounded('foot', (0.24, 0.18, 0.015), (0, 0, 0.0075), stand, 0.005, 1)]
+    return join('monitor', parts)
+
+
 MADE = [
     ('coal_pot', coal_pot),
     ('polytank', polytank),
@@ -197,4 +300,9 @@ MADE = [
     ('pepper', pepper),
     ('garden_egg', garden_egg),
     ('yam', yam),
+    ('chest_freezer', chest_freezer),
+    ('speaker', speaker),
+    ('bed', bed),
+    ('wardrobe', wardrobe),
+    ('monitor', monitor),
 ]

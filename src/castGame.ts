@@ -11,6 +11,7 @@ import { CROWD_MODELS } from './crowdView.ts';
 import type { FaresGame } from './faresGame.ts';
 import { lifeVenues } from './lifeGame.ts';
 import { timetable, type Friend, type Place, type Venue } from './life.ts';
+import { askNpcReply } from './network/ai.ts';
 import { isTyping } from './network/identity.ts';
 import { boardingOf, taken, type Seat } from './seating.ts';
 import { browserStorage } from './settings.ts';
@@ -103,6 +104,11 @@ export function createCast(opts: {
   seed?: number;
   /** Talking is off while this says so (the welcome, the chat box). */
   blocked?: () => boolean;
+  /** Live world context (dumsor, time, player state) passed to AI NPCs. */
+  aiContext?: () => string;
+  /** Optional street item the player can share from their bag for +1 trust (once per CAST.chatEvery hours). */
+  giftOffer?: () => { id: string; label: string } | null;
+  onGiftGiven?: (id: string, personName: string) => boolean;
 }): CastGame | null {
   const { scene, world, crowd, fares } = opts;
   if (!crowd) return null;
@@ -118,6 +124,9 @@ export function createCast(opts: {
   let hoursNow = 0;
   const me = { x: 0, z: 0 };
   let talking: { id: string } | null = null;
+  let askAbort: AbortController | null = null;
+  const aiHistory = new Map<string, { role: 'user' | 'assistant'; content: string }[]>();
+  const lastGiftHour = new Map<string, number>();
   let near: string | null = null;
   /** Seconds to the next look at where everybody should be (four times a second is plenty). */
   let tick = 0;
@@ -274,8 +283,15 @@ export function createCast(opts: {
     return `${cast.stage(id).status} · ${act.doing}`;
   };
 
-  const show = (id: string, said?: { you?: string; reply?: string; note?: string }) => {
+  const GIFT_PREFIX = 'gift:';
+  const canGiftTo = (id: string) => hoursNow - (lastGiftHour.get(id) ?? -Infinity) >= 10;
+  const show = (id: string, said?: { you?: string; reply?: string; note?: string; busy?: boolean }) => {
     const v = cast.talk(id, activity(id));
+    const options = v.options.map((o) => ({ id: o.id, label: o.label, cost: o.cost ? cedis(o.cost) : undefined }));
+    const gift = canGiftTo(id) ? opts.giftOffer?.() : null;
+    if (gift && options.length > 0) {
+      options.splice(options.length - 1, 0, { id: `${GIFT_PREFIX}${gift.id}`, label: `Share ${gift.label} from bag`, cost: 'Gift ❤️' });
+    }
     view.show({
       name: v.full,
       sub: sub(id),
@@ -283,7 +299,8 @@ export function createCast(opts: {
       line: said?.reply !== undefined ? said.reply : v.line,
       you: said?.you,
       note: said?.note,
-      options: v.options.map((o) => ({ id: o.id, label: o.label, cost: o.cost ? cedis(o.cost) : undefined })),
+      busy: said?.busy,
+      options,
     });
   };
 
@@ -304,6 +321,8 @@ export function createCast(opts: {
   };
 
   const endTalk = () => {
+    askAbort?.abort();
+    askAbort = null;
     talking = null;
     view.close();
   };
@@ -321,6 +340,23 @@ export function createCast(opts: {
   const pick = (option: string) => {
     if (!talking) return;
     const id = talking.id;
+    if (option.startsWith(GIFT_PREFIX)) {
+      const itemId = option.slice(GIFT_PREFIX.length);
+      const person = personById(id);
+      const giftLabel = opts.giftOffer?.()?.id === itemId ? opts.giftOffer()!.label : itemId;
+      if (person && canGiftTo(id) && (opts.onGiftGiven?.(itemId, person.name) ?? false)) {
+        lastGiftHour.set(id, hoursNow);
+        cast.addTrust(id, 1);
+        const hist = aiHistory.get(id) ?? [];
+        const giftReply = `Ei, for me?! Chale, thank you so much! God bless you 🙏`;
+        aiHistory.set(id, [...hist, { role: 'user' as const, content: `Here, take this ${giftLabel}.` }, { role: 'assistant' as const, content: giftReply }].slice(-4));
+        toast(`❤️ ${person.name} appreciated your ${giftLabel}! (+1 trust)`, 'friend');
+        show(id, { you: `Shared ${giftLabel}`, reply: giftReply });
+      } else {
+        show(id, { note: 'No longer in your bag or already shared with them recently.' });
+      }
+      return;
+    }
     const label = cast.talk(id, activity(id)).options.find((o) => o.id === option)?.label;
     const r = cast.choose(id, option, activity(id), fares?.wallet ?? { spend: () => false });
     onEvents(r.events);
@@ -332,8 +368,52 @@ export function createCast(opts: {
     show(id, { you: option === 'chat' ? undefined : label, reply: r.reply, note: r.note });
   };
 
+  const ask = (text: string) => {
+    if (!talking) return;
+    const id = talking.id;
+    const person = personById(id);
+    if (!person) return;
+    askAbort?.abort();
+    const controller = new AbortController();
+    askAbort = controller;
+    const act = activity(id);
+    const stage = cast.stage(id);
+    const history = aiHistory.get(id) ?? [];
+    show(id, { you: text, reply: '…', busy: true });
+    void askNpcReply(
+      {
+        npcId: id,
+        npcName: person.full,
+        npcAbout: person.about,
+        npcStatus: stage.status,
+        place: act.place,
+        doing: act.doing,
+        trust: cast.trust(id),
+        worldContext: opts.aiContext?.(),
+        message: text,
+        history,
+      },
+      controller.signal,
+    ).then((outcome) => {
+      if (controller.signal.aborted || talking?.id !== id) return;
+      if (outcome.reply) {
+        const nextHistory = [...history, { role: 'user' as const, content: text }, { role: 'assistant' as const, content: outcome.reply }].slice(-4);
+        aiHistory.set(id, nextHistory);
+        show(id, { you: text, reply: outcome.reply });
+      } else {
+        const fallback = cast.talk(id, act).line;
+        const note =
+          outcome.reason === 'unconfigured'
+            ? 'Live AI reply unavailable (set RADOXAI_API_KEY on server).'
+            : 'Live AI reply offline — showing local dialogue.';
+        show(id, { you: text, reply: fallback, note });
+      }
+    });
+  };
+
   view.onTalk = () => (talking ? endTalk() : near && startTalk(near));
   view.onPick = pick;
+  view.onAsk = ask;
   // In the capture phase, so the number keys answer here and don't also wave (ui/social.ts emotes).
   window.addEventListener(
     'keydown',

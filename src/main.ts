@@ -1,8 +1,13 @@
 import * as THREE from 'three';
 import { buildWorld } from './world.ts';
 import { addDaylight } from './scene/sky.ts';
+import { Exposure, setLook } from './scene/look.ts';
+import { PeopleShadows, SunShadows } from './scene/sunShadows.ts';
+import { loadHills, rise, setHills } from './scene/hills.ts';
+import { fitToHills } from './scene/hillFit.ts';
+import { raiseGround } from './scene/hillShader.ts';
 import { DayClock, dayNightToggle, formatTime, parseTime } from './scene/dayclock.ts';
-import { createPlayer, PlayerController, PLAYER_RADIUS, type WalkDirection } from './player.ts';
+import { createPlayer, PlayerController, PLAYER_RADIUS, showPlayerPlaceholder, type WalkDirection } from './player.ts';
 import type { MoveIntent } from './locomotion.ts';
 import { overlapsAny } from './collision.ts';
 import { steer } from './autopilot.ts';
@@ -21,15 +26,19 @@ import { CAR_SPECS } from './scene/vehicleSpecs.ts';
 import { boardingOf, vehicleExitRoom, vehicleRoom, type Carrier } from './seating.ts';
 import { logDeviceInfo, updateHud } from './hud.ts';
 import { GrassField } from './scene/grass.ts';
+import { GroundClutterField } from './scene/groundClutter.ts';
 import { windTime } from './scene/nature.ts';
 import { Crowd, crowdWorld } from './crowd.ts';
 import { CrowdView, CROWD_MODELS } from './crowdView.ts';
+import { Animals, animalWorld } from './animals.ts';
+import { AnimalsView } from './animalsView.ts';
 import { allRoads } from './scene/grounds.ts';
 import { NetworkClient } from './network/client.ts';
 import { remoteFeet } from './network/remotePlayer.ts';
 import type { GaitType } from './network/protocol.ts';
-import { getProfile, setupProfileUI, AVATAR_OPTIONS } from './network/identity.ts';
+import { getProfile, setupProfileUI, AVATAR_OPTIONS, isTyping } from './network/identity.ts';
 import { createLoadingScreen } from './ui/loading.ts';
+import { warmShaders } from './scene/shaderWarmup.ts';
 import { startPhoneLayout } from './ui/phoneLayout.ts';
 import { initTouch } from './ui/touch.ts';
 import { createChatUI } from './ui/chat.ts';
@@ -49,6 +58,11 @@ import { createLife } from './lifeGame.ts';
 import { createBusLine } from './busLineGame.ts';
 import { createRobbery } from './robberyGame.ts';
 import { createTrade } from './tradeGame.ts';
+import { GhanaLife, lampPowerAt } from './ghanaLife.ts';
+import { PassengerRide } from './passengerRide.ts';
+import { RidePickerView } from './ui/ridePicker.ts';
+import { createNpcLifeGame } from './npcLifeGame.ts';
+import { createInteriorUseGame } from './interiorUseGame.ts';
 import { createRoutineGame, type RoutinePlan } from './routineGame.ts';
 import { StaffCars } from './scene/staffCars.ts';
 import { createOnboarding, type Onboarding } from './onboardingGame.ts';
@@ -56,9 +70,13 @@ import { createFirstDay, type FirstDayGame } from './firstDayGame.ts';
 import { createHousingGame, type HousingGame } from './housingGame.ts';
 import { currentLifestyle } from './lifestyle.ts';
 import { hoZoneName } from './ui/phone.ts';
-import { getSettings, onSettings, qualityProfile } from './settings.ts';
+import { browserStorage, getSettings, onSettings, qualityProfile } from './settings.ts';
+import { configureRendererForLoaders } from './assets/gltfLoader.ts';
 
 const params = new URLSearchParams(window.location.search);
+// The real hills under the town (scene/hills.ts), on their way while everything else gets ready. /?flat leaves them out,
+// to see or measure the level town.
+const hillsComing = params.has('flat') ? null : loadHills();
 // /?autowalk   the character walks a fixed route by itself: from Nogora road through the gate, round the
 //              campus and back. Same every time, so FPS can be compared between laptops, and it checks
 //              every frame that the player never ends up inside anything.
@@ -109,12 +127,11 @@ const QUALITY = qualityProfile(getSettings().quality, window.devicePixelRatio);
 const FIXED_DPR = Number(params.get('dpr')) || 0;
 const AA = params.has('aa') || (!params.has('noaa') && QUALITY.antialias);
 const renderer = new THREE.WebGLRenderer({ antialias: AA, powerPreference: 'high-performance' });
+configureRendererForLoaders(renderer);
 renderer.setPixelRatio(FIXED_DPR || QUALITY.pixelRatio);
 renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.shadowMap.enabled = false;
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
-const EXPOSURE = 1.05;
-renderer.toneMappingExposure = EXPOSURE;
+setLook(renderer); // how bright, how much colour (scene/look.ts)
+const exposure = new Exposure();
 document.body.appendChild(renderer.domElement);
 logDeviceInfo(renderer);
 // The FPS/draw-call readout: with ?debug, ?hud or ?perf, and on the fixed views (benchmarks); hidden otherwise.
@@ -125,11 +142,16 @@ if (hudEl) {
   if (!VIEW) hudEl.classList.add('ho-hud-game');
 }
 
-// Loading screen — shown immediately, cleared on the first rendered frame (or by the watchdog below).
-// The avatar keeps loading in the background: the capsule is playable until it swaps in.
+// The loading screen (ui/loading.ts; its markup is in index.html, so it was up before any of this arrived). It goes
+// once the first frame is drawn and your character is in (or has failed, and the capsule stands in), so the title
+// and the character setup never appear over a capsule dummy. The fixed views are screenshots: no screen for them.
 const loading = !VIEW ? createLoadingScreen() : null;
+if (VIEW) document.getElementById('ho-loading')?.remove();
+// The files the loaders have finished, of those asked for so far: the bar's last stretch, and the line over it.
+if (loading) THREE.DefaultLoadingManager.onProgress = (_url, loaded, total) => loading.files(loaded, total);
 const loadStart = performance.now();
 let firstFrame = false;
+let avatarReady = params.has('capsule'); // ?capsule: no character to wait for
 let loadingDone = false;
 function dismissLoading(): void {
   if (!loading || loadingDone) return;
@@ -137,21 +159,35 @@ function dismissLoading(): void {
   loading.dismiss();
 }
 function readyToDismiss(): void {
-  if (!firstFrame || performance.now() - loadStart < 400) return;
+  if (!firstFrame || !avatarReady || performance.now() - loadStart < 400) return;
   dismissLoading();
 }
-if (loading) setTimeout(dismissLoading, 8000); // a hung model request must never trap the player here
-loading?.setStatus('Building campus…');
-loading?.setProgress(0.1);
+loading?.stage('ground'); // the hills' heights, on their way since the top of this file
 
 const scene = new THREE.Scene();
 // The real sky photo and the real sun over Ho at one moment (scene/sky.ts); world.ts adds the haze and the land.
 const daylight = addDaylight(scene);
+// The sun's shadows (scene/sunShadows.ts): on high quality. /?noshadows leaves them out, to compare.
+const sunShadows = QUALITY.shadows && !params.has('noshadows') ? new SunShadows(renderer, scene, daylight.sun) : null;
+const peopleShadows = VIEW ? null : new PeopleShadows(scene);
 
 // the land round Ho, Nogora road, the HTU gate, the campus, the town
+// The game is level; the hills are added as it is drawn. Set before the land is built (terrain.ts meets their edge).
+const hills = await hillsComing;
+setHills(hills);
+// Each long step of start-up gets its stretch of the loading screen's bar, drawn before the step begins.
+loading?.stage('town');
+await loading?.paint();
 const world = buildWorld(scene, daylight, { realLights: QUALITY.realLights });
-loading?.setStatus('Lighting Ho…');
-loading?.setProgress(0.45);
+if (hills) {
+  loading?.stage('hills');
+  await loading?.paint();
+  const fit = fitToHills(scene, hills);
+  raiseGround(scene, hills); // before anything is compiled or drawn
+  console.log(`[HoLife] hills: ${fit.ground} triangles of ground; ${fit.meshes} things cut to lie on them, ${fit.before} triangles into ${fit.after}`);
+}
+loading?.stage('life');
+await loading?.paint();
 // The day goes on from the sky's morning (dayclock.ts): dusk, night, and morning again. /?time=18:00 starts it then,
 // /?timerate=0 stops it. The fixed views stay at the morning they were set up for.
 const clock = new DayClock(scene, daylight, parseTime(params.get('time')), params.has('timerate') ? Number(params.get('timerate')) || 0 : undefined);
@@ -161,7 +197,7 @@ let shownTime = '';
 // The downloaded ambience beds follow the clock and the named area; the procedural engine stays the fallback.
 let ambienceKey = '';
 
-const player = createPlayer();
+const player = createPlayer(params.has('capsule')); // no capsule dummy while the real avatar loads
 player.position.set(world.spawn.x, 0, world.spawn.z);
 if (AT.length === 2 && AT.every(Number.isFinite)) {
   const [x, z] = AT;
@@ -173,8 +209,8 @@ if (AT.length === 2 && AT.every(Number.isFinite)) {
   }
 }
 scene.add(player);
-// The Rocketbox character replaces the capsule once its model has loaded (the capsule stays if it can't).
-// /?capsule keeps the old capsule placeholder instead, for FPS comparisons.
+// The Rocketbox character is loaded before the title/setup page is revealed; if it can't be, the capsule is the
+// fallback. /?capsule keeps the old capsule placeholder instead, for FPS comparisons.
 const profile = getProfile();
 const body = new CharacterBody(player);
 // The baked Mixamo clips (bodyEmotes.ts): the body emotes, keys 7-0 (dance, taunt, shadowbox, play dead), seen by the
@@ -208,15 +244,13 @@ let avatarLoad = 0; // counts loads, so a slow one finishing after a newer pick 
 function loadPlayerModel(idx: number, attempt = 0): void {
   const opt = AVATAR_OPTIONS[idx] ?? AVATAR_OPTIONS[0];
   const id = ++avatarLoad;
-  loading?.setStatus(`Loading avatar…`);
-  loading?.setProgress(0.75);
   loadCharacter(opt.url, Math.min(4, renderer.capabilities.getMaxAnisotropy()), opt.stride)
     .then((asset) => {
       if (id !== avatarLoad) return;
       body.attach(asset);
       onboarding?.dress(asset); // their chosen skin tone and clothes (onboardingGame.ts)
       console.log(`[HoLife] local avatar loaded (${opt.name}): ${opt.url}`);
-      loading?.setProgress(1);
+      avatarReady = true;
       readyToDismiss();
     })
     .catch((err) => {
@@ -238,11 +272,7 @@ function loadPlayerModel(idx: number, attempt = 0): void {
     });
 }
 
-if (!params.has('capsule')) {
-  loadPlayerModel(profile.avatarIndex);
-} else {
-  loading?.setProgress(1); // nothing to wait for; the first frame clears it
-}
+if (!params.has('capsule')) loadPlayerModel(profile.avatarIndex);
 const controller = new PlayerController(player, body, world);
 
 // Townspeople walking the roads and paths round the player and sitting outside (crowd.ts draws on crowdView.ts).
@@ -252,6 +282,11 @@ const crowdView = VIEW || params.has('nocrowd') ? null : new CrowdView(scene, Ma
 if (crowdView) crowdView.ground = world.ground; // townspeople stand on the tarmac, paving or lawn drawn under them
 const walkWorld = crowdView ? crowdWorld(world, allRoads()) : null;
 const crowd = walkWorld ? new Crowd(walkWorld, { seed: crowdSeed, models: CROWD_MODELS.length, hips: (m) => crowdView!.hips(m) }) : null;
+
+// Goats and hens about the compounds, dogs in the streets (animals.ts). /?noanimals leaves them out.
+const animalsView = VIEW || params.has('noanimals') ? null : new AnimalsView(scene, undefined, Math.min(4, renderer.capabilities.getMaxAnisotropy()));
+if (animalsView) animalsView.ground = world.ground;
+const animals = animalsView ? new Animals(animalWorld(world)) : null;
 
 let chatUI: ReturnType<typeof createChatUI> | null = null;
 
@@ -302,17 +337,90 @@ const fares = !VIEW ? createFares({ scene, world, crowd, minimap, seed: crowdSee
 let firstDay: FirstDayGame | null = null;
 let housingGame: HousingGame | null = null;
 
+const ghana = !VIEW ? new GhanaLife(browserStorage()) : null;
+controller.canSprint = () => !(ghana?.fatigued ?? false);
+if (ghana && typeof window !== 'undefined') window.addEventListener('pagehide', () => ghana.save(), { once: true });
+
+const passengerRide = !VIEW ? new PassengerRide() : null;
+const ridePicker = !VIEW ? new RidePickerView() : null;
+if (passengerRide && ridePicker && fares && ghana) {
+  ridePicker.onPick = (index, method) => {
+    const res = passengerRide.choose(index, method, fares.wallet, ghana);
+    fares.showMoney();
+    toast(res.message, res.ok ? 'money' : undefined);
+    if (res.ok) ridePicker.hide();
+  };
+  ridePicker.onCancel = () => {
+    ridePicker.hide();
+    controller.stepOut();
+  };
+}
+
+// Buying from the vendors' stalls (trade.ts, tradeGame.ts).
+const npcLife = !VIEW
+  ? createNpcLifeGame({
+      scene,
+      world,
+      crowd,
+      fares,
+      ghana,
+      fleets: [world.kekes, world.vehicles, world.bikes],
+      blocked: () =>
+        !!(chatUI?.isOpen || onboarding?.blocking || cast?.talking || firstDay?.talking || housingGame?.talking || ridePicker?.isOpen),
+    })
+  : null;
+
+const interiorUse = !VIEW
+  ? createInteriorUseGame({
+      fares,
+      ghana,
+      onRest: () => {
+        clock.hours = (clock.hours + 1) % 24;
+        clock.apply();
+      },
+      blocked: () =>
+        !!(chatUI?.isOpen || onboarding?.blocking || cast?.talking || npcLife?.talking || firstDay?.talking || housingGame?.talking || ridePicker?.isOpen),
+    })
+  : null;
+
+const trade = !VIEW && fares
+  ? createTrade({
+      stalls: world.stalls,
+      wallet: fares.wallet,
+      storage: browserStorage(),
+      seed: crowdSeed,
+      onMomoDeposit: () => {
+        const res = ghana!.depositMomo(fares.wallet);
+        fares.showMoney();
+        return res;
+      },
+      onMomoWithdraw: () => {
+        const res = ghana!.withdrawMomo(fares.wallet);
+        fares.showMoney();
+        return res;
+      },
+    })
+  : null;
+
 // Student life (lifeGame.ts): the phone (P) buzzes with lectures, friends wanting to meet and ride requests; accept
 // (Y) and it becomes a mission. Onboarding can hold the offers back with `ready` and hand off with firstMission().
 // The people with lives of their own (castGame.ts, cast.ts): Kofi, Abena, Selorm, Bright, Esi, Nii and Mawuli go
 // about their days and stories whether you're there or not; walk up and press T to talk. Run with the phone.
 const cast = !VIEW
-  ? createCast({ scene, world, crowd, fares, seed: crowdSeed, blocked: () => !!(chatUI?.isOpen || onboarding?.blocking || !(onboarding?.done ?? true) || firstDay?.talking || housingGame?.talking) })
+  ? createCast({
+      scene,
+      world,
+      crowd,
+      fares,
+      seed: crowdSeed,
+      blocked: () => !!(chatUI?.isOpen || onboarding?.blocking || !(onboarding?.done ?? true) || firstDay?.talking || housingGame?.talking || ridePicker?.isOpen),
+      aiContext: () => ghana?.npcContext(clock.hours, player.position.x, player.position.z, trade?.summary()) ?? '',
+      giftOffer: () => trade?.pickGift() ?? null,
+      onGiftGiven: (id) => trade?.takeOne(id) ?? false,
+    })
   : null;
 // The Kwasahey boy at night, and the guards at the gate (robbery.ts, robberyGame.ts).
 const robbery = !VIEW && crowd && fares ? createRobbery({ crowd, wallet: fares.wallet, ready: () => onboarding?.done ?? true, seed: crowdSeed }) : null;
-// Buying from the vendors' stalls (trade.ts, tradeGame.ts).
-const trade = !VIEW && fares ? createTrade({ stalls: world.stalls, wallet: fares.wallet, seed: crowdSeed }) : null;
 // The HTU bus line (busLineGame.ts): three buses at the bus park by Defiat Hostel run students to the gate, Mirage and
 // UHAS and back; the phone offers you runs, or sit in a parked bus's driver's seat. Paid by the run, if you drive safely.
 // Chapter 01 listens here so its first job ends only when the bus is safely back at the park.
@@ -336,15 +444,29 @@ firstDay = !VIEW
   })
   : null;
 if (firstDay && (AUTOWALK || (params.has('debug') && !params.has('intro')))) firstDay.skip();
-const life = !VIEW ? createLife({ scene, world, crowd, minimap, fares, cast, bus: busLine, firstDay, seed: crowdSeed, ready: () => (onboarding?.done ?? true) && (firstDay?.readyForLife ?? true) }) : null;
+const life = !VIEW ? createLife({
+  scene, world, crowd, minimap, fares, cast, bus: busLine, firstDay, ghana, trade,
+  extraMission: () => {
+    if (!passengerRide || passengerRide.phase !== 'riding' || !passengerRide.destination) return null;
+    const d = Math.hypot(passengerRide.destination.x - player.position.x, passengerRide.destination.z - player.position.z);
+    return {
+      row: {
+        color: '#22c55e',
+        title: `Riding keke to ${passengerRide.destination.name}`,
+        sub: `${Math.round(d)} m remaining · press F to stop & exit`,
+      },
+      mark: { x: passengerRide.destination.x, z: passengerRide.destination.z, color: '#22c55e', label: passengerRide.destination.name },
+    };
+  },
+  seed: crowdSeed,
+  ready: () => (onboarding?.done ?? true) && (firstDay?.readyForLife ?? true),
+}) : null;
 
 // Non-blocking in-game profile customizer (badge or 'N' key). Never blocks startup during development.
 const profileUI = !VIEW ? setupProfileUI((newProfile, changedAvatar) => {
   if (changedAvatar && !params.has('capsule')) loadPlayerModel(newProfile.avatarIndex);
   if (network) network.setProfile(newProfile);
 }) : null;
-loading?.setStatus('Waking up Ho…');
-loading?.setProgress(0.6);
 
 controller.people = () => {
   const crowdPeople = crowd ? crowd.agents : [];
@@ -356,6 +478,8 @@ controller.people = () => {
 // low quality.
 const grass = QUALITY.grass ? new GrassField(scene, world.grass) : null;
 grass?.update(VIEW ? VIEW.look[0] : player.position.x, VIEW ? VIEW.look[2] : player.position.z);
+const groundClutter = QUALITY.grass ? new GroundClutterField(scene, world) : null;
+groundClutter?.update(VIEW ? VIEW.look[0] : player.position.x, VIEW ? VIEW.look[2] : player.position.z);
 
 // Far enough for Mount Adaklu and the land 24 km out (terrain.ts). Depth precision hangs on the near plane, not this.
 const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.3, 32000);
@@ -396,16 +520,17 @@ const onboarding: Onboarding | null = !VIEW
     firstDay: () => firstDay,
   })
   : null;
-// Compile every material now, including those of buildings out of view, so walking up to the far end
-// of the campus doesn't stall the first time they appear.
-renderer.compile(scene, camera);
+// Every material is compiled just before the first frame, when all of the game is in the scene (warmShaders, by the
+// draw loop below).
 
 if (VIEW) {
   player.visible = false;
   camera.fov = VIEW.fov;
   camera.updateProjectionMatrix();
   camera.position.set(...VIEW.pos);
-  camera.lookAt(...VIEW.look);
+  // what it looks at near the ground goes up with the ground there
+  const [lx, ly, lz] = VIEW.look;
+  camera.lookAt(lx, ly <= 10 ? ly + rise(lx, lz) - rise(camera.position.x, camera.position.z) : ly, lz);
 }
 
 window.addEventListener('resize', () => {
@@ -545,7 +670,9 @@ function driveControls(): DriveControls {
   if (isDown('KeyA', 'ArrowLeft')) steer += 1; // the keke's left is +; A turns left
   if (isDown('KeyD', 'ArrowRight')) steer -= 1;
   if (touchControls?.active && Math.hypot(touchControls.move.x, touchControls.move.z) > 0.08) {
-    pedal = -touchControls.move.z; // the stick pushed up is forward
+    const mz = touchControls.move.z;
+    // Boost stick throttle so steering hard while pushing forward/down still gives full pull on dirt and hills.
+    pedal = Math.abs(mz) > 0.12 ? Math.sign(-mz) * Math.min(1, Math.abs(mz) * 1.6) : 0; // the stick pushed up is forward
     steer = -touchControls.move.x;
   }
   if (touchGas) pedal = Math.max(pedal, 1);
@@ -619,15 +746,26 @@ const revBtn = TOUCH ? (() => {
 })() : null;
 
 let touchHorn = false;
-hornBtn?.addEventListener('pointerdown', () => (touchHorn = true));
-for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) hornBtn?.addEventListener(ev, () => (touchHorn = false));
+function holdButton(btn: HTMLButtonElement | null, onChange: (down: boolean) => void): void {
+  if (!btn) return;
+  let activeId: number | null = null;
+  btn.addEventListener('pointerdown', (e) => {
+    activeId = e.pointerId;
+    btn.setPointerCapture?.(e.pointerId);
+    onChange(true);
+  });
+  const release = (e: PointerEvent) => {
+    if (activeId !== null && e.pointerId !== activeId) return;
+    activeId = null;
+    onChange(false);
+  };
+  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) btn.addEventListener(ev, release);
+}
+holdButton(hornBtn, (v) => (touchHorn = v));
 camBtn?.addEventListener('click', () => (firstPerson = !firstPerson));
-brakeBtn?.addEventListener('pointerdown', () => (touchBrake = true));
-for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) brakeBtn?.addEventListener(ev, () => (touchBrake = false));
-gasBtn?.addEventListener('pointerdown', () => (touchGas = true));
-for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) gasBtn?.addEventListener(ev, () => (touchGas = false));
-revBtn?.addEventListener('pointerdown', () => (touchReverse = true));
-for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) revBtn?.addEventListener(ev, () => (touchReverse = false));
+holdButton(brakeBtn, (v) => (touchBrake = v));
+holdButton(gasBtn, (v) => (touchGas = v));
+holdButton(revBtn, (v) => (touchReverse = v));
 
 /** The day / night button on the right (L on a keyboard): on to this evening's 9 pm, or the next morning's 8 am. */
 const dayNightBtn = VIEW ? null : roundButton(SVG_MOON, TOUCH ? 68 : 200);
@@ -687,7 +825,8 @@ function firstPersonView(): void {
   const eye = ki >= 0 ? kekeDriverEye(kekes!.spots[ki]) : vi >= 0 ? vehicleDriverEye(vehicles!.spots[vi]) : bikeDriverEye(bikes!.spots[bi]);
   const look = follow.yaw + Math.PI; // the follow camera's yaw points back from what it looks at
   camera.position.set(eye.x, eye.y, eye.z);
-  camera.lookAt(eye.x + Math.sin(look), eye.y - Math.sin(follow.pitch) * 0.6, eye.z + Math.cos(look));
+  const along = (rise(eye.x + 4 * Math.sin(look), eye.z + 4 * Math.cos(look)) - rise(eye.x, eye.z)) / 4; // the road's own slope
+  camera.lookAt(eye.x + Math.sin(look), eye.y - Math.sin(follow.pitch) * 0.6 + along, eye.z + Math.cos(look));
 }
 
 /**
@@ -973,6 +1112,19 @@ let last = performance.now();
 let gameTime = 0;
 let paused = false; // ?debug only
 let cameraLocked = false; // ?debug only: ignore the mouse, so a scripted camera stays put
+// Every material compiled before the first frame, buildings out of view too, so walking up to the far end of the
+// campus doesn't stall the first time they appear (scene/shaderWarmup.ts). Where the browser can, it compiles them in
+// the background, and the loading screen keeps moving, its bar following the batches. This is the only wait after
+// the avatar starts loading: its callback needs `onboarding`, set above, and everything below runs straight on.
+loading?.stage('lights');
+await loading?.paint();
+const warm = await warmShaders(renderer, scene, camera, {
+  onProgress: (f) => loading?.stage('lights', f),
+  yieldFrame: loading ? () => loading.paint() : undefined,
+});
+console.log(`[HoLife] shaders: ${warm.meshes} things in ${warm.batches} batches, ${(warm.ms / 1000).toFixed(1)} s${warm.timedOut ? ' (stopped waiting: the first frame finishes them)' : ''}`);
+loading?.stage('people');
+last = performance.now();
 renderer.setAnimationLoop((now: number) => {
   // realDt is the true time since the last frame, for the FPS counter. The game step is capped so a
   // pause never teleports the player. The first frame's timestamp can be a little early, hence max(0).
@@ -983,6 +1135,8 @@ renderer.setAnimationLoop((now: number) => {
   if (!firstFrame) {
     firstFrame = true;
     readyToDismiss();
+    // A request that never ends must not keep the player behind the screen: half a minute on, it goes anyway.
+    if (loading) setTimeout(dismissLoading, 30000);
   }
   const netInfo = network
     ? {
@@ -1019,6 +1173,8 @@ if (params.has('debug')) {
     renderer,
     crowd,
     crowdView,
+    animals,
+    animalsView,
     kekes,
     vehicles,
     bikes,
@@ -1047,6 +1203,15 @@ if (params.has('debug')) {
       cameraLocked = on;
     },
   };
+}
+
+const shadowLook = new THREE.Vector3();
+/** Everybody on their feet, where they touch the ground: for the shadows under them. */
+function* standing(): Generator<{ x: number; y: number; z: number }> {
+  const on = (p: { x: number; z: number }) => ({ x: p.x, y: world.ground(p.x, p.z), z: p.z });
+  if (!controller.isSeated) yield on(player.position);
+  if (crowdView) for (const a of crowd?.agents ?? []) if (!a.seated && !a.scripted) yield on(a);
+  if (network) for (const p of remoteFeet(network.remotePlayers.values())) yield on(p);
 }
 
 /** One step of the game, then draw it. */
@@ -1109,12 +1274,48 @@ function tick(dt: number): void {
     }
 
     const steering = AUTOWALK ? autopilot(dt) : null;
+    // Paying Passenger Ride state: track boarding/arrival/exit on AI kekes before routine.plan steers them.
+    const seatKeke = routine && controller.isSeated ? routine.kekeIndexOfSeat(controller.currentSeat) : null;
+    if (passengerRide && fares && ghana && ridePicker && routine) {
+      if (seatKeke !== null && passengerRide.phase === 'idle' && controller.seatedNow) {
+        passengerRide.board(seatKeke, player.position, fares.stops);
+        if (passengerRide.options.length > 0) {
+          if (typeof document !== 'undefined' && document.pointerLockElement) document.exitPointerLock();
+          ridePicker.show(passengerRide.options, fares.wallet.pesewas, ghana.momoPesewas);
+        } else {
+          passengerRide.reset();
+        }
+      }
+      if (passengerRide.phase === 'choosing') {
+        ridePicker.show(passengerRide.options, fares.wallet.pesewas, ghana.momoPesewas);
+      } else {
+        ridePicker.hide();
+      }
+      const kIdx = passengerRide.kekeIndex;
+      const kPos = kIdx !== null && kekes ? kekes.spots[kIdx] : null;
+      const kSpd = kIdx !== null && kekes ? kekes.motions[kIdx].speed : 0;
+      const ev = passengerRide.step(kPos, kSpd, seatKeke !== null && seatKeke === kIdx);
+      if (ev === 'arrived' && passengerRide.destination) {
+        audio?.honk('keke', 0.35, 0.12);
+        toast(`✅ Arrived at ${passengerRide.destination.name}! Press F to step out.`, 'friend');
+      }
+    }
+    const passengerReq =
+      passengerRide && passengerRide.kekeIndex !== null
+        ? {
+            kekeIndex: passengerRide.kekeIndex,
+            target: passengerRide.phase === 'riding' ? passengerRide.destination : null,
+            braking: controller.wantsExit,
+          }
+        : null;
     // Plan first, so the crowd knows which kekes and staff cars are moving this frame and who is on duty.
-    routinePlan = routine?.plan(clock.hours, player.position, dt) ?? null;
+    routinePlan = routine?.plan(clock.hours, player.position, dt, passengerReq) ?? null;
     const kekeMovers = kekes ? kekes.spots.map((s, i) => ({ x: s.x, z: s.z, yaw: s.yaw, speed: kekes.motions[i].speed })) : [];
     const vehicleMovers = vehicles ? vehicles.spots.map((s, i) => ({ x: s.x, z: s.z, yaw: s.yaw, speed: vehicles.motions[i].speed })) : [];
     const bikeMovers = bikes ? bikes.spots.map((s, i) => ({ x: s.x, z: s.z, yaw: s.yaw, speed: bikes.motions[i].speed })) : [];
-    crowd?.update(dt, player.position, [...kekeMovers, ...vehicleMovers, ...bikeMovers, ...(routinePlan?.traffic ?? [])], clock.hours);
+    const traffic = [...kekeMovers, ...vehicleMovers, ...bikeMovers, ...(routinePlan?.traffic ?? [])];
+    crowd?.update(dt, player.position, traffic, clock.hours);
+    animals?.update(dt, player.position, traffic, clock.hours);
     // the line's AI buses drive over the routine's plan (which leaves buses parked)
     if (routinePlan && busLine) routinePlan.vehicles = busLine.steer(routinePlan.vehicles, [...kekeMovers, ...vehicleMovers, ...routinePlan.traffic]);
     // the vehicles first, so whoever's in one rides with it this frame
@@ -1167,8 +1368,33 @@ function tick(dt: number): void {
     fares?.update(dt, player.position);
     firstDay?.update(dt, player.position);
     housingGame?.update(dt, player.position);
+    npcLife?.update(dt, clock.hours, player.position, controller.isSeated);
+    interiorUse?.update(clock.hours, player.position, controller.isSeated);
     life?.update(dt, clock.hours, player.position, controller.isSeated);
     trade?.update(clock.hours, player.position, controller.isSeated);
+    const isDrivingNow = drivingIn(kekes) >= 0 || drivingIn(vehicles) >= 0 || drivingIn(bikes) >= 0;
+    if (ghana) {
+      const speed = controller.loco.speed;
+      const gAlert = ghana.step(dt, clock.hours, {
+        moving: speed > 0.2 && !controller.isSeated,
+        sprinting: speed > 4.2 && !controller.isSeated,
+        seated: controller.isSeated,
+        driving: isDrivingNow,
+        indoors: world.indoors(player.position.x, player.position.z) !== null,
+        x: player.position.x,
+        z: player.position.z,
+        phoneOpen: life?.phoneOpen ?? false,
+      });
+      if (gAlert.gridAlert) toast(gAlert.gridAlert, 'friend');
+      if (gAlert.vitalAlert) toast(gAlert.vitalAlert);
+      if (trade && !isTyping() && !cast?.talking && !firstDay?.talking && wasPressed('KeyU')) {
+        const item = trade.pickUse(ghana.phoneBattery < 35);
+        if (item && trade.takeOne(item.id)) {
+          const r = ghana.consume(item.id);
+          toast(r.message, r.ok ? 'money' : undefined);
+        }
+      }
+    }
     robbery?.update(dt, clock.hours, { x: player.position.x, z: player.position.z, yaw: player.rotation.y }, controller.isSeated);
     const blocked = controller.update(dt, follow.yaw, steering, touchIntent);
     // Talking with one of the cast (T), a body that can talk does, with its hands; it stops when the talk does.
@@ -1186,12 +1412,19 @@ function tick(dt: number): void {
     firstPersonView();
     // After dark: the town's lamps (nightLights.ts), the moon in its place in the sky, and the eye opening up to the
     // dark (half as much light again lets through at night).
-    world.lights.update(dt, clock.darkness, player.position);
+    world.lights.update(
+      dt,
+      clock.darkness,
+      player.position,
+      ghana ? (x, z, kind) => lampPowerAt(clock.hours, x, z, kind, ghana.dayOffset) : undefined,
+    );
     clock.follow(camera);
-    renderer.toneMappingExposure = EXPOSURE * (1 + 0.5 * clock.darkness);
+    renderer.toneMappingExposure = exposure.update(dt, clock.darkness, indoorsAt?.(player.position.x, player.position.z) != null);
     // Put the anonymous people on their posts after the cars and fares have run, then draw them.
     routine?.update(dt, clock.hours, player.position);
     if (crowd && crowdView) crowdView.update(dt, crowd.agents, camera);
+    if (animals && animalsView) animalsView.update(dt, animals.list, camera, daylight.sun.position, clock.darkness);
+    peopleShadows?.update(standing(), daylight.sun.position, clock.darkness, camera.position);
     if (network) {
       const speed = controller.loco.speed;
       const gait: GaitType = speed < 0.1 ? 'idle' : speed <= 1.8 ? 'walk' : speed <= 4.2 ? 'jog' : 'sprint';
@@ -1213,11 +1446,16 @@ function tick(dt: number): void {
     }
     social?.update(camera, { x: player.position.x, y: player.position.y, z: player.position.z, yaw: player.rotation.y });
     grass?.update(player.position.x, player.position.z);
+    groundClutter?.update(player.position.x, player.position.z);
     minimap?.update(player.position.x, player.position.z, player.rotation.y, network?.remotePlayers);
     const isDriving = drivingIn(kekes) >= 0 || drivingIn(vehicles) >= 0 || drivingIn(bikes) >= 0;
     document.body.classList.toggle('ho-driving', isDriving);
-    setUiActivityState({ driving: isDriving, talking: !!cast?.talking });
+    setUiActivityState({ driving: isDriving, talking: !!(cast?.talking || npcLife?.talking) });
     showPrompts();
+  }
+  if (sunShadows) {
+    const [from, look] = [VIEW ? camera.position : player.position, camera.getWorldDirection(shadowLook)];
+    sunShadows.update(dt, from.x, from.z, Math.atan2(look.x, look.z), rise);
   }
   endFrame();
   renderer.render(scene, camera);

@@ -49,6 +49,33 @@ export function nearestSeat(seats: readonly Seat[], x: number, z: number, reach 
       bestSeatD = seatD;
     }
   }
+  return best ?? seatAlongside(seats, x, z, reach);
+}
+
+/**
+ * No seat or door in reach, but a vehicle's side is: the coach has no door by its driver's window, so out there you
+ * get the nearest free seat and walk round to its door (`walkRound`). Not from in front or behind.
+ */
+function seatAlongside(seats: readonly Seat[], x: number, z: number, reach: number): Seat | null {
+  let best: Seat | null = null;
+  let bestD = reach;
+  let bestSeatD = Infinity;
+  for (const s of seats) {
+    const b = boardingOf(s);
+    if (!b?.body || taken.has(s)) continue;
+    const c = b.carrier;
+    const [dx, dz, cos, sin] = [x - c.x, z - c.z, Math.cos(c.yaw), Math.sin(c.yaw)];
+    const lz = dx * sin + dz * cos;
+    if (lz < b.body.minZ || lz > b.body.maxZ) continue;
+    const lx = dx * cos - dz * sin;
+    const d = Math.max(b.body.minX - lx, lx - b.body.maxX, 0);
+    const seatD = Math.hypot(s.x - x, s.z - z);
+    if (d < bestD || (d === bestD && seatD < bestSeatD)) {
+      best = s;
+      bestD = d;
+      bestSeatD = seatD;
+    }
+  }
   return best;
 }
 
@@ -176,6 +203,13 @@ export interface Boarding {
   readonly roof?: (lx: number, lz: number) => number | null;
   /** The ways in and out, the nearer door first when there's a choice. */
   readonly ways: readonly Way[];
+  /** The vehicle's solid body, in its frame: coming from its other side, you walk round it to the door (`walkRound`). */
+  readonly body?: { readonly minX: number; readonly maxX: number; readonly minZ: number; readonly maxZ: number };
+  /**
+   * Where nobody can walk, in its frame (a car's whole shell; a keke's nose, back and driver's box): walking by, its
+   * roof over these is no roof to duck under (player.ts ceilingAt).
+   */
+  readonly solid?: readonly { readonly minX: number; readonly maxX: number; readonly minZ: number; readonly maxZ: number }[];
   /**
    * Too low inside to stand up in (the cars, the coach): getting in, you crouch by the door and slide onto the seat;
    * getting out, you swing out at seat height and stand up outside (player.ts). A keke you step up into and out of.
@@ -185,6 +219,10 @@ export interface Boarding {
   readonly driver?: boolean;
   /** Where the hands hold on while seated (a handlebar's grips), in the vehicle's frame; moved as it steers. */
   readonly grips?: { left: { x: number; y: number; z: number }; right: { x: number; y: number; z: number } };
+  /** A seat you ride astride (a motorbike's): where the soles rest, in the vehicle's frame, the knees out round the tank. */
+  readonly pegs?: { left: { x: number; y: number; z: number }; right: { x: number; y: number; z: number } };
+  /** Astride, how far (radians) the rider leans forward from the hips to reach the bars. */
+  readonly lean?: number;
 }
 
 export type VehicleSeat = Seat & { readonly boarding: Boarding };
@@ -276,6 +314,54 @@ export function chooseWay(b: Boarding, x: number, z: number, isClear: (x: number
     }
   }
   return best;
+}
+
+/** How wide of a vehicle's corners you walk, and how near its sides (a little under the player's radius: standing right
+ *  against it is still outside it). */
+const ROUND = { corner: 0.6, side: 0.3 };
+
+/** Whether the straight line from a to b passes through the box. */
+function crosses(a: { x: number; z: number }, b: { x: number; z: number }, box: NonNullable<Boarding['body']>, grow: number): boolean {
+  let [t0, t1] = [0, 1];
+  for (const [p, q, lo, hi] of [[a.x, b.x, box.minX - grow, box.maxX + grow], [a.z, b.z, box.minZ - grow, box.maxZ + grow]]) {
+    if (Math.abs(q - p) < 1e-9) {
+      if (p <= lo || p >= hi) return false;
+      continue;
+    }
+    const [u, v] = [(lo - p) / (q - p), (hi - p) / (q - p)];
+    t0 = Math.max(t0, Math.min(u, v));
+    t1 = Math.min(t1, Math.max(u, v));
+  }
+  return t1 - t0 > 1e-9;
+}
+
+/**
+ * The walk from (x, z) to a way's door on foot: straight there, or round the vehicle's nearer end when its body is in
+ * between. Returns the next point to walk to (world), the metres left, and how many corners are still to be turned.
+ */
+export function walkRound(b: Boarding, way: Way, x: number, z: number): { x: number; z: number; left: number; corners: number } {
+  const c = b.carrier;
+  const [dx, dz, cos, sin] = [x - c.x, z - c.z, Math.cos(c.yaw), Math.sin(c.yaw)];
+  const from = { x: dx * cos - dz * sin, z: dx * sin + dz * cos };
+  const to = way.door;
+  const length = (pts: { x: number; z: number }[]) => pts.slice(1).reduce((n, p, i) => n + Math.hypot(p.x - pts[i].x, p.z - pts[i].z), 0);
+  let best = [from, to];
+  const body = b.body;
+  if (body && crosses(from, to, body, ROUND.side)) {
+    const m = ROUND.corner;
+    const [l, r, f, k] = [body.maxX + m, body.minX - m, body.maxZ + m, body.minZ - m];
+    const corner = [{ x: l, z: f }, { x: r, z: f }, { x: r, z: k }, { x: l, z: k }]; // in order round it
+    let shortest = Infinity;
+    for (let i = 0; i < 4; i++) {
+      for (const turn of [0, 1, 3]) { // one corner, or two one after the other, either way about
+        const path = turn ? [from, corner[i], corner[(i + turn) % 4], to] : [from, corner[i], to];
+        if (path.slice(1).some((p, j) => crosses(path[j], p, body, ROUND.side))) continue;
+        const n = length(path);
+        if (n < shortest) [shortest, best] = [n, path];
+      }
+    }
+  }
+  return { ...onCarrier(c, best[1].x, best[1].z), left: length(best), corners: best.length - 2 };
 }
 
 /** A character's yaw for walking in direction (dx, dz): its front is local -Z. */

@@ -14,11 +14,15 @@ import { buildAutoQuarter } from './scene/automobile.ts';
 import { buildDownloadedDetails } from './scene/downloadedDetails.ts';
 import { buildNov29Decor } from './scene/nov29Decor.ts';
 import { buildPerimeter, perimeterTrees } from './scene/perimeter.ts';
+import { buildNogora, nogoraTrees } from './scene/nogora.ts';
 import { buildFootprints, type Footprint } from './scene/footprints.ts';
 import { Indoors, insetRing } from './scene/interiors.ts';
 import { buildStreetLife, type StreetPlan } from './scene/street.ts';
+import { buildTown, planMirageSpot } from './scene/town.ts';
 import type { GrassMask } from './scene/grass.ts';
-import { allRoads, buildGrounds, grassMask, GROUND, roadDistance, treeSpace, treeSpots } from './scene/grounds.ts';
+import { buildGrounds, allRoads, grassMask, GROUND, roadDistance, treeSpace, treeSpots } from './scene/grounds.ts';
+import { hillsNow } from './scene/hills.ts';
+import { buildCampusPlinths } from './scene/campusPlinths.ts';
 import { single, type Seat } from './scene/kit.ts';
 import { buildTrees, groundMaterial, type TreeSpot } from './scene/nature.ts';
 import { kekesIn, type KekeFleet } from './scene/keke.ts';
@@ -32,7 +36,6 @@ import { BUS_PARK_CLEAR } from './busRoute.ts';
 import { buildRoadBumps } from './scene/roadBumps.ts';
 import { hazeColor, type Daylight } from './scene/sky.ts';
 import { buildLand } from './scene/terrain.ts';
-import { buildGbalaveTerrainMesh, roadElevation, terrainHeight } from './scene/terrainField.ts';
 import { buildShowroom, type ShowroomInfo } from './scene/showroom.ts';
 
 export type { Seat };
@@ -163,18 +166,24 @@ export function buildWorld(scene: THREE.Scene, daylight: Daylight | null = null,
   buildDownloadedDetails(scene); // the baked 27–28 November coach, vans, SUV and farmhouse room: visuals only
   buildNov29Decor(scene); // the baked 29 November shop, roof, shelter and pitch copies: visuals only
   buildPerimeter(scene); // the wall along Gbalave Street, the small gate by the Nunya Library, the bush past it (Street View, May 2026)
+  buildNogora(scene); // Nogora Junction and the hostel road up Wudake Avenue NW (from the 20 December 2026 photos)
   const showroom = buildShowroom(scene);
   // OSM buildings go round everything built by hand; then the roads and lawns, then trees in the space left.
   const roads = allRoads();
   const buildings = buildFootprints(scene, collidersFromScene(scene), (x, z) => roadDistance(roads, x, z));
+  // The town's pitches, courts, signs and Mawuli's gate, before the compound walls, which keep off them.
+  const town = buildTown(scene, buildings, roads);
+  const mirage = planMirageSpot(buildings, roads);
   // Vendors, gutters, poles and compound walls round the houses (Prototype 006). /?nostreet leaves them out, to
   // measure what they cost in FPS.
   const noStreet = typeof location !== 'undefined' && new URLSearchParams(location.search).has('nostreet');
-  const street: { keepClear: Ring[]; trees: TreeSpot[]; plan?: StreetPlan } = noStreet ? { keepClear: [], trees: [] } : buildStreetLife(scene, buildings, roads);
+  const street: { keepClear: Ring[]; trees: TreeSpot[]; plan?: StreetPlan } = noStreet ? { keepClear: [], trees: [] } : buildStreetLife(scene, buildings, roads, mirage ? [mirage] : []);
   buildGrounds(scene);
+  const activeHills = hillsNow();
+  const plinths = activeHills ? buildCampusPlinths(scene, activeHills, buildings, roads) : null;
   const bumps = buildRoadBumps(scene); // Poly Road's speed ramps and potholes
-  const clear = treeSpace(buildings, roads, collidersFromScene(scene), [...street.keepClear, ...collected<number[]>(scene, 'treesOut'), BUS_PARK_CLEAR as number[]]);
-  const byHand = [...CAMPUS_TREES, ...APPROACH_TREES, ...perimeterTrees(), ...street.trees].filter((t) => clear(t.x, t.z));
+  const clear = treeSpace(buildings, roads, collidersFromScene(scene), [...street.keepClear, ...town.keepClear, ...(plinths?.rings ?? []), ...collected<number[]>(scene, 'treesOut'), BUS_PARK_CLEAR as number[]]);
+  const byHand = [...CAMPUS_TREES, ...APPROACH_TREES, ...perimeterTrees(), ...nogoraTrees(), ...street.trees, ...town.trees].filter((t) => clear(t.x, t.z));
   const trunks = buildTrees(scene, [...byHand, ...treeSpots(clear, byHand)]);
   // Trunks inside the walkable world are solid (small rings, so a thousand cost nothing in the box sweep).
   const b = BOUNDS;
@@ -187,29 +196,8 @@ export function buildWorld(scene: THREE.Scene, daylight: Daylight | null = null,
   const spaces = indoorSpaces(scene);
   const indoors = new Indoors(spaces);
   const ground = new GroundHeights(scene, BOUNDS);
-  // Authoritative ground-height contract:
-  // 1. Explicit flat floor/step/porch (`ground`) when at or above terrain (never double-counted).
-  // 2. Graded prototype road / junction (`roadElevation`).
-  // 3. Natural / graded terrain (`terrainHeight`).
-  // 4. Analytical road bumps (`bumps.at`, only on Poly Road).
-  const groundAt = (x: number, z: number): number => {
-    const terrain = terrainHeight(x, z);
-    const inside = terrain > 0 ? indoors.at(x, z) : null;
-    if (inside !== null) return inside.floor;
-    const road = roadElevation(x, z);
-    const bump = bumps.at(x, z);
-    if (ground.hasSurface(x, z)) {
-      const flat = ground.at(x, z);
-      // On the graded east-side terrain, only a building floor that follows the pad is a walkable top:
-      // a fixed ancient porch at y≈0 would otherwise be below the terrain. `Indoors` handles the real
-      // floors (and seats) after the pad is applied.
-      const raised = terrain > 0 && flat < terrain - 0.05;
-      if (terrain === 0 && road === null) return flat + bump;
-      if (!raised && flat >= terrain - 0.05) return flat;
-    }
-    if (road !== null) return road + bump;
-    return terrain + bump;
-  };
+  // What people and wheels stand on: the flat layers, plus the ramps and potholes in them.
+  const groundAt = (x: number, z: number): number => ground.at(x, z) + bumps.at(x, z);
   const walls = new Walls(rings);
   const seats = seatsFromScene(scene);
   // The kekes take their places in the built world: their outlines go into the walls (and move with them), their
@@ -239,7 +227,8 @@ export function buildWorld(scene: THREE.Scene, daylight: Daylight | null = null,
     seats,
     indoors: (x, z) => indoors.at(x, z),
     ground: groundAt,
-    surface: (x, z) => ground.kind(x, z),
+    // A pothole can be smaller than the ground's half-metre squares, so it says for itself that it's down to the earth.
+    surface: (x, z) => (bumps.at(x, z) < -0.01 ? 'earth' : ground.kind(x, z)),
     kekes,
     vehicles,
     bikes,
@@ -279,10 +268,9 @@ function lampSources(scene: THREE.Scene, buildings: readonly Footprint[], street
   return {
     poles: street.plan?.poles ?? [],
     campusPoles: instances('street light poles'),
-    // shops.ts: each awning reaches 0.7 m out from its shop's front wall, and is 0.2 m shorter than the front
-    shops: instances('shop awnings').map((a) => ({ front: a.x - 0.7, z: a.z, w: a.d + 0.2 })),
+    shops: (scene.getObjectByName('shops')?.userData.lamps as LampSources['shops'] | undefined) ?? [],
     stalls: street.plan?.stalls ?? [],
-    doors: buildings.flatMap((f) => (f.interior ? [{ ...f.interior.door, campus: !!f.campus, y: f.padY ?? 0 }] : [])),
+    doors: buildings.flatMap((f) => (f.interior ? [{ ...f.interior.door, campus: !!f.campus }] : [])),
     globes: (scene.getObjectByName('path lamp globes')?.userData.lamps as { x: number; y: number; z: number }[] | undefined) ?? [],
     fixtures: collected<NonNullable<LampSources['fixtures']>[number]>(scene, 'fixtures'),
   };
@@ -343,13 +331,13 @@ function seatsFromScene(scene: THREE.Scene): Seat[] {
  * (sky.ts), the same colour the land fades into, so the town, the fog and the distant hills meet without a line.
  */
 function buildBackdrop(scene: THREE.Scene, daylight: Daylight | null): void {
-  // Fog: further than the original 280 m to let the UHAS road and landmark be visible while driving.
-  // The far plane is kept at 600 m so distant geometry fades naturally; the near start stays at 85 m
-  // to maintain the hazy Ghanaian atmosphere in the built-up area.
-  scene.fog = new THREE.Fog(hazeColor(), 85, 600);
+  // Fog: 600 m far, so the town fades out before the edge of GROUND. It starts at 120 m: nearer, it greyed the street
+  // the player is standing in.
+  scene.fog = new THREE.Fog(hazeColor(), 120, 600);
+  // The red earth under everything: all of GROUND (out to Mawuli School and Mirage) and 200 m round it.
   const [cx, cz] = [(GROUND.minX + GROUND.maxX) / 2, (GROUND.minZ + GROUND.maxZ) / 2];
-  scene.add(single('ground', new THREE.PlaneGeometry(1800, 1800).rotateX(-Math.PI / 2).translate(cx, 0, cz), groundMaterial('earth')));
-  scene.add(buildGbalaveTerrainMesh(groundMaterial('earth')));
+  const [gw, gd] = [GROUND.maxX - GROUND.minX + 400, GROUND.maxZ - GROUND.minZ + 400];
+  scene.add(single('ground', new THREE.PlaneGeometry(gw, gd).rotateX(-Math.PI / 2).translate(cx, 0, cz), groundMaterial('earth')));
   if (!daylight) return;
   buildLand(scene, {
     sunDirection: daylight.sun.position.clone().normalize(),

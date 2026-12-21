@@ -12,10 +12,9 @@ import { ASOGLI_PAVING, buildAsogli } from './asogli.ts';
 import { buildCars, CAR_SIZE, type CarKind, type CarSpot } from './cars.ts';
 import { AUTO_YARD_CARS } from './automobile.ts';
 import { osmRoadLines, PAVERS } from './grounds.ts';
-import { groundMaterial, leafyShrubs, type TreeSpot } from './nature.ts';
+import { groundMaterial, leafyShrubs, pavementMaterial, type TreeSpot } from './nature.ts';
 import { buildPaving, filletRing, type Paved } from './paving.ts';
 
-const TARMAC = 0x3d3e40;
 const HEDGE = 0x8fa83a; // [photo] yellow-green clipped hedges
 const KERB = 0xd8d4c8;
 
@@ -46,7 +45,7 @@ function buildGround(scene: THREE.Scene): void {
     areaFlat(EAST.drive),
     areaFlat(EAST.carPark),
     areaFlat(EAST.asogliPark),
-  ], TARMAC, LAYER.tarmac));
+  ], 0xffffff, LAYER.tarmac, pavementMaterial('asphalt')));
 
   // Parking bays: two rows facing an aisle down the middle of the car park.
   const p = EAST.carPark;
@@ -190,7 +189,7 @@ export function stretches(south: number, north: number, crossings: readonly [num
 function buildRoundabout(scene: THREE.Scene): void {
   const r = ROUNDABOUT;
   const disc = (radius: number, y: number) => new THREE.CircleGeometry(radius, 40).rotateX(-Math.PI / 2).translate(0, y, r.z);
-  scene.add(single('roundabout', disc(r.road, LAYER.roundabout), lambert({ color: TARMAC })));
+  scene.add(single('roundabout', disc(r.road, LAYER.roundabout), pavementMaterial('asphalt')));
   scene.add(single('roundabout kerb', new THREE.CylinderGeometry(r.island, r.island, 0.3, 32).translate(0, 0.15, r.z), lambert({ color: KERB })));
   scene.add(single('roundabout grass', disc(r.island - 0.2, 0.31), groundMaterial('grass')));
 

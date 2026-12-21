@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { atlasPlane, canvasTexture, fitText, lambert, single } from './kit.ts';
 import { windTime } from './nature.ts';
+import { hillUniforms } from './hillShader.ts';
 
 /** A 1 m box with its pivot at the middle of its base, for walls and parts placed at an angle. */
 export const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
@@ -16,15 +17,35 @@ export const alongYaw = (dx: number, dz: number): number => Math.atan2(-dz, dx);
 /** A flat 1 m square lying on the ground, facing up. */
 export const UNIT_FLAT = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
 
+export interface StaticBatchOptions {
+  /**
+   * Keep each part's own shared corners (an index) instead of three corners for every triangle: a model from a file
+   * has about 1.1 corners a triangle, so this holds under half as much. Only for batches that are drawn and never
+   * read back as loose triangles (realProps.ts); everything else keeps the old shape.
+   */
+  indexed?: boolean;
+}
+
 /**
  * Bakes many static parts, each placed and coloured, into one mesh with vertex colours: one draw call for a
  * whole street of stalls, walls and poles. Nothing in it is solid; collision comes from invisible boxes.
+ *
+ * The corners go straight into Float32 storage, half the size of plain number arrays (whose doubles were copied to
+ * Float32 at the end anyway, so the mesh is the same), grown by half again as it fills or sized up front by expect().
+ * The town's furniture once baked 30 million corners through number arrays: some 4 GB before the first frame.
  */
 export class StaticBatch {
-  private readonly pos: number[] = [];
-  private readonly nor: number[] = [];
-  private readonly col: number[] = [];
-  private readonly uv: number[] = [];
+  private pos = new Float32Array(0);
+  private nor = new Float32Array(0);
+  private col = new Float32Array(0);
+  private uv = new Float32Array(0);
+  private idx = new Uint32Array(0);
+  /** Corners and indices written so far, and how many are expected in all (expect()). */
+  private count = 0;
+  private icount = 0;
+  private planned = 0;
+  private plannedIdx = 0;
+  private readonly indexed: boolean;
   private hasUv = false;
   private readonly flat = new Map<THREE.BufferGeometry, THREE.BufferGeometry>();
   private readonly m = new THREE.Matrix4();
@@ -38,30 +59,85 @@ export class StaticBatch {
   private static readonly X = new THREE.Vector3(1, 0, 0);
   private static readonly tiltQ = new THREE.Quaternion();
 
-  /** A copy of `g` moved by `matrix`, in `color`. Vertices marked by an `aWhite` attribute of 1 stay white. */
-  add(g: THREE.BufferGeometry, matrix: THREE.Matrix4, color: number): void {
-    let src = this.flat.get(g);
-    if (!src) {
-      src = g.index ? g.toNonIndexed() : g;
+  constructor(options: StaticBatchOptions = {}) {
+    this.indexed = options.indexed === true;
+  }
+
+  /** The geometry this batch copies for `g`: three corners a triangle unless indexed, and always with normals. */
+  private source(g: THREE.BufferGeometry): THREE.BufferGeometry {
+    const known = this.flat.get(g);
+    if (known) return known;
+    if (g.index && (!this.indexed || !g.getAttribute('normal'))) {
+      // Normals worked out on loose triangles are flat, as they always were here.
+      const src = g.toNonIndexed();
       if (!src.getAttribute('normal')) src.computeVertexNormals();
       this.flat.set(g, src);
+      return src;
     }
+    if (!g.getAttribute('normal')) g.computeVertexNormals();
+    return g;
+  }
+
+  /** Says that a copy of `g` is coming, so the storage can be made the right size once instead of grown. */
+  expect(g: THREE.BufferGeometry): void {
+    const src = this.source(g);
+    const corners = src.getAttribute('position').count;
+    this.planned += corners;
+    if (this.indexed) this.plannedIdx += src.index ? src.index.count : corners;
+  }
+
+  /** Makes room for `corners` more corners and `indices` more indices. */
+  private room(corners: number, indices: number): void {
+    const need = this.count + corners;
+    const cap = this.pos.length / 3;
+    if (need > cap) {
+      const size = Math.max(need, this.planned, Math.ceil(cap * 1.5), 64);
+      this.pos = grown(this.pos, size * 3);
+      this.nor = grown(this.nor, size * 3);
+      this.col = grown(this.col, size * 3);
+      this.uv = grown(this.uv, size * 2);
+    }
+    const needIdx = this.icount + indices;
+    if (needIdx > this.idx.length) this.idx = grown(this.idx, Math.max(needIdx, this.plannedIdx, Math.ceil(this.idx.length * 1.5), 64));
+  }
+
+  /** A copy of `g` moved by `matrix`, in `color`. Vertices marked by an `aWhite` attribute of 1 stay white. */
+  add(g: THREE.BufferGeometry, matrix: THREE.Matrix4, color: number): void {
+    const src = this.source(g);
     const p = src.getAttribute('position');
     const n = src.getAttribute('normal');
     const w = src.getAttribute('aWhite');
     const uv = src.getAttribute('uv');
+    const index = this.indexed ? src.getIndex() : null;
+    const corners = p.count;
+    const indices = this.indexed ? (index ? index.count : corners) : 0;
+    this.room(corners, indices);
     if (uv) this.hasUv = true;
     this.nm.getNormalMatrix(matrix);
     this.c.setHex(color);
-    for (let i = 0; i < p.count; i++) {
+    const base = this.count;
+    for (let i = 0; i < corners; i++) {
+      const o = base + i;
       this.v.fromBufferAttribute(p, i).applyMatrix4(matrix);
-      this.pos.push(this.v.x, this.v.y, this.v.z);
+      this.pos[o * 3] = this.v.x;
+      this.pos[o * 3 + 1] = this.v.y;
+      this.pos[o * 3 + 2] = this.v.z;
       this.v.fromBufferAttribute(n, i).applyMatrix3(this.nm).normalize();
-      this.nor.push(this.v.x, this.v.y, this.v.z);
+      this.nor[o * 3] = this.v.x;
+      this.nor[o * 3 + 1] = this.v.y;
+      this.nor[o * 3 + 2] = this.v.z;
       const c = w && w.getX(i) > 0.5 ? this.white : this.c;
-      this.col.push(c.r, c.g, c.b);
-      this.uv.push(uv ? uv.getX(i) : 0, uv ? uv.getY(i) : 0);
+      this.col[o * 3] = c.r;
+      this.col[o * 3 + 1] = c.g;
+      this.col[o * 3 + 2] = c.b;
+      this.uv[o * 2] = uv ? uv.getX(i) : 0;
+      this.uv[o * 2 + 1] = uv ? uv.getY(i) : 0;
     }
+    if (this.indexed) {
+      for (let k = 0; k < indices; k++) this.idx[this.icount + k] = base + (index ? index.getX(k) : k);
+      this.icount += indices;
+    }
+    this.count += corners;
   }
 
   /** An axis-aligned box, as BoxSpec describes it (y is the bottom). */
@@ -97,18 +173,36 @@ export class StaticBatch {
   }
 
   get empty(): boolean {
-    return this.pos.length === 0;
+    return this.count === 0;
   }
 
   mesh(name: string, material: THREE.Material): THREE.Mesh {
+    const n = this.count;
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
-    g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nor, 3));
-    g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
-    if (this.hasUv) g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2)); // textured parts (realProps.ts)
+    // The storage itself when it is exactly full (sized by expect()), else a copy of the part in use.
+    g.setAttribute('position', new THREE.BufferAttribute(fit(this.pos, n * 3), 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(fit(this.nor, n * 3), 3));
+    g.setAttribute('color', new THREE.BufferAttribute(fit(this.col, n * 3), 3));
+    if (this.hasUv) g.setAttribute('uv', new THREE.BufferAttribute(fit(this.uv, n * 2), 2)); // textured parts (realProps.ts)
+    if (this.indexed) {
+      const used = this.idx.subarray(0, this.icount);
+      g.setIndex(new THREE.BufferAttribute(n <= 65535 ? Uint16Array.from(used) : fit(this.idx, this.icount), 1));
+    }
     g.computeBoundingSphere();
     return single(name, g, material);
   }
+}
+
+/** `a` copied into a bigger array of the same kind. */
+function grown<T extends Float32Array | Uint32Array>(a: T, size: number): T {
+  const b = new (a.constructor as new (n: number) => T)(size);
+  b.set(a);
+  return b;
+}
+
+/** The first `n` of `a`: `a` itself when that is all of it. */
+function fit<T extends Float32Array | Uint32Array>(a: T, n: number): T {
+  return (a.length === n ? a : a.slice(0, n)) as T;
 }
 
 /**
@@ -119,9 +213,11 @@ export class StaticBatch {
 export class ChunkedBatch {
   private readonly chunks = new Map<string, { batch: StaticBatch; x: number; z: number }>();
   private readonly size: number;
+  private readonly options: StaticBatchOptions;
 
-  constructor(size = 48) {
+  constructor(size = 48, options: StaticBatchOptions = {}) {
     this.size = size;
+    this.options = options;
   }
 
   at(x: number, z: number): StaticBatch {
@@ -129,7 +225,7 @@ export class ChunkedBatch {
     const key = `${ix},${iz}`;
     let c = this.chunks.get(key);
     if (!c) {
-      c = { batch: new StaticBatch(), x: (ix + 0.5) * this.size, z: (iz + 0.5) * this.size };
+      c = { batch: new StaticBatch(this.options), x: (ix + 0.5) * this.size, z: (iz + 0.5) * this.size };
       this.chunks.set(key, c);
     }
     return c.batch;
@@ -224,6 +320,7 @@ export function smoke(spots: readonly SmokeSpot[], puffs = 9): THREE.Points {
   g.setAttribute('aSeed', new THREE.Float32BufferAttribute(seed, 1));
   const uniforms = THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uScale: { value: 420 } }]) as Record<string, THREE.IUniform>;
   uniforms.windTime = windTime; // shared, not copied, so main.ts's clock drives it
+  Object.assign(uniforms, hillUniforms); // the same: the ground it is raised by
   const material = new THREE.ShaderMaterial({
     uniforms,
     fog: true,
@@ -235,14 +332,15 @@ export function smoke(spots: readonly SmokeSpot[], puffs = 9): THREE.Points {
       attribute float aSeed;
       varying float vAlpha;
       #include <fog_pars_vertex>
+      #include <clipping_planes_pars_vertex>
       void main() {
         float t = fract(windTime * 0.22 + aSeed);
         vec3 p = position;
         p.y += t * 3.2;
         p.x += t * t * 1.6 + sin(windTime * 1.3 + aSeed * 40.0) * 0.12 * t;
         p.z += t * t * 0.7 + cos(windTime * 1.1 + aSeed * 23.0) * 0.12 * t;
-        vec4 mvPosition = modelViewMatrix * vec4(p, 1.0);
-        gl_Position = projectionMatrix * mvPosition;
+        vec3 transformed = p;
+        #include <project_vertex>
         gl_PointSize = (0.35 + t * 1.5) * uScale / -mvPosition.z;
         vAlpha = 0.55 * (1.0 - t) * smoothstep(0.0, 0.12, t);
         #include <fog_vertex>

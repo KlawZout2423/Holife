@@ -186,15 +186,6 @@ export class GroundHeights {
     return KINDS[this.kinds[j * this.cols + i]];
   }
 
-  /** True if any flat surface (floor, step, slab, road) was recorded at (x, z). */
-  hasSurface(x: number, z: number): boolean {
-    const i = Math.floor((x - this.area.minX) / CELL);
-    const j = Math.floor((z - this.area.minZ) / CELL);
-    if (i < 0 || j < 0 || i >= this.cols || j >= this.rows) return false;
-    const k = j * this.cols + i;
-    return this.tall.has(k) || this.cm[k] !== 0;
-  }
-
   /** Height of the walkable surface at (x, z): the top flat layer, slab or floor there; 0 where none is drawn. */
   at(x: number, z: number): number {
     const i = Math.floor((x - this.area.minX) / CELL);

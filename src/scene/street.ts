@@ -14,7 +14,7 @@ import { blockers, canvasTexture, LAYER, roadStrip, withSeats, type BoxSpec } fr
 import { ACCESS_HALF_WIDTH, APPROACH, BOUNDS, STREET, type Point2 } from './layout.ts';
 import { stage1SurfaceMaterial } from './stage1Materials.ts';
 import { buildMarket, planMarket, ringNear, type Stall, type StreetBatches } from './market.ts';
-import type { TreeSpot } from './nature.ts';
+import { pavementMaterial, type TreeSpot } from './nature.ts';
 import { smoke, StaticBatch, type SmokeSpot } from './props.ts';
 import { RealProps } from './realProps.ts';
 
@@ -34,11 +34,13 @@ export interface StreetLife {
   trees: TreeSpot[];
 }
 
-const CONCRETE = 0x9e998e;
+const CONCRETE = 0xd2ccbf;
 const GUTTER = 0x2b2824;
 /** The one measured stretch: Poly Road past the shop strip to Nogora Junction (layout.ts:145,155). */
 const SECTION = { fromZ: 95, toZ: 165 };
-const KERB = 0xb3aea3;
+const KERB = 0xe6e1d6;
+/** The street's batches, and one of cast concrete for the kerbs and the slabs over the gutters. */
+type Batches = StreetBatches & { concrete: StaticBatch };
 const GRATE = 0x393630;
 const GRATE_BAR = 0x8b8880;
 /** A unit box with its pivot at the base, for rotated kerb segments. Reused, so no new geometry per segment. */
@@ -69,10 +71,10 @@ function along(run: readonly Point2[], spacing: number): Point2[] {
 
 /**
  * Street detail on the measured stretch only: raised kerb blocks along both gutter lips, and grated inlets where the
- * rain drains into the culvert. All of it goes into the street's existing opaque batch, so it costs no draw calls.
+ * rain drains into the culvert. The kerbs are in the street's concrete batch, the rest in its opaque one.
  * Decorative only: no collider or ground-height entry is added, so walking is exactly as it was before.
  */
-function sectionDetail(run: readonly Point2[], b: StreetBatches): void {
+function sectionDetail(run: readonly Point2[], b: Batches): void {
   const D = STREET.drain;
   const kerbOffset = D.width / 2 + D.lip / 2;
   const spacing = 1.2;
@@ -82,7 +84,7 @@ function sectionDetail(run: readonly Point2[], b: StreetBatches): void {
       const [x, z] = pts[i];
       if (z < SECTION.fromZ || z > SECTION.toZ) continue;
       const [nx, nz] = pts[i + 1];
-      b.opaque.placed(KERB_UNIT, {
+      b.concrete.placed(KERB_UNIT, {
         x, z, y: 0.025, rotY: Math.atan2(nx - x, nz - z),
         scale: [D.lip + 0.02, 0.085, spacing * 0.94], color: KERB,
       });
@@ -100,26 +102,29 @@ function sectionDetail(run: readonly Point2[], b: StreetBatches): void {
 /**
  * Builds the street life round the OSM buildings already in the scene (`buildings`): vendors first (they keep
  * off the houses), then gutters and poles, then compound walls round whatever else they leave room for.
+ * `elsewhere`: stalls placed by others, off Poly Road (town.ts planMirageSpot): no gutter slab, the rest the same.
  */
-export function buildStreetLife(scene: THREE.Scene, buildings: readonly Footprint[], roads: readonly RoadLine[]): StreetLife {
+export function buildStreetLife(scene: THREE.Scene, buildings: readonly Footprint[], roads: readonly RoadLine[], elsewhere: readonly Stall[] = []): StreetLife {
   // Houses, and the ground in front of every door, are kept clear of stalls and poles.
   const houses = [...buildings.map((f) => f.ring), ...buildings.flatMap((f) => (f.interior ? [f.interior.apron] : []))];
   // Everything static goes into two baked meshes (one draw call each), collision into invisible boxes.
-  const b: StreetBatches = { opaque: new StaticBatch(), twoSided: new StaticBatch(), blocks: [], seats: [], props: new RealProps() };
+  const b: Batches = { opaque: new StaticBatch(), concrete: new StaticBatch(), twoSided: new StaticBatch(), blocks: [], seats: [], props: new RealProps() };
   const wires: number[] = []; // power lines and washing lines: one draw call
   const solids = () => [...collidersFromScene(scene), ...b.blocks.map(rectOf)];
-  const stalls = planMarket(houses, roads, collidersFromScene(scene));
+  const roadside = planMarket(houses, roads, collidersFromScene(scene));
+  const stalls = [...roadside, ...elsewhere]; // the others last, so the roadside ones keep their own draws
   const fires = buildMarket(scene, stalls, b);
   const shopFronts = (scene.getObjectByName('shops')?.userData.fronts ?? []) as number[];
-  buildGutters(stalls, shopFronts, b);
+  buildGutters(roadside, shopFronts, b);
   const poles = planPoles(houses, solids());
   buildPoles(poles, buildings, b, wires);
   const compounds = planCompounds(buildings, roads, solids());
   const { keepClear, lines } = buildCompounds(scene, compounds, b);
   wires.push(...lines);
-  addNewStreetProps(b, stalls, shopFronts, roads);
+  addNewStreetProps(b, stalls, roads);
 
   scene.add(b.opaque.mesh('street', stage1SurfaceMaterial()));
+  if (!b.concrete.empty) scene.add(b.concrete.mesh('street concrete', castConcrete()));
   // The shaded street edges take the garden HDRI; the workshop props take their own in automobile.ts. Neither
   // replaces the sky or sets scene.environment.
   b.props.addTo(scene, 'street props', 110, 'gardens'); // real models (realProps.ts), once they load
@@ -146,11 +151,11 @@ export function buildStreetLife(scene: THREE.Scene, buildings: readonly Footprin
 
 /**
  * The user's 27–28 November small props, placed where the same things really sit in Ho: exercise books and a second
- * crate on a kiosk counter, a spare shutter at a shop, cushions on a chop-bar bench. Every one goes through RealProps,
+ * crate on a kiosk counter, cushions on a chop-bar bench. Every one goes through RealProps,
  * which bakes the model into the street's chunks after it loads; none adds a collider, a seat or a ground-height entry,
  * so no road, gate lane or bus route changes. `safe` keeps the larger pieces off every mapped road as well.
  */
-function addNewStreetProps(b: StreetBatches, stalls: readonly Stall[], shopFronts: readonly number[], roads: readonly RoadLine[]): void {
+function addNewStreetProps(b: StreetBatches, stalls: readonly Stall[], roads: readonly RoadLine[]): void {
   const safe = (x: number, z: number, clear: number) => roadDistance(roads, x, z) > clear;
   const frontOf = (s: Stall) => (s.side > 0 ? s.minX : s.maxX);
   const near = (s: Stall) => (s.minZ + s.maxZ) / 2;
@@ -176,13 +181,6 @@ function addNewStreetProps(b: StreetBatches, stalls: readonly Stall[], shopFront
     const x = frontOf(chop) + chop.side * 1.25;
     const z = near(chop);
     if (safe(x, z, 1.2)) b.props.add('pillows', { x, z, y: 0.46, rotY: chop.side * Math.PI / 2 });
-  }
-
-  const shopZ = shopFronts[2] ?? shopFronts[0];
-  if (shopZ !== undefined) {
-    // shopfronts.ts puts the wall at min(walkwayEdge(z), walkwayEdge(z + w)); the spare shutter rests just outside it.
-    const x = Math.min(roadCentreX(shopZ), roadCentreX(shopZ + 4)) - APPROACH.roadWidth / 2 - APPROACH.shoulder + 0.18;
-    if (safe(x, shopZ, 1.2)) b.props.add('shutter', { x, z: shopZ, y: 0.32, rotY: Math.PI / 2 });
   }
 }
 
@@ -272,8 +270,15 @@ function openRuns(line: readonly Point2[], roads: readonly RoadLine[]): Point2[]
   return runs;
 }
 
-/** The gutters (channel and both kerbs) and a slab across in front of every stall and shop, into the street's batch. */
-function buildGutters(stalls: readonly Stall[], shopFronts: readonly number[], b: StreetBatches): void {
+/** The photographed concrete the kerbs and slabs are cast in. Not ground to ground.ts: people walk as they did before. */
+function castConcrete(): THREE.Material {
+  const m = pavementMaterial('concrete', 0xffffff, 1.35, true);
+  delete m.userData.ground;
+  return m;
+}
+
+/** The gutters (channel and both kerbs) and a slab across in front of every stall and shop, into the street's batches. */
+function buildGutters(stalls: readonly Stall[], shopFronts: readonly number[], b: Batches): void {
   const D = STREET.drain;
   const crossing = crossingRoads();
   const lines = gutterLines();
@@ -284,8 +289,8 @@ function buildGutters(stalls: readonly Stall[], shopFronts: readonly number[], b
       // two flickered, by the gate); its lips abut it on the same layer.
       b.opaque.add(roadStrip(run, D.width, LAYER.concrete), flat, GUTTER);
       const k = D.width / 2 + D.lip / 2;
-      b.opaque.add(roadStrip(offsetLine(run, k), D.lip, LAYER.concrete), flat, CONCRETE);
-      b.opaque.add(roadStrip(offsetLine(run, -k), D.lip, LAYER.concrete), flat, CONCRETE);
+      b.concrete.add(roadStrip(offsetLine(run, k), D.lip, LAYER.concrete), flat, CONCRETE);
+      b.concrete.add(roadStrip(offsetLine(run, -k), D.lip, LAYER.concrete), flat, CONCRETE);
       sectionDetail(run, b);
     }
   }
@@ -294,7 +299,7 @@ function buildGutters(stalls: readonly Stall[], shopFronts: readonly number[], b
   const across = D.width + 2 * D.lip + 0.3;
   const slab = (line: readonly Point2[], z: number) => {
     const [x] = atZ(line, z);
-    if (roadDistance(crossing, x, z) > 1) b.opaque.box({ x, z, w: across, d: D.slab, h: 0.07, y: 0.02 }, CONCRETE);
+    if (roadDistance(crossing, x, z) > 1) b.concrete.box({ x, z, w: across, d: D.slab, h: 0.07, y: 0.02 }, CONCRETE);
   };
   for (const s of stalls) slab(s.side < 0 ? lines[0] : lines[1], (s.minZ + s.maxZ) / 2);
   for (const z of shopFronts) slab(lines[0], z);

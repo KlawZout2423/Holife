@@ -10,6 +10,7 @@
 
 import * as THREE from 'three';
 import { EMOTES, EMOTE_IDS, type EmoteId } from '../network/socialProtocol.ts';
+import { rise } from '../scene/hills.ts';
 
 /** Our own id in the overhead layer (the server's id for us comes and goes with the connection). */
 export const SELF = 'self';
@@ -177,7 +178,7 @@ export function createOverheads(): Overheads {
         const saying = !!t && t.sayUntil > now;
         const emoting = !!t && t.emoteUntil > now;
         if (!saying && !emoting && !p.speaking) continue;
-        v.set(p.x, p.y + HEAD_TOP, p.z);
+        v.set(p.x, p.y + HEAD_TOP + rise(p.x, p.z) - rise(eye.x, eye.z), p.z); // as they are drawn, on the hills
         const d = v.distanceTo(eye);
         v.project(camera);
         if (d > OVERHEAD_RANGE || v.z > 1 || Math.abs(v.x) > 1.3 || Math.abs(v.y) > 1.3) continue;

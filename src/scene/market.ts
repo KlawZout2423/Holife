@@ -15,7 +15,7 @@ import { boxes, LAYER, roundFootprint, seeded, type BoxSpec, type FlatSpec, type
 import { APPROACH, BOUNDS, STREET } from './layout.ts';
 import { DRUM, signboards, StaticBatch, UNIT_FLAT, umbrellaGeometry, type Signboard, type SmokeSpot } from './props.ts';
 import { stage1ContainerMaterial } from './nature.ts';
-import { PROP_MODELS, type RealProps } from './realProps.ts';
+import { PROP_MODELS, type PropName, type RealProps } from './realProps.ts';
 
 export type StallKind = 'kiosk' | 'umbrella' | 'produce' | 'food' | 'grill' | 'chop bar' | 'drinking spot';
 
@@ -25,6 +25,8 @@ export interface Stall extends Rect {
   stretch: string;
   /** -1: on the -x side of its road, facing +x; +1: on the +x side, facing -x. */
   side: -1 | 1;
+  /** The name on its board, where the real place has one (Mirage's, town.ts); otherwise one is made up. */
+  name?: string;
 }
 
 /** Length along the road and depth back from it. [guess] */
@@ -137,15 +139,13 @@ export function ringNear(ring: readonly number[], r: Rect, by: number): boolean 
 // [guess] colours and names.
 const KIOSK_COLOURS = [0xf2c230, 0x2563a6, 0xc0392b, 0x2e8b57, 0xe8e8e2, 0xe67e22, 0x7d3c98];
 const UMBRELLA_COLOURS = [0xc0392b, 0xf1c40f, 0x1f6fb2, 0x27ae60, 0xe67e22, 0x8e44ad];
-const TABLE_COLOURS = [0x8b6a45, 0x2f62b0, 0x2e7d32, 0x7a5c3e, 0xb03a2e];
-const PRODUCE = [0xf39c12, 0xc0392b, 0xb5651d, 0x9aa53a, 0xe74c3c, 0xd4ac0d, 0x6e8b3d, 0xf5cba7]; // oranges, tomatoes, onions, plantain, pepper, garden eggs...
+const TABLE_COLOURS = [0xffffff, 0xc9b79c, 0xe8d8bf, 0xa98f72, 0xd6c4a6]; // how weathered the wood is: multiplies the table's photo
 const CHAIR_COLOURS = [0xffffff, 0xffffff, 0xffffff, 0xd2453a, 0x2f79c6, 0x3c9a63]; // the photo is white plastic
 /** What table-top sellers heap up, as real models. */
 type Produce = 'onion' | 'sweetPotato' | 'citrus' | 'avocado' | 'tomato' | 'pepper' | 'gardenEgg';
 /** Tomatoes, onions and pepper most, as on any Ghanaian seller's table. */
 const PRODUCE_KINDS: Produce[] = ['tomato', 'tomato', 'tomato', 'onion', 'onion', 'pepper', 'pepper', 'gardenEgg', 'sweetPotato', 'citrus', 'avocado'];
 const ALUMINIUM = 0xc3c6ca;
-const WOOD = 0x7a5c3e;
 const KIOSK_NAMES = ['MOBILE MONEY', 'AIRTIME & DATA', 'PHONE ACCESSORIES', 'PROVISIONS', 'PRINTING & LAMINATION', 'COLD WATER & MINERALS', 'SHOE REPAIRS', 'PHOTOCOPY'];
 const FOOD_NAMES = ['WAAKYE', 'KENKEY & FISH', 'FRIED YAM', 'BANKU & TILAPIA', 'RED RED', 'KOKO & KOOSE', 'JOLLOF RICE', 'TEA & BREAD'];
 const CHOP_NAMES = ['GOD IS GOOD CHOP BAR', "MAAME'S KITCHEN", 'HOME TOUCH CHOP BAR'];
@@ -245,6 +245,13 @@ function buildStall(st: Stall, p: Parts, rand: () => number, real: RealProps): v
     p.smoke.push({ x: X(v), y: 0.6, z });
   };
 
+  // Furniture: a real model filling the box v0..v1 by za..zb, its user facing the road (`yaw`), and the solid box itself.
+  const piece = (name: PropName, v0: number, v1: number, za: number, zb: number, h: number, yaw = toRoad, tint?: number) => {
+    const b = box(v0, v1, za, zb, h);
+    p.hidden.push(b);
+    real.fill(name, { x: b.x, z: b.z, rotY: yaw, w: b.d, h, d: b.w, tint });
+  };
+
   switch (st.kind) {
     case 'kiosk': {
       const body = box(0.3, 2.3, z0 + 0.1, z1 - 0.1, 2.45, 0, pick(KIOSK_COLOURS));
@@ -263,15 +270,24 @@ function buildStall(st: Stall, p: Parts, rand: () => number, real: RealProps): v
       p.detail.push(box(0.2, 0.26, zc - 0.93, zc + 0.93, 1.17, 0.94, 0x55504a)); // hatch surround
       p.detail.push(box(0.26, 0.31, zc - 0.8, zc + 0.8, 1.05, 0.95, 0x2a2420)); // the open hatch
       p.detail.push(box(-0.05, 0.31, zc - 0.95, zc + 0.95, 0.06, 0.95, 0xd8d2c4)); // counter with a projecting lip
-      for (let i = 0; i < 3; i++) p.detail.push(box(0.05, 0.22, zc - 0.6 + i * 0.45, zc - 0.35 + i * 0.45, 0.14 + rand() * 0.1, 0.97, pick(PRODUCE)));
+      // Provisions on the counter, washing liquid at its other end, and the carton they came in by the door.
+      for (let i = 0; i < 3 * 2; i++) rand(); // the three plain boxes that stood here drew six: later stalls stay as they were
+      real.add('provisions', { x: X(0.13), z: zc + 0.66, y: 1.01, rotY: fromRoad });
+      for (const dz of [-0.9, -0.83]) real.add('cleaner', { x: X(0.12), z: zc + dz, y: 1.01, rotY: fromRoad, scale: 0.85 });
+      for (const [k, dz] of [-0.42, -0.14, 0.14].entries()) real.add('bread', { x: X(0.1), z: zc + dz, y: 1.01, rotY: fromRoad + k * 0.4, scale: 1.9 });
+      real.add('carton', { x: X(0.06), z: z1 - 0.3, rotY: fromRoad + 0.15, scale: 0.9 });
+      p.hidden.push(box(-0.14, 0.26, z1 - 0.55, z1 - 0.05, 0.31));
       sign(0.27, 2.17, zc, st.maxZ - st.minZ - 0.5, 0.38, pick(KIOSK_NAMES));
       break;
     }
     case 'umbrella':
     case 'food': {
-      p.solid.push(box(0.2, 0.9, zc - 0.65, zc + 0.65, 0.78, 0, pick(TABLE_COLOURS)));
+      piece('table', 0.2, 0.9, zc - 0.65, zc + 0.65, 0.78, toRoad, pick(TABLE_COLOURS));
       if (st.kind === 'umbrella') {
         for (const dz of [-0.42, 0, 0.42]) pile(0.55, zc + dz, 0.78, pick(PRODUCE_KINDS));
+        // A sack of maize or gari beside the table.
+        p.hidden.push(box(0.05, 0.9, zc + 0.73, zc + 1.27, 0.28));
+        real.add('sack', { x: X(0.47), z: zc + 1.0, rotY: Math.PI / 2 });
         if (rand() < 0.5) {
           // Yam, laid on the ground in front of the table, three and two on top.
           p.hidden.push(box(0.02, 0.52, zc - 1.22, zc - 0.72, 0.26));
@@ -294,8 +310,9 @@ function buildStall(st: Stall, p: Parts, rand: () => number, real: RealProps): v
       break;
     }
     case 'grill': {
-      p.solid.push(box(0.3, 0.85, zc - 0.55, zc + 0.55, 0.85, 0, 0x3b3b3b));
-      p.glow.push(box(0.35, 0.8, zc - 0.5, zc + 0.5, 0.02, 0.85, 0xff5a1f));
+      // Two oil drums cut into stoves, side by side, the skewers laid across the coals.
+      piece('drumStove', 0.3, 0.85, zc - 0.55, zc + 0.55, 0.85);
+      for (const dz of [-0.275, 0.275]) p.glow.push(box(0.39, 0.76, zc + dz - 0.185, zc + dz + 0.185, 0.02, 0.83, 0xff5a1f));
       for (let i = 0; i < 6; i++) p.detail.push(box(0.38, 0.77, zc - 0.42 + i * 0.16, zc - 0.39 + i * 0.16, 0.03, 0.89, 0x6b3a1f)); // skewers
       sign(0.29, 0.55, zc, 0.9, 0.24, 'KHEBAB');
       stool(1.4, zc);
@@ -306,7 +323,7 @@ function buildStall(st: Stall, p: Parts, rand: () => number, real: RealProps): v
       p.floors.push({ x: X(2.3), z: zc, w: 4.6, d: z1 - z0 });
       for (const v of [0.15, 4.45]) for (const z of [z0 + 0.15, z1 - 0.15]) p.solid.push(box(v - 0.06, v + 0.06, z - 0.06, z + 0.06, v < 1 ? 2.75 : 2.35, 0, 0x6b4f35));
       addRoof(p, X, -0.3, 4.75, z0 - 0.15, z1 + 0.15, 2.8, 2.38, rand() < 0.5 ? 0x8a6a4c : 0x9aa0a6);
-      p.solid.push(box(3.75, 4.35, z0 + 0.7, z1 - 0.7, 0.95, 0, WOOD)); // serving counter
+      piece('counter', 3.75, 4.35, z0 + 0.7, z1 - 0.7, 0.95); // serving counter
       for (const z of [z0 + 1.6, zc, z1 - 1.6]) real.add('pot', { x: X(4.05), z, y: 0.95, scale: 2.1, rotY: rand() * Math.PI * 2 });
       // The gas cylinder they cook on, behind the counter's end, and water in yellow gallons.
       real.add('gas', { x: X(4.1), z: z1 - 0.45 });
@@ -314,8 +331,9 @@ function buildStall(st: Stall, p: Parts, rand: () => number, real: RealProps): v
       real.add('gallon', { x: X(4.47), z: z0 + 1.0, rotY: toRoad });
       real.add('gallon', { x: X(4.47), z: z0 + 1.35, rotY: toRoad + 0.3 });
       p.hidden.push(box(4.3, 4.6, z0 + 0.8, z0 + 1.55, 0.32));
-      p.solid.push(box(1.55, 2.15, z0 + 1.0, z1 - 1.0, 0.75, 0, 0x8b6a45)); // long table
-      p.solid.push(box(1.0, 1.35, z0 + 1.0, z1 - 1.0, 0.45, 0, WOOD), box(2.35, 2.7, z0 + 1.0, z1 - 1.0, 0.45, 0, WOOD)); // benches
+      piece('table', 1.55, 2.15, z0 + 1.0, z1 - 1.0, 0.75, toRoad, 0xe8d8bf); // long table
+      piece('bench', 1.0, 1.35, z0 + 1.0, z1 - 1.0, 0.45, fromRoad);
+      piece('bench', 2.35, 2.7, z0 + 1.0, z1 - 1.0, 0.45);
       for (let z = z0 + 1.4; z <= z1 - 1.4 + 1e-9; z += 0.62) {
         p.seats.push({ x: X(1.18), z, y: 0.45, yaw: fromRoad }, { x: X(2.52), z, y: 0.45, yaw: toRoad });
       }
@@ -344,16 +362,16 @@ function buildStall(st: Stall, p: Parts, rand: () => number, real: RealProps): v
         }
       }
       // Chest freezer against the back, out of the way of anyone getting up from the chairs.
-      p.solid.push(box(4.15, 4.8, zc - 0.5, zc + 0.5, 0.9, 0, 0xf0f0f0));
-      p.detail.push(box(4.13, 4.82, zc - 0.52, zc + 0.52, 0.08, 0.9, 0xc0392b));
+      piece('freezer', 4.15, 4.8, zc - 0.5, zc + 0.5, 0.9);
       // Crates of minerals and beer, stacked three high, two deep.
       p.hidden.push(box(4.2, 4.75, z0 + 0.45, z0 + 1.0, 0.8));
       for (const dz of [0, 0.3]) for (let k = 0; k < 3; k++) {
         real.add('crate', { x: X(4.48), z: z0 + 0.58 + dz, y: k * PROP_MODELS.crate.size[1], rotY: Math.PI / 2 + (rand() - 0.5) * 0.08 });
       }
-      p.solid.push(box(4.3, 4.7, z1 - 1.0, z1 - 0.6, 1.0, 0, 0x1a1a1a)); // the speaker
+      piece('speaker', 4.3, 4.7, z1 - 1.0, z1 - 0.6, 1.0);
       p.detail.push(box(0.06, 0.11, zc - 1.7, zc + 1.7, 0.55, 2.5, 0x2b2724));
-      sign(0.05, 2.77, zc, 3.3, 0.5, pick(SPOT_NAMES));
+      const madeUp = pick(SPOT_NAMES); // always drawn, so naming one spot leaves every later stall as it was
+      sign(0.05, 2.77, zc, 3.3, 0.5, st.name ?? madeUp);
       break;
     }
   }

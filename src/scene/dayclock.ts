@@ -12,6 +12,7 @@
 // seconds per real second).
 import * as THREE from 'three';
 import { GEO_ANCHOR } from './geo.ts';
+import { rise } from './hills.ts';
 import { DAYLIGHT, hazeColor, MOMENT, skyTurn, solarPosition, sunDirection, type Daylight } from './sky.ts';
 import { setScopedEnvironmentLevel, setScopedEnvironmentRotation } from './scopedEnvironments.ts';
 import { setStage1EnvironmentLevel, setStage1EnvironmentRotation } from './stage1Materials.ts';
@@ -142,7 +143,8 @@ export class DayClock {
   /** Keeps the moon's disc in its place in the sky, as seen from the camera (call each frame). */
   follow(camera: THREE.Camera): void {
     const far = 8000;
-    this.moon.position.copy(camera.position).addScaledVector(this.moonDir, far);
+    const m = this.moon.position.copy(camera.position).addScaledVector(this.moonDir, far);
+    m.y += rise(camera.position.x, camera.position.z) - rise(m.x, m.z); // everything is drawn raised by the ground under it; the moon isn't on any
     this.moon.scale.setScalar(far * 0.0093 * CLOCK.moonSize);
   }
 
@@ -187,7 +189,7 @@ export class DayClock {
     setScopedEnvironmentLevel(l.photo);
     // Dusk haze catches the low sun, then gives way to the moon's blue as full night comes on.
     const warmHaze = l.warm * (1 - this.darkness);
-    const haze = this.base.haze.clone().lerp(CLOCK.low, 0.35 * warmHaze).multiplyScalar(l.photo);
+    const haze = this.base.haze.clone().lerp(CLOCK.low, 0.55 * warmHaze).multiplyScalar(l.photo);
     if (this.scene.fog) (this.scene.fog as THREE.Fog).color.copy(haze);
     if (!(this.scene.background as THREE.Texture | null)?.isTexture) this.scene.background = haze; // before the photo loads
     this.background = this.scene.background;

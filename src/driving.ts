@@ -15,6 +15,7 @@ import type { GroundKind } from './ground.ts';
 import type { Walls } from './walls.ts';
 import type { Carrier } from './seating.ts';
 import { BIKE } from './scene/bikeSpec.ts';
+import { rise } from './scene/hills.ts';
 
 const G = 9.81;
 
@@ -314,7 +315,8 @@ export function turnRadius(steer: number, spec: VehicleSpec = RE): number {
 
 /**
  * Steps a keke by dt: the controls (null: nobody driving, the brake held), its speed, steering, movement with
- * collision, and its lean and ride height. `people` it stops for; `passengers` slow it.
+ * collision, and its lean and ride height. `people` AI drivers stop for; `passengers` slow it. `player` is the
+ * player driving: it takes no automatic braking.
  */
 export function stepVehicle(
   spec: VehicleSpec,
@@ -334,14 +336,13 @@ export function stepVehicle(
   const near = nearBoxes(c, world.colliders, Math.abs(m.speed) * dt + 3, spec);
   m.grip = gripUnder(c, world, spec);
   const rolling = rollingUnder(c, world, spec);
-  const slope = underWheels(c, world.ground, spec).pitch; // up the way it faces is positive
+  const slope = underWheels(c, world.ground, spec).pitch + hillUnder(c, spec); // up the way it faces is positive
   const drifting = !!(spec.drift && controls?.handbrake && Math.abs(m.speed) > 2);
   const tip = tipAccel(passengers, spec);
-  // Somebody in the road ahead: the driver brakes to stop short of them (hitting them is still never allowed: move()).
-  // The player's own car only brakes by itself for somebody right ahead (an emergency brake): people walking at the
-  // roadside further on are the player's to steer round, not a reason for the car to crawl.
-  const watch = player ? PLAYER_WATCH : AI_WATCH;
-  const hold = controls && controls.pedal < 0 && m.speed <= 0.05 ? 0 : brakeFor(c, m.speed, people, spec, watch); // backing away: let it
+  // Somebody in the road ahead: an AI driver brakes to stop short of them (hitting them is still never allowed:
+  // move()). The player drives their own vehicle: no automatic braking, so people near the road never grab the pedals.
+  // Backing away is the player's too, so the brake is never held on either.
+  const hold = player || (controls && controls.pedal < 0 && m.speed <= 0.05) ? 0 : brakeFor(c, m.speed, people, spec);
   if (hold > 0) m.blocked = true;
   // Short steps: no more than 20 cm a step (a third of a footprint circle, so nothing thin is driven through).
   const n = Math.max(1, Math.ceil(dt / (1 / 60)), Math.ceil((Math.abs(m.speed) * dt) / 0.2));
@@ -385,11 +386,12 @@ export function stepKeke(
   dt: number,
   people: readonly Person[] = [],
   passengers = 0,
+  player = false,
 ): void {
-  stepVehicle(RE, c, m, controls, world, dt, people, passengers);
+  stepVehicle(RE, c, m, controls, world, dt, people, passengers, player);
 }
 
-/** Steps the generated commuter bike; `player` narrows the auto-brake watch just as it does for cars. */
+/** Steps the generated commuter bike; `player` turns off the AI auto-brake just as it does for cars. */
 export function stepMotorbike(
   c: Carrier,
   m: Motion,
@@ -419,7 +421,8 @@ function longitudinal(m: Motion, k: DriveControls | null, mass: number, grip: nu
       force = pedal * sound * Math.min(spec.pull, spec.power / Math.max(v, 0.5));
     }
   } else if (pedal < 0) {
-    if (v > 0.2 || (v >= 0 && m.still < REVERSE_AFTER)) brake = Math.max(brake, -pedal * spec.brake);
+    // Only wait REVERSE_AFTER when shifting down from forward/neutral; once already in reverse gear, keep pulling.
+    if (v > 0.2 || (v >= 0 && m.gear >= 0 && m.still < REVERSE_AFTER)) brake = Math.max(brake, -pedal * spec.brake);
     else if (m.engine) force = pedal * spec.reverse.pull * Math.max(0, 1 - -v / spec.reverse.top);
   }
   brake = Math.min(brake, grip * G);
@@ -428,6 +431,8 @@ function longitudinal(m: Motion, k: DriveControls | null, mass: number, grip: nu
   const effBrake = brake * (0.65 + 0.35 * Math.min(1, Math.abs(v) / 6));
   // Up a slope gravity holds it back, down one it runs on (and a car let go on a hill rolls, unless the brakes hold it).
   let next = v + ((force - spec.drag * v * Math.abs(v)) / mass - G * Math.sin(slope)) * h;
+  // Don't let downhill gravity creep a stopped vehicle forward while the driver is actively holding reverse.
+  if (pedal < 0 && brake === 0 && hold === 0 && v <= 0.05 && next > 0) next = 0;
   // What only ever slows it, never pushes it back the other way: the brakes, the tyres, the engine off the throttle.
   // (So with the parking brake on, first gear can't pull it away: 3.2 m/s² against 2.3.)
   const slow = (effBrake + spec.rolling * rolling * G + (pedal === 0 && m.engine ? spec.engineBrake : 0)) * h;
@@ -566,6 +571,8 @@ function move(c: Carrier, m: Motion, world: DriveWorld, near: readonly Rect[], p
         c.yaw = wrap(c.yaw + clamp(turn, -1, 1) * Math.min(1, Math.abs(v) * h * 0.8));
         if (!footprintClear(c, world, near, spec)) c.yaw = wrap(c.yaw - clamp(turn, -1, 1) * Math.min(1, Math.abs(v) * h * 0.8));
       }
+      // Pinned head-on or tail-on with virtually no movement: stop phantom speed so wheels don't spin in place.
+      if (into < -0.7 && Math.hypot(c.x - prev.x, c.z - prev.z) < Math.abs(v * h) * 0.15) m.speed = 0;
     }
   }
   m.touching = touching;
@@ -637,9 +644,8 @@ function intoPeople(c: Carrier, prev: { x: number; z: number; yaw: number }, peo
 const STOP_SHORT = 1.2;
 /** Needing less braking than EASY (m/s²) and further than `near` (m), stopping can wait: they may step aside. */
 const EASY = 1;
-/** [guess] An AI driver watches 30 m ahead; the player's car brakes by itself only for somebody within 6 m. */
+/** [guess] An AI driver watches 30 m ahead for people in its lane. */
 const AI_WATCH = { look: 30, near: 10 };
-const PLAYER_WATCH = { look: 6, near: 3 };
 
 /**
  * The braking (m/s², EASY to the brakes' spec.brake) that somebody standing in the keke's way calls for, enough to stop
@@ -768,6 +774,13 @@ export function restOn(c: Carrier, m: Motion, ground: (x: number, z: number) => 
   c.roll = t.roll + m.roll;
 }
 
+/** How steeply the hill it stands on climbs, the way it faces (radians). It is drawn leaning with it; here it pulls. */
+function hillUnder(c: Carrier, spec: VehicleSpec): number {
+  const [s, k] = [Math.sin(c.yaw), Math.cos(c.yaw)];
+  const at = (lz: number) => rise(c.x + lz * s, c.z + lz * k);
+  return Math.atan2(at(spec.frontAxle) - at(spec.rearAxle), spec.wheelbase);
+}
+
 /** The height of the road under the keke's middle, and how its three wheels' heights tip it. */
 function underWheels(c: Carrier, ground: (x: number, z: number) => number, spec: VehicleSpec = RE): { base: number; pitch: number; roll: number } {
   const s = Math.sin(c.yaw);
@@ -798,7 +811,7 @@ function engine(m: Motion, k: DriveControls | null, dt: number, spec: VehicleSpe
   m.started += dt;
   const pedal = k ? k.pedal : 0;
   const kmh = Math.abs(m.speed) * 3.6;
-  if (m.speed < -0.05 || (pedal < 0 && m.speed <= 0.05 && m.still >= REVERSE_AFTER)) m.gear = -1;
+  if (m.speed < -0.05 || (pedal < 0 && m.speed <= 0.05 && (m.gear < 0 || m.still >= REVERSE_AFTER))) m.gear = -1;
   else if (m.gear < 1) m.gear = 1;
   m.shifting = Math.max(0, m.shifting - dt);
   const reverseTop = Math.max(14, spec.reverse.top * 3.6 * 1.05); // km/h at 5500 rpm in reverse

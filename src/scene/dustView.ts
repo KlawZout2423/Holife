@@ -4,6 +4,7 @@
 // puff is turned its own way. Sizes are true metres (the camera's field of view and the canvas height), capped on
 // screen so a cloud right at the camera can't fill it (the HD 520 pays for every pixel of overdraw).
 import * as THREE from 'three';
+import { hillUniforms } from './hillShader.ts';
 import { DUST, type Dust } from '../dust.ts';
 
 /** [photo-matched by eye] dry-season laterite dust, and tyre smoke. */
@@ -76,6 +77,7 @@ export function createDustView(scene: THREE.Scene): DustView {
     },
   ]) as Record<string, THREE.IUniform>;
   const tex = puffTexture();
+  Object.assign(uniforms, hillUniforms); // shared: the ground it is raised by
   uniforms.uPuff.value = tex;
   uniforms.uHasPuff.value = tex ? 1 : 0;
   const material = new THREE.ShaderMaterial({
@@ -92,9 +94,10 @@ export function createDustView(scene: THREE.Scene): DustView {
       varying float vAlpha;
       varying vec3 vLook;
       #include <fog_pars_vertex>
+      #include <clipping_planes_pars_vertex>
       void main() {
-        vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-        gl_Position = projectionMatrix * mvPosition;
+        vec3 transformed = position;
+        #include <project_vertex>
         gl_PointSize = min(aSize * uScale / max(0.1, -mvPosition.z), uMax);
         vAlpha = aAlpha;
         vLook = aLook;

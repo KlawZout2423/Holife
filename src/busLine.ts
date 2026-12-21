@@ -1,7 +1,7 @@
-// The HTU bus line, the job: the hostel buses carry students between Defiat Hostel, the main gate, Mirage and UHAS,
+// The HTU bus line, the job: the hostel buses carry students between Defiat Hostel, the main gate, Mawuli School and UHAS,
 // and drivers are put on the roster for runs. In the morning a run takes them to school: everybody gets on at the
-// hostel bus park, the HTU students get off outside the main gate, and the rest ride on through the town to Mirage
-// and UHAS before the bus comes back empty. From noon a run brings them back: out to UHAS and Mirage, the HTU
+// hostel bus park, the HTU students get off outside the main gate, and the rest ride on through the town to Mawuli School
+// and UHAS before the bus comes back empty. From noon a run brings them back: out to UHAS and Mawuli School, the HTU
 // students at the gate, and everybody off at the hostel. Drive safely (no bumps, no crashes, not too fast) and the
 // run pays a wage and a cedi a student; drive badly and the students report you, and it pays nothing.
 //
@@ -16,7 +16,7 @@ import type { P } from './busRoute.ts';
 export type RunKind = 'toCampus' | 'toHostels';
 /** Where somebody on the bus is going. */
 export type Dest = 'gate' | 'mirage' | 'uhas' | 'hostel';
-/** The line's stops: the bus park, the gate on the way out (Gbalave Street) and back (Poly Road), Mirage, UHAS junction, the hostel. */
+/** The line's stops: the bus park, the gate on the way out (Gbalave Street) and back (Poly Road), Mawuli School, the Sogakofe Road stop for UHAS, the hostel. */
 export type StopId = 'bay' | 'gateIn' | 'gateOut' | 'mirage' | 'uhas' | 'hostel';
 
 /** [guess] unless marked. Money in pesewas, times in game hours unless it says seconds. */
@@ -30,7 +30,7 @@ export const BUS = {
   wage: 2500,
   perStudent: 100,
   smoothBonus: 500,
-  /** How many ride: HTU students (to or from the gate), and those for the town, at Mirage and at UHAS. */
+  /** How many ride: HTU students (to or from the gate), and those for the town, at Mawuli School and at UHAS. */
   htu: [4, 6] as const,
   mirage: [1, 2] as const,
   uhas: [1, 3] as const,
@@ -51,7 +51,7 @@ export const BUS = {
   leaveReach: 25,
   /** Seconds out of the driver's seat in the middle of a run before it's given up as abandoned. */
   abandon: 60,
-  /** Real seconds the trip to Mirage and UHAS takes on your screen (it is off the map: a card), and an AI bus's. */
+  /** Real seconds the trip to Mawuli School and UHAS takes on your screen (it is off the map: a card), and an AI bus's. */
   awayCard: 7,
   awayAI: 70,
   /** Seconds a run waits at a stop for the people getting on or off before going without them. */
@@ -296,7 +296,7 @@ export class BusRun {
   /** Gets the people at `stop` on or off; true when that's done. */
   private serve(stop: StopId, ev: RunEvent[]): boolean {
     // boarding stops: the bus park (toCampus), the gate on Poly Road (toHostels), and
-    // Mirage/UHAS (toHostels — picking up passengers there)
+    // Mawuli School/UHAS (toHostels — picking up passengers there)
     const boarding = stop === 'bay' || stop === 'gateOut' ||
       (stop === 'mirage' && this.dep.kind === 'toHostels') ||
       (stop === 'uhas'   && this.dep.kind === 'toHostels');
@@ -342,7 +342,7 @@ export class BusRun {
     }
   }
 
-  /** Off the map: those for Mirage and UHAS get off (to school), or on (home). */
+  /** Off the map: those for Mawuli School and UHAS get off (to school), or on (home). */
   private goAway(ev: RunEvent[]): void {
     const lines: string[] = [];
     if (this.dep.kind === 'toCampus') {
@@ -350,7 +350,7 @@ export class BusRun {
       const u = this.crowd.aboard('uhas');
       const g = this.crowd.aboard('gate');
       this.delivered += m + u;
-      lines.push(m ? `Mirage: ${m} got off.` : 'Mirage: nobody for here.', u ? `UHAS: ${u} got off.` : 'UHAS: nobody for here.');
+      lines.push(m ? `Mawuli School: ${m} got off.` : 'Mawuli School: nobody for here.', u ? `UHAS: ${u} got off.` : 'UHAS: nobody for here.');
       if (g) lines.push(`${g} for HTU rode all the way and took a trotro back.`);
       this.crowd.swap(['mirage', 'uhas', 'gate'], []);
       lines.push('Back to Ho, empty.');
@@ -359,7 +359,7 @@ export class BusRun {
       const u = n(BUS.uhas);
       const m = n(BUS.mirage);
       this.crowd.swap([], [{ to: 'hostel', n: u + m }]);
-      lines.push(`UHAS: ${u} got on.`, `Mirage: ${m} got on.`, 'Back to Ho for the HTU students.');
+      lines.push(`UHAS: ${u} got on.`, `Mawuli School: ${m} got on.`, 'Back to Ho for the HTU students.');
     }
     this.stage = 'away';
     this.awayLeft = this.scored ? BUS.awayCard : BUS.awayAI;
@@ -432,6 +432,8 @@ export class BusRoster {
   readonly buses: number;
   /** Runs you've taken: departure id -> its departure. */
   readonly mine = new Map<string, Departure>();
+  /** Of those, the ones that wait for you however late you are (the opening story's first job). */
+  private readonly waiting = new Set<string>();
   private readonly offered = new Set<string>();
   private wait: number = OFFER.first;
 
@@ -455,15 +457,18 @@ export class BusRoster {
     return d;
   }
 
-  take(d: Departure): void {
+  /** The run is yours; `waits`: it never goes back to its driver, however late you are (a new player's first job). */
+  take(d: Departure, opts: { waits?: boolean } = {}): void {
     this.mine.set(d.id, d);
     this.offered.add(d.id);
+    if (opts.waits) this.waiting.add(d.id);
+    else this.waiting.delete(d.id);
   }
 
   /** Your runs nobody started in time: given back to their drivers. */
   expired(hours: number): Departure[] {
     const out: Departure[] = [];
-    for (const d of this.mine.values()) if (hours > d.at + OFFER.late) out.push(d);
+    for (const d of this.mine.values()) if (hours > d.at + OFFER.late && !this.waiting.has(d.id)) out.push(d);
     for (const d of out) this.mine.delete(d.id);
     return out;
   }
@@ -471,5 +476,6 @@ export class BusRoster {
   /** You've started (or finished) it: no longer waiting for you. */
   started(d: Departure): void {
     this.mine.delete(d.id);
+    this.waiting.delete(d.id);
   }
 }

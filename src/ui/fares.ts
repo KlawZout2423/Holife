@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import type { Fare, FareEvent } from '../fares.ts';
 import { cedis, WORK_AND_PAY, type Wallet } from '../wallet.ts';
+import { labelNearScale } from './labelScale.ts';
 import { hudColumn, toast, type LineKind } from './toast.ts';
 
 const CSS = `
@@ -92,10 +93,20 @@ export function labelSprite(text: string, bg: string, ink: string, height: numbe
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, depthWrite: false, transparent: true }));
-  sprite.scale.set((height * w) / 72, height, 1);
+  const [sw, sh] = [(height * w) / 72, height];
+  sprite.scale.set(sw, sh, 1);
   sprite.renderOrder = 10;
+  // Up close the tag shrinks with the distance (ui/labelScale.ts), so the one over somebody you walk up to talk to
+  // never covers the screen. Scaled just before it's drawn, for the camera drawing it.
+  sprite.onBeforeRender = (_r, _s, camera) => {
+    const k = labelNearScale(camera.position.distanceTo(tagAt.setFromMatrixPosition(sprite.matrixWorld)));
+    if (sprite.scale.y === sh * k) return;
+    sprite.scale.set(sw * k, sh * k, 1);
+    sprite.updateMatrixWorld(true);
+  };
   return sprite;
 }
+const tagAt = new THREE.Vector3();
 
 export function dispose(o: THREE.Object3D): void {
   o.traverse((c) => {

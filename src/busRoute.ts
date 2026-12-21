@@ -5,11 +5,14 @@
 // Why these roads: a coach can't turn off Gbalave Street into the main gate (a 140° turn on a junction about 20 m
 // across, with a row of posts on the kerb), and nowhere near Nogora Junction is wide enough to turn round in
 // (holife-b5's survey, 2026-11-27). So the bus stops outside the gate, where the students walk in, and leaves the
-// walkable world up Poly Road past Nogora Junction for Mirage and UHAS, coming back down it (busLine.ts).
+// walkable world up Poly Road past Nogora Junction, left at its end onto Sogakofe Road, past Mawuli School and out
+// towards Ho town and UHAS; it comes back the same way (busLine.ts). [osm] every road; checked 2026-12-17 against
+// the 2026 satellite: Poly Street ends at Sogakofe Road, nothing runs straight on.
 //
 // Pure: no three.js, no DOM.
 import type { DriveControls } from './driving.ts';
-import { APPROACH } from './scene/layout.ts';
+import { APPROACH, BOUNDS, TOWN } from './scene/layout.ts';
+import { OSM_ROADS } from './scene/osmData.ts';
 
 export interface P {
   x: number;
@@ -103,19 +106,50 @@ export const STOPS = {
   gateOut: { name: 'HTU Main Gate', z: 72 },
   /** [guess] The east road, northbound, beside the bus park (just short of its bays): everybody off for Defiat Hostel. */
   hostel: { name: 'Defiat Hostel', z: 98 },
-  /** The bus stops at Mirage (z≈500) on the extended Poly Road, picks up / drops off, then continues. */
-  mirage: { name: 'Mirage', z: 500 },
   /**
-   * The UHAS stop is at the branch junction on Poly Road (z=1200): the bus terminus. Students for UHAS walk the
-   * branch road east to the main gate (~290 m); the bus does not enter the campus (a 9 m coach cannot turn
-   * around on the dead-end branch). Past here the bus leaves the walkable world.
+   * [osm] On Sogakofe Road just short of Mawuli School's way in (TOWN.mawuli.entrance), both ways. The id stays
+   * `mirage` (saves, busLine.ts); until 2026-12-17 this stop was "Mirage" on a guessed Poly Road extension, but the
+   * real Mirage is behind the campus (layout.ts MIRAGE).
    */
-  uhas: { name: 'UHAS Junction', z: 1200 },
-  /** Up Poly Road past the UHAS junction, the bus is out of the walkable world (end of the line). */
-  exitZ: 1215,
-  /** And it comes back in here, southbound. */
-  backZ: 1218,
+  mirage: { name: 'Mawuli School', x: 201.9, z: 763.7 },
+  /**
+   * [guess] The last stop on Sogakofe Road before it leaves the map towards Ho town: students for UHAS (Sokode-Lokoe,
+   * off the map) change here. The id stays `uhas`.
+   */
+  uhas: { name: 'Sogakofe Road (for UHAS)', x: 418.3, z: 883.6 },
 };
+
+/**
+ * [osm] Sogakofe Road (OSM way 519541155, the Ho–Sogakofe highway) north-east from Poly Street's T-junction past Mawuli
+ * School, cut where it leaves the walkable world (6 m inside BOUNDS.maxX): the way the bus goes out of town.
+ */
+export const SOGAKOFE_OUT: readonly P[] = sogakofeOut();
+
+function sogakofeOut(): P[] {
+  const road = OSM_ROADS.find((r) => r.id === 519541155);
+  if (!road) throw new Error('Sogakofe Road (OSM 519541155) is missing from osmData.ts');
+  const pts: P[] = [];
+  for (let i = 0; i < road.line.length; i += 2) pts.push({ x: road.line[i], z: road.line[i + 1] });
+  // OSM lists it from Ho town south-west; the bus goes the other way, from the T-junction.
+  const [jx, jz] = TOWN.sogakofeJunction;
+  const j = pts.findIndex((p) => Math.hypot(p.x - jx, p.z - jz) < 0.5);
+  if (j < 0) throw new Error('Poly Street does not meet Sogakofe Road at TOWN.sogakofeJunction');
+  const ne = pts.slice(0, j + 1).reverse();
+  const edge = BOUNDS.maxX - 6;
+  const out: P[] = [];
+  for (let k = 0; k < ne.length; k++) {
+    const p = ne[k];
+    if (p.x <= edge) {
+      out.push(p);
+      continue;
+    }
+    const q = ne[k - 1];
+    const t = (edge - q.x) / (p.x - q.x);
+    out.push({ x: edge, z: q.z + t * (p.z - q.z) });
+    break;
+  }
+  return out;
+}
 
 // --- paths --------------------------------------------------------------------------------------------------------
 
@@ -286,16 +320,16 @@ export function progressOn(path: Path, p: P, from = 0, ahead = 40): number {
 
 /** The two ways the line runs, through the same stops: out to the town and back. */
 export interface LinePaths {
-  /** From bay `b` down the east road, up Gbalave Street past the gate and up Poly Road to UHAS, then out. */
+  /** From bay `b` down the east road, along Gbalave Street past the gate, up Poly Road and Sogakofe Road, then out. */
   out: Path;
   gateIn:    number;  // how far along `out` the bus stops outside the gate (Gbalave Street)
-  mirageOut: number;  // how far along `out` the bus stops at Mirage (northbound)
-  uhasOut:   number;  // how far along `out` the bus stops at the UHAS junction (northbound)
-  /** From the edge of the world down Poly Road, along Gbalave Street and up the east road to the hostel stop. */
+  mirageOut: number;  // how far along `out` the bus stops at Mawuli School (northbound; id `mirage`)
+  uhasOut:   number;  // how far along `out` the bus stops on Sogakofe Road for UHAS (northbound)
+  /** From the edge of the world down Sogakofe Road and Poly Road, along Gbalave Street and up the east road to the hostel. */
   back: Path;
   gateOut:   number;  // how far along `back` the bus stops outside the gate (Poly Road)
-  mirageBack: number; // how far along `back` the bus stops at Mirage (southbound)
-  uhasBack:  number;  // how far along `back` the bus stops at the UHAS junction (southbound)
+  mirageBack: number; // how far along `back` the bus stops at Mawuli School (southbound)
+  uhasBack:  number;  // how far along `back` the bus stops on Sogakofe Road for UHAS (southbound)
 }
 
 const cruiseAt = (p: P) => (p.z > 58 && Math.abs(p.x - polyCentreX(p.z)) < 6 ? ROUTE.polyCruise : ROUTE.cruise);
@@ -305,23 +339,24 @@ export function linePaths(b: number): LinePaths {
   const bay = BAYS[b];
   const depart: P[] = [{ x: bay.x, z: bay.z }, { x: bay.x, z: bay.z - 12 }];
   const southbound = offsetRight(join(EAST_ROAD, GBALAVE_NW), ROUTE.lane);
-  // Drive the right lane of Poly Road all the way to the UHAS junction, then exit
-  const northPoly = offsetRight(poly(62, STOPS.exitZ), ROUTE.polyLane);
+  // The right lane up Poly Road to its end, left onto Sogakofe Road past Mawuli School, and out of the map.
+  const [, jz] = TOWN.sogakofeJunction;
+  const northPoly = offsetRight(join(poly(62, jz), [...SOGAKOFE_OUT]), ROUTE.polyLane);
   const outLine = roundCorners(join(depart, southbound.filter((p) => p.z < 70), northPoly), ROUTE.radius);
   const out = makePath(outLine, cruiseAt);
   const [g0, g1] = [APPROACH.gbalave[1], APPROACH.gbalave[0]];
   const gate = { x: g0[0] + (g1[0] - g0[0]) * STOPS.gateIn.at, z: g0[1] + (g1[1] - g0[1]) * STOPS.gateIn.at };
   const gateIn = progressOn(out, gate, 0, out.length);
-  const mirageOut = progressOn(out, { x: polyCentreX(STOPS.mirage.z), z: STOPS.mirage.z }, 0, out.length);
-  const uhasOut  = progressOn(out, { x: polyCentreX(STOPS.uhas.z),   z: STOPS.uhas.z   }, 0, out.length);
+  const mirageOut = progressOn(out, STOPS.mirage, 0, out.length);
+  const uhasOut  = progressOn(out, STOPS.uhas, 0, out.length);
 
-  const southPoly = offsetRight(poly(STOPS.backZ, 62), ROUTE.polyLane);
+  const southPoly = offsetRight(join([...SOGAKOFE_OUT].reverse(), poly(jz, 62)), ROUTE.polyLane);
   const northbound = offsetRight(join([...GBALAVE_NW].reverse(), [...EAST_ROAD].reverse()), ROUTE.lane);
   const backLine = roundCorners(join(southPoly, cutAtZ(northbound, STOPS.hostel.z)), ROUTE.radius);
   const back = makePath(backLine, cruiseAt);
   const gateOut   = progressOn(back, { x: polyCentreX(STOPS.gateOut.z), z: STOPS.gateOut.z }, 0, back.length);
-  const mirageBack = progressOn(back, { x: polyCentreX(STOPS.mirage.z), z: STOPS.mirage.z }, 0, back.length);
-  const uhasBack   = progressOn(back, { x: polyCentreX(STOPS.uhas.z),   z: STOPS.uhas.z   }, 0, back.length);
+  const mirageBack = progressOn(back, STOPS.mirage, 0, back.length);
+  const uhasBack   = progressOn(back, STOPS.uhas, 0, back.length);
   return { out, gateIn, mirageOut, uhasOut, back, gateOut, mirageBack, uhasBack };
 }
 

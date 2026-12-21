@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
-import { MOMENT, SKY_PHOTO, SUN, solarPosition, sunDirection, skyTurn } from '../src/scene/sky.ts';
+import sharp from 'sharp';
+import { decodeSky, MOMENT, SKY_PHOTO, SUN, solarPosition, sunDirection, skyTurn } from '../src/scene/sky.ts';
 import { bearingToScene, BEARING_IN } from '../src/scene/geo.ts';
 import { LAND, landGeometry, landHeight, ringRadii } from '../src/scene/terrain.ts';
 import { TERRAIN } from '../src/scene/terrainData.ts';
@@ -43,6 +44,27 @@ test("the turned sky photo's sun lies along the sunlight", () => {
   let u = Math.atan2(v.z, v.x) / (2 * Math.PI) + 0.5;
   u = ((u % 1) + 1) % 1;
   assert.ok(Math.abs(u - SKY_PHOTO.sunU) < 1e-6, `u ${u}`);
+});
+
+test('the sky photo the game ships still holds the light measured in the original, so it is not drawn dim', async () => {
+  // Compressing it to an ordinary JPG once cost 12% of its brightness on screen: three.js tone-maps only linear skies.
+  const photo = await sharp(readFileSync(new URL(`../public/${SKY_PHOTO.url}`, import.meta.url))).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const { width, height } = photo.info;
+  assert.ok(width >= 2048 && height === width / 2, `${width}x${height}: a smaller photo is a blurred sky`);
+  const light = decodeSky(photo.data);
+  const mean = (from: number, to: number): number[] => {
+    const sum = [0, 0, 0];
+    let n = 0;
+    for (let y = Math.floor(((90 - to) / 180) * height); y < ((90 - from) / 180) * height; y++) {
+      for (let x = 0; x < width; x++, n++) for (let k = 0; k < 3; k++) sum[k] += THREE.DataUtils.fromHalfFloat(light[(y * width + x) * 4 + k]);
+    }
+    return sum.map((v) => v / n);
+  };
+  const horizon = mean(0, 3);
+  SKY_PHOTO.horizon.forEach((want, k) => assert.ok(Math.abs(horizon[k] / want - 1) < 0.03, `horizon ${horizon} should be ${SKY_PHOTO.horizon}`));
+  let brightest = 0;
+  for (let i = 0; i < light.length; i += 4) brightest = Math.max(brightest, THREE.DataUtils.fromHalfFloat(light[i]));
+  assert.ok(brightest > 20, `the sun is only ${brightest}: bright clouds would be clipped grey`);
 });
 
 const heights = new Uint16Array(readFileSync(new URL('../public/terrain/ho-heights.bin', import.meta.url)).buffer.slice(0));

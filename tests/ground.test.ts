@@ -10,7 +10,6 @@ import { buildWorld } from '../src/world.ts';
 import { flatTops } from '../src/ground.ts';
 import { planBumps, potholeDip, rampRise, RoadBumps } from '../src/scene/roadBumps.ts';
 import { APPROACH } from '../src/scene/layout.ts';
-import { GBALAVE_ZONE, roadElevation, terrainHeight } from '../src/scene/terrainField.ts';
 
 const scene = new THREE.Scene();
 const world = buildWorld(scene);
@@ -29,15 +28,6 @@ function drawnTop(x: number, z: number, includeBumps = false, walkableOnly = fal
       y = t.y;
       looks = new Set([t.look]);
     } else if (Math.abs(t.y - y) <= 0.003) looks.add(t.look);
-  }
-  // The east-side terrain and its road ribbons are sloped, so flatTops() cannot see them. Include the
-  // same analytic surfaces the renderer uses, or every Gbalave route point appears to stand in mid-air.
-  if (x > GBALAVE_ZONE.minX && x < GBALAVE_ZONE.maxX && z > GBALAVE_ZONE.minZ && z < GBALAVE_ZONE.maxZ) {
-    for (const [surface, h] of [['graded earth', terrainHeight(x, z)], ['graded road', roadElevation(x, z)]] as const) {
-      if (h === null || h <= y + 0.003) continue;
-      y = h;
-      looks = new Set([surface]);
-    }
   }
   if (includeBumps) y += bumps.at(x, z);
   return { y, looks };
@@ -81,8 +71,10 @@ test('no two flat surfaces that look different overlap at the same height in the
   // Only scan the built-up section: the new road to Mirage is open tarmac + earth, no overlap possible.
   // The interesting area is from the campus south to Nogora Junction north (z -600..200).
   const scanMaxZ = Math.min(b.maxZ, 200);
-  for (let x = b.minX + 0.125; x < b.maxX; x += 0.25) {
-    for (let z = b.minZ + 0.125; z < scanMaxZ; z += 0.25) {
+  // Off the round numbers: OSM's corners are to 0.1 m, so along a house at exactly 45° an even grid lands right on the
+  // line where its floor meets its porch, and counts that shared edge as an overlap.
+  for (let x = b.minX + 0.1237; x < b.maxX; x += 0.25) {
+    for (let z = b.minZ + 0.1171; z < scanMaxZ; z += 0.25) {
       const { y, looks } = drawnTop(x, z);
       if (looks.size < 2) continue;
       const k = `${[...looks].sort().join(' / ')} @${y.toFixed(3)}`;

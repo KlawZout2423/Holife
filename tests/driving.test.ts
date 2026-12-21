@@ -475,7 +475,7 @@ test('stepKeke is exactly stepVehicle with the RE spec', () => {
   assert.deepEqual(b, a, 'the keke entry point is unchanged by the generalisation');
 });
 
-// --- a car drives like a car: its own steering, ABS, and a player's car that isn't held up by the roadside -------
+// --- a car drives like a car: its own steering, ABS, and no auto-brake for the player ---------------------------
 
 /** A car already rolling at `v` m/s straight up +z. */
 function rolling(spec: typeof RE, v: number): { c: Carrier; m: Motion } {
@@ -508,7 +508,7 @@ test('with ABS a car braking hard into a bend still turns; without it, it slides
   assert.ok(withAbs > without * 1.5 && withAbs > 0.15, `ABS turned it ${withAbs.toFixed(2)} rad, locked wheels ${without.toFixed(2)} rad`);
 });
 
-test('the player\'s car is not held up by somebody far down the road; an AI driver slows for them', () => {
+test('the player\'s car is never auto-braked for people; an AI driver slows for them', () => {
   const spec = CAR_SPECS.r8;
   const ahead: Person[] = [{ x: 0, z: 22 }];
   const run = (player: boolean): Motion => {
@@ -520,11 +520,30 @@ test('the player\'s car is not held up by somebody far down the road; an AI driv
   const ai = run(false);
   assert.ok(mine.speed > 10, `the player's car keeps pulling: ${mine.speed.toFixed(1)} m/s`);
   assert.ok(ai.speed < 10, `the AI car eases off: ${ai.speed.toFixed(1)} m/s`);
-  // ...but right in front of them the player's car still stops short by itself
-  const { c, m } = rolling(spec, 6);
+
+  // Right in front of the player's car too: no automatic brake grabs the pedals...
   const close: Person[] = [{ x: 0, z: 9 }];
+  const { c, m } = rolling(spec, 10);
+  for (let t = 0; t < 0.2; t += DT) stepVehicle(spec, c, m, ctl(1), open(), DT, close, 0, true);
+  assert.ok(m.speed > 10 && !m.blocked, `the player keeps driving at them: ${m.speed.toFixed(1)} m/s`);
+  // ...but the car still refuses to drive through somebody: contact stops it short.
   for (let t = 0; t < 3; t += DT) stepVehicle(spec, c, m, ctl(1), open(), DT, close, 0, true);
   assert.ok(m.speed < 0.5 && c.z < 9 - spec.footprint.z[3] - spec.footprint.r, `stopped short of them at z ${c.z.toFixed(2)}`);
+});
+
+test('the player\'s keke is not auto-braked for people either; an AI keke slows for them', () => {
+  const ahead: Person[] = [{ x: 0, z: 22 }];
+  const run = (player: boolean): Motion => {
+    const { c, m } = keke();
+    m.speed = 10;
+    m.gear = 4;
+    for (let t = 0; t < 0.5; t += DT) stepKeke(c, m, ctl(1), open(), DT, ahead, 0, player);
+    return m;
+  };
+  const mine = run(true);
+  const ai = run(false);
+  assert.ok(mine.speed > 10, `the player's keke keeps pulling: ${mine.speed.toFixed(1)} m/s`);
+  assert.ok(ai.speed < 10, `the AI keke eases off: ${ai.speed.toFixed(1)} m/s`);
 });
 
 // --- handling: smooth at speed, quick when parking, handbrake turns, rough ground, hills, a brisk reverse --------
@@ -616,4 +635,31 @@ test('a car backs up briskly: past 15 km/h within 2.5 s, topping out under 35 km
     const late = driveSpec(spec, ctl(-1), 10);
     assert.ok(late.m.speed > -35 / 3.6, `${spec.name}: tops out at ${kmh(late.m.speed).toFixed(1)} km/h`);
   }
+});
+
+test('the bus pulls away cleanly on tarmac, laterite and grass, and reverses everywhere without stalling', () => {
+  const bus = CAR_SPECS.bus;
+  for (const kind of ['asphalt', 'earth', 'grass'] as const) {
+    const fwd = driveSpec(bus, ctl(1), 6, on(kind));
+    assert.ok(fwd.m.speed > 7, `bus forward on ${kind}: ${kmh(fwd.m.speed).toFixed(1)} km/h`);
+    const rev = driveSpec(bus, ctl(-1), 4, on(kind));
+    const minRev = kind === 'grass' ? -1.8 : -2.5;
+    assert.ok(rev.m.speed < minRev && rev.c.z < -3, `bus reverse on ${kind}: ${rev.m.speed.toFixed(2)} m/s, z ${rev.c.z.toFixed(2)}`);
+  }
+  // Downhill (6% grade facing +z): holding reverse backs up instead of creeping forward.
+  const downhill = open({ ground: (_x, z) => -0.06 * z, surface: () => 'earth' });
+  const revHill = driveSpec(bus, ctl(-1), 4, downhill);
+  assert.ok(revHill.m.speed < -1 && revHill.c.z < -1.5, `bus reverses on downhill laterite: ${revHill.m.speed.toFixed(2)} m/s, z ${revHill.c.z.toFixed(2)}`);
+});
+
+test('pinned against a wall (forward or reverse), wheels do not keep spinning in place', () => {
+  const w = open({ walls: new Walls([wallAhead(5, 0)]) });
+  const { c, m } = keke();
+  drive(c, m, ctl(1), 3, w);
+  const spinAtWall = m.spin;
+  drive(c, m, ctl(1), 1, w);
+  assert.ok(Math.abs(m.spin - spinAtWall) < 0.05, `wheels stayed still against wall: delta ${(m.spin - spinAtWall).toFixed(3)}`);
+  // Backing away from the wall still reverses cleanly.
+  drive(c, m, ctl(-1), 2.5, w);
+  assert.ok(m.speed < -1.5 && c.z < 2.5, `backed away cleanly: speed ${m.speed.toFixed(2)}, z ${c.z.toFixed(2)}`);
 });

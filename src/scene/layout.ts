@@ -268,20 +268,18 @@ export const EAST = {
 export const ACCESS_HALF_WIDTH = OUTER_PILLAR_X + GATE.pillar / 2; // 7.3
 
 /**
- * Outside the gate: Poly Road north to Mirage and UHAS, Gbalave Street towards SSNIT, Nogora Junction, and Wudake Avenue.
+ * Outside the gate: Poly Road out past Nogora Junction to Sogakofe Road, Gbalave Street towards SSNIT, and Wudake Avenue.
  */
 export const APPROACH = {
   splitEnd: 54, // [osm] the two carriageways outside the gate merge here; tarmac x ±ACCESS_HALF_WIDTH up to it
   /**
-   * [osm] Poly Road centreline: gate merge → Nogora Junction → existing OSM extent → Mirage → UHAS junction.
-   * [osm] [0,54]→[7.3,156.9]→[10.2,262.4]→[15.5,421.2]: from OSM way 170289419 (Poly Street, surface asphalt,
-   * width 7.5 m); [15.5,421.2] is confirmed by Freedom Lane (638685915) and Sogakofe Road (519541155) meeting here.
-   * [osm] [15.5,421.2]→[18.1,500]: Poly Road continues NE at the same slope (Δx/Δz ≈ 0.033) past the Sogakofe
-   * Road junction to the Mirage bus stop area; GPS 6.5956°N 0.4726°E, ~500 m from the gate.
-   * [guess] [18.1,500]→[41.5,1200]: road continues at the same slope to the UHAS junction turn-off.
-   * GPS of junction: approximately 6.6007°N 0.4763°E.
+   * [osm] Poly Road's centreline, gate merge → Nogora Junction → Sogakofe Road: OSM way 170289419 (Poly Street,
+   * asphalt, 7.5 m). It ENDS at [15.5, 421.2], a T-junction on Sogakofe Road (519541155, the Ho–Sogakofe highway),
+   * where Freedom Lane (638685915) meets it too. Mawuli School is up Sogakofe Road to the LEFT going out (TOWN.mawuli); there
+   * is no road straight on (2026 satellite: houses). Until 2026-12-17 a guessed line ran on from here to z 1200,
+   * through Mawuli School's buildings.
    */
-  road: [[0, 54], [7.3, 156.9], [10.2, 262.4], [15.5, 421.2], [18.1, 500], [41.5, 1200]] as Point2[],
+  road: [[0, 54], [7.3, 156.9], [10.2, 262.4], [15.5, 421.2]] as Point2[],
   roadWidth: 7.5, // [osm] width tag on Poly Street
   junction: { x: 7.3, z: 156.9 }, // [osm] Nogora Junction (Google: Nogorah), crossroads with Wudake Avenue
   /** [osm] Gbalave Street, towards SSNIT, along the campus's +x side; straightened between the first three points. */
@@ -318,47 +316,76 @@ export const STREET = {
   compound: { margins: [3, 2.3, 1.7], height: 2.0, thickness: 0.2, gate: 3.0, smallGate: 1.4, maxArea: 450 },
 };
 
-/** Where the player can walk: from Nogora Junction (outwards) to the halls and the FAD Block (far in), and from the
- * road round the octagon's side of the campus to the clinic on the other. Past the ends of the front wall it is open.
- * maxZ extended to 1450 to include the UHAS road and campus gate. */
+/** Where the player can walk: the campus and the town round it, out to Mawuli School and Mawuko Girls' (north-east,
+ * z to 1450) and to Mirage and Voradep (south-west, z to -1300). Inside GROUND (grounds.ts), which the town fills. */
 export const BOUNDS = { minX: -620, maxX: 460, minZ: -1300, maxZ: 1450 };
 
 /**
- * Mirage (Mirage Pub, Voradep Village, Ho): OSM Node 2971316392 at 6.58397°N 0.46259°E.
- * Converted via toScene(6.58397, 0.46259) → (100.1, -1192.4), behind the HTU campus (-z).
- * Connected from the southernmost back-campus OSM road endpoint [-76.1, -704.5].
+ * Mirage: the junction behind the campus where SSNIT Road ends, named for the Mirage bar on its corner (how people in
+ * Ho name places). [osm] node 2971316392 (amenity=bar, "Mirage", SSNIT Road, Ahadede). The roads all come from OSM
+ * (osmData.ts, osmTown.ts): SSNIT Road (asphalt) down from the campus's east side past Adaklu Hostel; at `upper` the
+ * laterite road from behind the campus (1550585876, 1339060852, back to 366523176) joins it and a laterite road runs
+ * south-east (632083558); at `junction` it ends, Voradep Street going on south and the laterite road to Ahadede
+ * south-west (235328873). Until 2026-12-17 a guessed straight road and a roundabout stood here: OSM has neither.
  */
 export const MIRAGE = {
-  /** Scene position of Mirage behind HTU (OSM 6.58397°N, 0.46259°E). */
-  x: 100.1,
-  z: -1192.4,
-  /** Road extending from the back-campus OSM road [-76.1, -704.5] to Mirage. */
-  road: [[-76.1, -704.5], [100.1, -1192.4]] as Point2[],
-  roadWidth: 7,
+  /** [osm] the Mirage bar. */
+  x: 100.0,
+  z: -1191.8,
+  /** [osm] where SSNIT Road ends: Voradep Street and the Ahadede road go on from here. */
+  junction: [86.3, -1202.2] as Point2,
+  /** [osm] the junction above it, where the laterite road from behind the campus comes in. */
+  upper: [85.7, -1125.6] as Point2,
   /** Name used in the minimap and bus-line displays. */
   name: 'Mirage',
 } as const;
 
 /**
- * UHAS — University of Health and Allied Sciences, Sokode-Lokoe campus.
- * [wiki] GPS 6.603266°N 0.475854°E → scene (258, 1392).
- * The campus gate sits ~210 m east of the Poly Road line. A branch road leaves Poly Road
- * at the UHAS junction (~z=1200, GPS 6.6007°N 0.4763°E) and runs NE to the main gate.
+ * UHAS (University of Health and Allied Sciences). Its main campus is at Sokode-Lokoe [osm: place node 5433340915,
+ * scene ~(2458, -1229)], about 2.7 km west, off the map; nothing of it is built. The old [wiki] point (258, 1392) is
+ * EP church land in Kpodzi, not a campus, and the branch road and gate drawn there until 2026-12-17 were guesses.
+ * The bus line still names its last stop after it: the bus leaves the map there, up Sogakofe Road.
  */
 export const UHAS = {
-  /** Scene position of the UHAS main gate (landmark, bus stop). [wiki] GPS 6.603266, 0.475854. */
-  x: 258,
-  z: 1392,
-  /** Name used in the minimap and bus-line displays. */
   name: 'UHAS',
-  /**
-   * The branch road from Poly Road to the UHAS gate: two-point polyline.
-   * Junction at ~(41.5, 1200) on Poly Road; gate at (258, 1392).
-   * [guess] Road runs NE at ~48° from +z, 7 m wide (secondary access road).
-   */
-  branchRoad: [[41.5, 1200], [258, 1392]] as Point2[],
-  branchWidth: 7,
 } as const;
+
+/**
+ * The town out to Mawuli School: every building, road and school ground is OpenStreetMap's (osmTown.ts, checked
+ * against Airbus/Maxar 2026 satellite on 2026-12-17: the outlines sit on the roofs). This says only what OSM can't.
+ */
+export const TOWN = {
+  /** [osm] Poly Street's T-junction on Sogakofe Road (APPROACH.road's last point). */
+  sogakofeJunction: [15.5, 421.2] as Point2,
+  mawuli: {
+    /** [osm] school grounds, way 270507423. */
+    id: 270507423,
+    name: 'Mawuli School',
+    /**
+     * [osm] The way in: the asphalt service road 270507492 leaves Sogakofe Road here, past the Administration Block
+     * and Walter Blege Assembly Hall to the school's ring road (Appian Way). [guess] the gate is where it crosses the
+     * grounds' outline.
+     */
+    entrance: [219.4, 795.5] as Point2,
+  },
+  /** [guess] storeys for Mawuli's named blocks: the boarding houses and classroom blocks of Ghanaian SHSs are 2-3. */
+  levels: {
+    428969824: 2, // Aggrey House
+    428969825: 2, // Lincoln House
+    428969826: 2, // Wilberforce House
+    546232166: 2, // Trost House
+    428969808: 2, // Aku House
+    428969829: 2, // Long block
+    428969817: 2, // T-Block
+    428969810: 1, // Science Lab
+    720354807: 2, // White Block
+    428969827: 1, // Dining Hall
+    630271398: 1, // Walter Blege Assembly Hall (a tall hall: TOWN.tall)
+    348801086: 2, // Administration Block
+  } as Record<number, number>,
+  /** [guess] halls taller than their one storey: the assembly and dining halls, m to the eaves. */
+  tall: { 630271398: 7.5, 428969827: 5.5 } as Record<number, number>,
+};
 
 /**
  * The modern buildings' looks (modern.ts FACADES): glass shopfronts and aluminium panels instead of painted block.

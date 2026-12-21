@@ -113,3 +113,29 @@ export function climbPath(t: number): { forward: number; up: number } {
   if (t >= CLIMB.duration) return { forward: 1, up: 1 };
   return { forward: smooth(t, CLIMB.fwd), up: smooth(t, CLIMB.up) };
 }
+
+/**
+ * [bake] The climb every Rocketbox body borrows (character.ts BORROWED_MOVES: Mixamo "Climbing To Top", baked in place
+ * by tools/mixamo/bake_anims.py, set `life`): a jump up to hang on the edge, a pull-up, and a walk onto the top of a
+ * 1.30 m ledge. `fwd` and `up` are the root's path out of the bake's report (life/report.json), every 0.1 s from 0 to
+ * `duration`, as fractions of the whole (1.18 m forward, 1.30 m up), never going back; the player is moved along it,
+ * scaled to the real ledge. The clip stands still after `duration` (4.0 s in all), so it is cut there.
+ */
+export const CLIMB_UP = {
+  duration: 3.4,
+  step: 0.1,
+  fwd: [0, 0, 0, 0, 0.007, 0.007, 0.007, 0.007, 0.009, 0.011, 0.011, 0.011, 0.011, 0.011, 0.041, 0.082, 0.119, 0.15, 0.17,
+    0.171, 0.192, 0.285, 0.341, 0.391, 0.471, 0.565, 0.672, 0.756, 0.813, 0.867, 0.92, 0.96, 0.98, 0.992, 1],
+  up: [0, 0, 0, 0, 0, 0, 0.12, 0.34, 0.34, 0.34, 0.392, 0.5, 0.5, 0.5, 0.5, 0.522, 0.608, 0.662, 0.662, 0.662, 0.662, 0.68,
+    0.782, 0.972, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+} as const;
+
+/** How far along the borrowed climb's path (0..1 forward, 0..1 up) the root is t seconds into the clip. */
+export function climbUpPath(t: number): { forward: number; up: number } {
+  const n = CLIMB_UP.fwd.length - 1;
+  const x = Math.max(0, Math.min(n, t / CLIMB_UP.step));
+  const i = Math.min(n - 1, Math.floor(x));
+  const f = x - i;
+  const at = (a: readonly number[]) => a[i] + (a[i + 1] - a[i]) * f;
+  return { forward: at(CLIMB_UP.fwd), up: at(CLIMB_UP.up) };
+}

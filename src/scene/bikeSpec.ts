@@ -21,9 +21,13 @@ export interface BikeSpec extends VehicleSpec {
   solid: readonly { minX: number; maxX: number; minZ: number; maxZ: number }[];
   /** The handlebar ends where a rider's hands close (grip_left / grip_right in the GLB). */
   grips: { left: { x: number; y: number; z: number }; right: { x: number; y: number; z: number } };
+  /** The tops of the footpegs, under the rider's arches (peg_left / peg_right in the GLB). */
+  pegs: { left: { x: number; y: number; z: number }; right: { x: number; y: number; z: number } };
+  /** How far (radians) the rider leans forward from the hips to reach the bars. */
+  riderLean: number;
   /** Lamp lens centres, in front of the light when lit. */
   lamps: { head: { x: number; y: number; z: number }; tail: { x: number; y: number; z: number } };
-  /** [guess] Paint variants kept from the earlier prototype; the GLB carries the real red XDiavel livery. */
+  /** [guess] Paint variants kept from the earlier prototype; the GLB carries the red XDiavel livery. */
   colors: readonly number[];
 }
 
@@ -31,10 +35,10 @@ export const BIKE: BikeSpec = {
   key: 'motor',
   model: '/models/motorbike.glb',
   name: 'Motor',
-  length: 2.70,
+  length: 2.27, // [measured] the model; the real XDiavel is 2.24 m. It was 2.70 while the lamp's beam was modelled as metal
   width: 1.00,
   height: 1.27,
-  triangles: 26256,
+  triangles: 31303,
 
   // [guess] The XDiavel's real 1.61 m wheelbase and 0.30 m tyres, with sportbike handling kept playable in town.
   wheelbase: 1.61,
@@ -80,11 +84,16 @@ export const BIKE: BikeSpec = {
   // [guess] A bike leans *into* a turn: left tyre pull (m.side > 0) rolls it left (negative roll).
   lean: { per: 0.075, max: 0.5, stiffness: 9, damping: 0.55 },
 
-  // From motorbike.glb's empties: seat_rider, grip_left/right, lamp_head and lamp_tail.
-  seat: { x: 0, y: 0.78, z: -0.12 },
-  eye: { x: 0, y: 1.36, z: -0.05 },
+  // From motorbike.glb's empties: seat_rider, grip_left/right, peg_left/right, lamp_head and lamp_tail. [measured] on
+  // the model's own faces: the saddle dips to 0.76 m at z -0.45 (the tank starts at -0.3), the rubber of the grips runs
+  // x 0.31-0.46, and the forward pegs stick out at z 0.19. The seat used to be in the tank and the grips 0.4 m ahead.
+  seat: { x: 0, y: 0.765, z: -0.4 },
+  // [measured] where a man's eyes are in that pose (tests/bikeRide.test.ts)
+  eye: { x: 0, y: 1.53, z: -0.05 },
   floor: 0.30,
-  grips: { left: { x: 0.34, y: 1.05, z: 0.58 }, right: { x: -0.34, y: 1.05, z: 0.58 } },
+  grips: { left: { x: 0.385, y: 1.08, z: 0.18 }, right: { x: -0.385, y: 1.08, z: 0.18 } },
+  pegs: { left: { x: 0.3, y: 0.335, z: 0.19 }, right: { x: -0.3, y: 0.335, z: 0.19 } },
+  riderLean: 0.5,
   lamps: { head: { x: 0, y: 0.82, z: 0.78 }, tail: { x: 0, y: 0.78, z: -0.96 } },
   solid: [{ minX: -0.32, maxX: 0.32, minZ: -0.75, maxZ: 0.75 }],
   colors: [0xc81018, 0x1b1d20, 0xb00012],

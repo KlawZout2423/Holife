@@ -3,19 +3,25 @@
 // [srtm] heights, [sentinel-2] colour: tools/terrain_extract.py resamples both onto the scene's axes
 // (terrainData.ts, public/terrain/). The Earth's curve is in it (45 m down at 24 km).
 // The walkable world is flat (y = 0 is the ground under the gate, 145.9 m above the sea), so the real land only
-// rises out of it from 1.3 km off, reaching its true height by 2.6 km; nearer, it lies just under the ground plane.
+// rises out of it from 1.95 km off, reaching its true height by 3.2 km; nearer, it lies just under the ground plane.
+// With the town drawn on its real hills (hills.ts) it is a ring instead: it takes over where the town's ground ends, at
+// the height that has there, and eases into its own heights over the next 1.2 km.
 //
 // Haze: land fades into the sky's horizon colour with distance (late-November haze, about 14 km to hide 63%), and land
 // lying low (within ~60 m of the town's level) sits in the haze that fills the valley, so the flat country runs
 // into the world's fog without a line and only the hills stand out of it, as from a street in Ho.
 import * as THREE from 'three';
 import { TERRAIN } from './terrainData.ts';
+import { hillsNow, type Hills } from './hills.ts';
 
 export const LAND = {
-  /** Inside this radius (from the middle of the walkable world) the land lies flat, under the ground plane. */
-  flatTo: 1300,
+  /**
+   * Inside this radius (from the terrain grid's centre) the land lies flat, under the ground plane: far enough to
+   * take in all of GROUND (grounds.ts), out to Mawuli School and Mirage, whose far corner is 1.91 km off. Was 1300.
+   */
+  flatTo: 1950,
   /** From this radius the real heights are used in full. */
-  fullFrom: 2600,
+  fullFrom: 3200,
   /** The farthest ring, short of the data's edge. */
   outer: 24000,
   /** Rings outward and segments round: about 28k triangles, one draw call. */
@@ -64,7 +70,8 @@ export function ringRadii(): number[] {
  * height above the flat world before the Earth's curve is taken off (for the low haze). A skirt hangs from the
  * edge so the sky never shows under the horizon.
  */
-export function landGeometry(heights: Uint16Array): THREE.BufferGeometry {
+export function landGeometry(heights: Uint16Array, hills: Hills | null = null): THREE.BufferGeometry {
+  if (hills) return landRoundHills(heights, hills);
   const radii = ringRadii();
   const seg = LAND.segments;
   const pos: number[] = [];
@@ -90,8 +97,56 @@ export function landGeometry(heights: Uint16Array): THREE.BufferGeometry {
     );
   }
   ring(LAND.outer * 1.25, () => -60, (h) => h - 400); // the skirt
+  return woven(pos, land, radii.length + 1);
+}
+
+/** How far out the land takes to let go of the height the town's ground has at its edge (m). [guess] */
+const LETTING_GO = 1200;
+
+/** The land from the edge of the town's ground outwards: rings that start as its rectangle and end as circles. */
+function landRoundHills(heights: Uint16Array, hills: Hills): THREE.BufferGeometry {
+  const { minX, minZ, cell, cols, rows } = hills.grid;
+  const [maxX, maxZ] = [minX + (cols - 1) * cell, minZ + (rows - 1) * cell];
+  const [cx, cz] = [TERRAIN.centerX, TERRAIN.centerZ];
+  const seg = LAND.segments;
+  const near = 14; // rings from the edge out to fullFrom
+  const far = LAND.rings - near;
+  const pos: number[] = [];
+  const land: number[] = [];
+  for (let k = -1; k <= near + far + 1; k++) {
+    for (let a = 0; a < seg; a++) {
+      const t = (a / seg) * Math.PI * 2;
+      const [ux, uz] = [Math.cos(t), Math.sin(t)];
+      // how far off the town's ground ends in this direction
+      const edge = Math.min(ux > 0 ? (maxX - cx) / ux : ux < 0 ? (minX - cx) / ux : Infinity, uz > 0 ? (maxZ - cz) / uz : uz < 0 ? (minZ - cz) / uz : Infinity);
+      const out = LAND.fullFrom * Math.pow(LAND.outer / LAND.fullFrom, (k - near) / far);
+      // the first ring is tucked in under the town's ground, the last is the skirt
+      const r = k < 0 ? edge - 60 : k <= near ? edge + (LAND.fullFrom - edge) * (k / near) : k <= near + far ? out : LAND.outer * 1.25;
+      const [x, z] = [cx + r * ux, cz + r * uz];
+      const own = landHeight(heights, x, z);
+      const step = hills.at(cx + edge * ux, cz + edge * uz) - landHeight(heights, cx + edge * ux, cz + edge * uz);
+      const h = own + step * (1 - smooth(0, LETTING_GO, r - edge));
+      if (k > near + far) {
+        pos.push(x, -460, z);
+        land.push(-60);
+      } else if (k <= 0) {
+        pos.push(x, (k < 0 ? hills.at(x, z) - 4 : h) - 0.4, z);
+        land.push(0);
+      } else {
+        pos.push(x, h - (r * r - edge * edge) / (2 * LAND.earthRadius), z);
+        // lost in the haze until well past the edge, as the town's own ground is there
+        const clear = Math.max(LAND.flatTo, edge + 100);
+        land.push(h * smooth(clear, Math.max(LAND.fullFrom, clear + 800), r));
+      }
+    }
+  }
+  return woven(pos, land, near + far + 3);
+}
+
+/** Joins the rings, each of LAND.segments points, into one surface that faces up. */
+function woven(pos: number[], land: number[], rings: number): THREE.BufferGeometry {
+  const seg = LAND.segments;
   const index: number[] = [];
-  const rings = radii.length + 1;
   for (let k = 0; k < rings - 1; k++) {
     for (let a = 0; a < seg; a++) {
       const b = (a + 1) % seg;
@@ -182,7 +237,7 @@ export function buildLand(scene: THREE.Scene, light: LandLight): void {
       return r.arrayBuffer();
     })
     .then((buf) => {
-      const mesh = new THREE.Mesh(landGeometry(new Uint16Array(buf)), material);
+      const mesh = new THREE.Mesh(landGeometry(new Uint16Array(buf), hillsNow()), material);
       mesh.name = 'land round Ho';
       mesh.frustumCulled = false; // it surrounds the camera
       mesh.renderOrder = -1; // drawn first, behind everything

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { allRoads, roadDistance } from '../src/scene/grounds.ts';
-import { buildDownloadedDetails, DETAIL_BUDGETS, DETAIL_PLACEMENTS, DETAILS_URL } from '../src/scene/downloadedDetails.ts';
+import { buildDownloadedDetails, DETAIL_BUDGETS, DETAIL_PLACEMENTS, DETAIL_SEATS, DETAIL_SOLID, DETAILS_URL } from '../src/scene/downloadedDetails.ts';
 
 interface GLBJson {
   buffers?: { uri?: string }[];
@@ -75,4 +75,8 @@ test('the runtime holder carries placements only, never geometry or collision me
     assert.equal(holder!.userData[key], undefined, `${key} must stay with the existing world kit`);
   }
   assert.equal(holder!.userData.details.length, Object.keys(DETAIL_BUDGETS).length);
+  const usable = scene.getObjectByName('27–28 November usable colliders & seats') as THREE.Object3D | undefined;
+  assert.ok(usable, 'usable colliders & seats registered');
+  assert.equal((usable.userData.solidRings as number[][]).length, Object.values(DETAIL_SOLID).flat().length, 'every vehicle and the table are solid');
+  assert.equal((usable.userData.seats as unknown[]).length, DETAIL_SEATS.farmhouseSet!.length, 'the table has a seat on every chair');
 });

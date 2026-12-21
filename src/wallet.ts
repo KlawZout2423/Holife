@@ -76,6 +76,8 @@ export interface FareTaken {
 export class Wallet {
   private data: WalletData;
   private readonly storage: StorageLike | null;
+  /** Called after every change to the money (the cash card listens here, so it never shows an old amount). */
+  onChange: (() => void) | null = null;
 
   constructor(storage: StorageLike | null) {
     this.storage = storage;
@@ -150,5 +152,6 @@ export class Wallet {
     } catch {
       // Storage full or blocked: carry on unsaved.
     }
+    this.onChange?.();
   }
 }

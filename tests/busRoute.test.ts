@@ -1,5 +1,5 @@
 // The bus line's roads (busRoute.ts): paths a nine-metre coach can follow from the bus park by Defiat Hostel, along
-// Gbalave Street past the main gate and up Poly Road out of the map, and back; and the AI driver that follows them,
+// Gbalave Street past the main gate, up Poly Road and left onto Sogakofe Road out of the map, and back; and the AI driver that follows them,
 // stopping at the stops, keeping behind what moves and going round what has stopped. In the built world, no browser.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -7,7 +7,8 @@ import * as THREE from 'three';
 import { buildWorld } from '../src/world.ts';
 import { CAR_SPECS } from '../src/scene/vehicleSpecs.ts';
 import { footprintClear, newMotion, restOn, type DriveWorld } from '../src/driving.ts';
-import { BAYS, followPath, linePaths, makePath, newFollower, offsetRight, pointAt, polyCentreX, roundCorners, ROUTE, STOPS, type Mover, type Path, type Pose } from '../src/busRoute.ts';
+import { BAYS, followPath, linePaths, makePath, newFollower, offsetRight, pointAt, polyCentreX, roundCorners, ROUTE, SOGAKOFE_OUT, STOPS, type Mover, type Path, type Pose } from '../src/busRoute.ts';
+import { BOUNDS, TOWN } from '../src/scene/layout.ts';
 
 test('a line is moved to its right (as traffic keeps right) and its corners rounded no tighter than asked', () => {
   // heading +z, the right-hand side is -x (vehicles.ts)
@@ -25,20 +26,34 @@ test('a line is moved to its right (as traffic keeps right) and its corners roun
   assert.equal(path.v[0], ROUTE.cruise);
 });
 
-test('the line from each bay: out past the gate stop to the top of Poly Road, back from it to the hostel stop', () => {
+test('the line from each bay: out past the gate stop, up Poly Road and Sogakofe Road off the map, back from there to the hostel stop', () => {
   for (let b = 0; b < BAYS.length; b++) {
     const L = linePaths(b);
     const start = pointAt(L.out, 0);
     assert.ok(Math.hypot(start.x - BAYS[b].x, start.z - BAYS[b].z) < 0.5, 'out of its own bay');
     const end = pointAt(L.out, L.out.length);
-    assert.ok(Math.abs(end.z - STOPS.exitZ) < 1 && end.x < polyCentreX(end.z), 'out of the map up Poly Road, in the northbound lane (its -x side)');
+    const edge = SOGAKOFE_OUT[SOGAKOFE_OUT.length - 1];
+    assert.ok(Math.hypot(end.x - edge.x, end.z - edge.z) < 2 && end.x > BOUNDS.maxX - 10, "out of the map up Sogakofe Road, at the world's edge");
     const gate = pointAt(L.out, L.gateIn);
     assert.ok(gate.z > 20 && gate.z < 50 && gate.x > 5, 'the gate stop is on Gbalave Street, just short of the junction');
     const back0 = pointAt(L.back, 0);
-    assert.ok(Math.abs(back0.z - STOPS.backZ) < 1 && back0.x > polyCentreX(back0.z), 'back into the map down Poly Road, southbound');
+    assert.ok(Math.hypot(back0.x - edge.x, back0.z - edge.z) < 2, 'back into the map where it left, down Sogakofe Road');
+    const apart = Math.hypot(end.x - back0.x, end.z - back0.z);
+    assert.ok(apart > 1.2 && apart < 3, `out and back keep to their own lanes (${apart.toFixed(2)} m apart)`);
+    // the T-junction: the line passes through it, not straight on up the old guessed road
+    const [jx, jz] = TOWN.sogakofeJunction;
+    const nearJ = Math.min(...L.out.pts.map((p) => Math.hypot(p.x - jx, p.z - jz)));
+    assert.ok(nearJ < 12, `the bus turns at Poly Street's end on Sogakofe Road (${nearJ.toFixed(1)} m)`);
+    for (const id of ['mirage', 'uhas'] as const) {
+      const s = STOPS[id];
+      for (const at of [pointAt(L.out, id === 'mirage' ? L.mirageOut : L.uhasOut), pointAt(L.back, id === 'mirage' ? L.mirageBack : L.uhasBack)]) {
+        assert.ok(Math.hypot(at.x - s.x, at.z - s.z) < 4, `${s.name}: stopped beside it`);
+      }
+    }
     const home = pointAt(L.back, L.back.length);
     assert.ok(Math.abs(home.z - STOPS.hostel.z) < 1 && home.x > 400, 'home to the east road by the bus park');
-    assert.ok(L.out.length > 600 && L.back.length > 600, 'about three quarters of a kilometre each way');
+    assert.ok(L.out.length > 1000 && L.back.length > 1000, 'over a kilometre each way');
+    assert.ok(polyCentreX(100) < 10, 'Poly Road is where it was');
   }
 });
 

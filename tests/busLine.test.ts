@@ -246,3 +246,17 @@ test('the roster offers a run ahead of time, once; a run you took and missed goe
   assert.deepEqual(r.expired(d.at + 1).map((x) => x.id), [d.id]);
   assert.notEqual(r.driver(d), 'You');
 });
+
+test('the first job waits for you: a run taken to wait never expires, and is let go once started', () => {
+  const r = new BusRoster(3);
+  const [story, other] = departuresBetween(9, 13, 3);
+  r.take(story, { waits: true });
+  r.take(other);
+  // Two game hours late (a new player walking to the bus park): the ordinary run goes back to its driver, this one doesn't.
+  assert.deepEqual(r.expired(other.at + 2).map((d) => d.id), [other.id]);
+  assert.equal(r.driver(story), 'You');
+  r.started(story);
+  assert.equal(r.mine.has(story.id), false);
+  r.take(story);
+  assert.deepEqual(r.expired(story.at + 2).map((d) => d.id), [story.id], 'taken again the ordinary way, it expires as usual');
+});

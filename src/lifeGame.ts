@@ -33,7 +33,17 @@ import { boardingOf, taken, type Seat } from './seating.ts';
 import { browserStorage } from './settings.ts';
 import { beacon, dispose, labelSprite } from './ui/fares.ts';
 import type { MapMarker, Minimap } from './ui/minimap.ts';
-import { PhoneView, type AlertText, type MissionRow } from './ui/phone.ts';
+import {
+  GOOD_EFFECTS,
+  gridZoneOf,
+  isZoneDumsor,
+  SUSU_CONTRIBUTION,
+  SUSU_PAYOUT,
+  SUSU_TARGET_STEPS,
+  type GhanaLife,
+} from './ghanaLife.ts';
+import type { TradeGame } from './tradeGame.ts';
+import { PhoneView, type AlertText, type MissionRow, type PhoneRow } from './ui/phone.ts';
 import { toast } from './ui/toast.ts';
 import { cedis, START_CASH, WORK_AND_PAY } from './wallet.ts';
 import { pointInRing } from './walls.ts';
@@ -89,6 +99,8 @@ export function lifeHangouts(stops: readonly FareStop[]): Place[] {
 }
 
 export interface LifeGame {
+  /** Whether the HoOS phone overlay is open. */
+  readonly phoneOpen: boolean;
   /** One frame: the clock's hours, where you are and whether you're sat down. */
   update(dt: number, hours: number, me: { x: number; z: number }, seated: boolean): void;
   /** A new game: lectures, friends, achievements and money start again. */
@@ -127,6 +139,12 @@ export function createLife(opts: {
   bus?: BusLineGame | null;
   /** Chapter 01 opening story (firstDayGame.ts): contributes its active objective to the missions card. */
   firstDay?: { missionRow(): MissionRow | null; onPhoneOpened(): void } | null;
+  /** Living Ho systems: MoMo, Campus Susu, Energy, Battery & ECG Dumsor. */
+  ghana?: GhanaLife | null;
+  /** Street stall bag for eating/using items inside HoOS. */
+  trade?: TradeGame | null;
+  /** Optional extra active mission row + minimap marker (e.g. Paying Passenger Ride). */
+  extraMission?: () => { row: MissionRow; mark?: MapMarker } | null;
   seed?: number;
   ready?: () => boolean;
 }): LifeGame | null {
@@ -134,6 +152,9 @@ export function createLife(opts: {
   const cast = opts.cast ?? null;
   const bus = opts.bus ?? null;
   const firstDay = opts.firstDay ?? null;
+  const ghana = opts.ghana ?? null;
+  const trade = opts.trade ?? null;
+  const extraMission = opts.extraMission ?? null;
   let busOffers = 0;
   if (!crowd) return null;
   const venues = lifeVenues(world);
@@ -267,6 +288,21 @@ export function createLife(opts: {
   view.onSkip = skip;
   view.onPhone = togglePhone;
   view.onAction = treat;
+  view.onCommand = (cmd) => {
+    if (!ghana) return;
+    if (cmd === 'susu:pay' && fares) {
+      const r = ghana.paySusu(fares.wallet, hoursNow);
+      fares.showMoney();
+      toast(r.message, r.ok ? 'money' : undefined);
+    } else if (cmd.startsWith('use:') && trade) {
+      const id = cmd.slice(4);
+      if (trade.takeOne(id)) {
+        const r = ghana.consume(id);
+        toast(r.message, r.ok ? 'money' : undefined);
+      }
+    }
+    view.phone(phoneOpen, phoneOpen ? phoneSections() : [], currentMeta());
+  };
   window.addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey || isTyping()) return;
     if (e.code === 'KeyY' && offer) accept();
@@ -290,6 +326,17 @@ export function createLife(opts: {
     return best;
   };
 
+  const currentMeta = () => {
+    if (!ghana) return undefined;
+    return {
+      clock: formatTime(hoursNow),
+      battery: ghana.phoneBattery,
+      energy: ghana.energy,
+      dumsor: isZoneDumsor(hoursNow, gridZoneOf(me.x, me.z), ghana.dayOffset),
+      momo: cedis(ghana.momoPesewas),
+    };
+  };
+
   const phoneSections = () => {
     const day = Math.floor(hoursNow / 24);
     const today = timetable(day, venues).map((l): [string, string] => {
@@ -299,8 +346,34 @@ export function createLife(opts: {
       return [`${formatTime(l.start)} ${l.code} ${l.title}`, `${l.venue.name}${mark}${now}`];
     });
     const w = fares?.wallet;
+    const bagButtons: PhoneRow[] = [];
+    if (trade && ghana) {
+      for (const [id, count] of trade.bag) {
+        const eff = GOOD_EFFECTS[id];
+        if (count > 0 && eff) {
+          const boost = eff.energy ? `+${eff.energy}% Energy` : `+${eff.battery ?? 0}% Batt`;
+          bagButtons.push({ button: { cmd: `use:${id}`, label: `Use ${eff.name} (${count})`, hint: boost } });
+        }
+      }
+    }
+    const zone = gridZoneOf(me.x, me.z);
+    const dumsorHere = isZoneDumsor(hoursNow, zone, ghana?.dayOffset ?? 0);
+    const susuHint = ghana?.canPaySusu(hoursNow) ? '1x per day' : 'Paid today';
     return [
-      { title: `Today · ${formatTime(hoursNow)}`, rows: today.length ? today : [['No lectures', '']] as [string, string][] },
+      { title: 'Today · Class Schedule', rows: today.length ? today : [['No lectures', '']] as [string, string][] },
+      ...(ghana
+        ? [
+            {
+              title: 'Vitality & ECG Grid',
+              rows: [
+                ['Energy', `${Math.round(ghana.energy / 5) * 5}%${ghana.fatigued ? ' (Tired — grab food!)' : ''}`] as [string, string],
+                { bar: Math.round(ghana.energy / 5) / 20 },
+                ['ECG Power', dumsorHere ? `🕯️ Dumsor (${zone === 'campus' ? 'Campus' : 'Poly Rd'})` : '⚡ Grid On'] as [string, string],
+                ...bagButtons,
+              ],
+            },
+          ]
+        : []),
       { title: 'Semester', rows: [[`Lectures attended`, `${life.attended} of ${LIFE.semester}`] as [string, string], { bar: life.attended / LIFE.semester }] },
       { title: 'Friends', rows: FRIENDS.map((f): [string, string] => [f.name, '❤️'.repeat(life.hearts(f.name)) + '🤍'.repeat(LIFE.maxHearts - life.hearts(f.name))]) },
       ...(cast?.sections() ?? []),
@@ -310,9 +383,17 @@ export function createLife(opts: {
         rows: w
           ? ([
               ['Cash', cedis(w.pesewas)],
+              ...(ghana
+                ? ([
+                    ['Safe in Ho MoMo', cedis(ghana.momoPesewas)],
+                    ['Campus Susu', `${ghana.susuStep} of ${SUSU_TARGET_STEPS} · Pot ${cedis(SUSU_PAYOUT)}`],
+                    { bar: ghana.susuStep / SUSU_TARGET_STEPS },
+                    { button: { cmd: 'susu:pay', label: `Pay Susu Round (${cedis(SUSU_CONTRIBUTION)})`, hint: susuHint } },
+                  ] as PhoneRow[])
+                : []),
               ['Keke', w.owned ? 'Paid off: yours' : `${cedis(w.paidOwner)} of ${cedis(WORK_AND_PAY.price)} paid`],
               ['Passengers carried', String(w.trips)],
-            ] as [string, string][])
+            ] as PhoneRow[])
           : [],
       },
       {
@@ -323,6 +404,9 @@ export function createLife(opts: {
   };
 
   return {
+    get phoneOpen() {
+      return phoneOpen;
+    },
     reset() {
       endMeet();
       endLecture();
@@ -331,6 +415,8 @@ export function createLife(opts: {
       results.clear();
       life.reset();
       cast?.reset();
+      ghana?.reset();
+      trade?.clearBag();
       fares?.wallet.reset(START_CASH);
       fares?.showMoney();
     },
@@ -512,8 +598,13 @@ export function createLife(opts: {
       }
       const fdRow = firstDay?.missionRow();
       if (fdRow) rows.unshift(fdRow);
+      const ex = extraMission?.();
+      if (ex) {
+        rows.unshift(ex.row);
+        if (ex.mark) marks.push(ex.mark);
+      }
       view.missions(rows, ready ? 'Your phone will buzz with lectures, friends and ride requests. People with 💬 over them want to talk (T).' : 'Your phone is quiet for now.');
-      view.phone(phoneOpen, phoneOpen ? phoneSections() : []);
+      view.phone(phoneOpen, phoneOpen ? phoneSections() : [], currentMeta());
       minimap?.setMarkers(marks, 'life');
     },
   };

@@ -11,6 +11,7 @@
 import * as THREE from 'three';
 import { blockers, boxes, flats, lambert, single, withSeats, type BoxSpec, type Seat } from './kit.ts';
 import { INSIDE } from './interiors.ts';
+import { PROP_MODELS, RealProps } from './realProps.ts';
 
 /** Centre & dimensions of the Ho Living showroom building (east side of Poly Road, z = 420). */
 export const SHOWROOM = {
@@ -134,42 +135,40 @@ export function buildShowroom(scene: THREE.Scene): ShowroomInfo {
   // ── 1. Housing Agency Office Zone (front-south corner) ───────────────────────────────────────────
   const deskX = x0 + 2.2;
   const deskZ = z0 + 2.1;
+  // Real models (realProps.ts) where there are any, standing in invisible solid boxes. A yaw of 0 faces -z.
+  const real = new RealProps();
+  const [SOUTH, WEST] = [Math.PI, Math.PI / 2]; // facing +z, facing -x
   const officeSolid: BoxSpec[] = [
-    // L-shaped oak desk + side return
-    { x: deskX, z: deskZ, w: 1.7, d: 0.78, h: 0.75, y: floorY, color: 0x8b5a2b },
-    { x: deskX - 0.55, z: deskZ - 0.72, w: 0.6, d: 0.7, h: 0.75, y: floorY, color: 0x8b5a2b },
-    // Tall filing cabinet against south wall
-    { x: x0 + 0.85, z: z0 + 0.55, w: 0.65, d: 0.52, h: 1.65, y: floorY, color: 0x475569 },
+    // L-shaped desk + side return
+    { x: deskX, z: deskZ, w: 1.7, d: 0.78, h: 0.75, y: floorY },
+    { x: deskX - 0.55, z: deskZ - 0.72, w: 0.6, d: 0.7, h: 0.75, y: floorY },
   ];
-  scene.add(boxes('showroom office furniture', officeSolid, 0x8b5a2b, { solid: true }));
+  scene.add(blockers('showroom office desk', officeSolid));
+  real.fill('table', { x: deskX, z: deskZ, y: floorY, w: 1.7, h: 0.75, d: 0.78 });
+  real.fill('table', { x: deskX - 0.55, z: deskZ - 0.72, y: floorY, rotY: WEST, w: 0.7, h: 0.75, d: 0.6 });
+  // Tall steel filing cabinet against the south wall: four drawers with their handles.
+  const cab = { x: x0 + 0.85, z: z0 + 0.55 };
+  scene.add(boxes('showroom filing cabinet', [{ ...cab, w: 0.65, d: 0.52, h: 1.65, y: floorY, color: 0x56657a }], 0x56657a, { solid: true }));
+  scene.add(boxes('showroom filing cabinet drawers', [0, 1, 2, 3].flatMap((k) => [
+    { x: cab.x, z: cab.z + 0.264, w: 0.59, d: 0.012, h: 0.375, y: floorY + 0.05 + k * 0.395, color: 0x66778e },
+    { x: cab.x, z: cab.z + 0.28, w: 0.16, d: 0.025, h: 0.025, y: floorY + 0.3 + k * 0.395, color: 0xc9ced6 },
+  ]), 0x66778e));
 
-  // Computer setup (dual monitor, keyboard, mouse, desk lamp, binders, potted plant)
+  // On the desk: two monitors, the keyboard and mouse, and a stack of binders.
+  real.add('monitor', { x: deskX - 0.24, z: deskZ - 0.2, y: floorY + 0.75, rotY: SOUTH + 0.12 });
+  real.add('monitor', { x: deskX + 0.32, z: deskZ - 0.2, y: floorY + 0.75, rotY: SOUTH - 0.2 });
   scene.add(boxes('showroom office computer', [
-    // Monitor stand + dual screens
-    { x: deskX - 0.22, z: deskZ - 0.18, w: 0.52, d: 0.05, h: 0.34, y: floorY + 0.86, color: 0x111827 },
-    { x: deskX + 0.34, z: deskZ - 0.16, w: 0.44, d: 0.05, h: 0.30, y: floorY + 0.86, color: 0x111827 },
-    { x: deskX - 0.22, z: deskZ - 0.18, w: 0.10, d: 0.10, h: 0.11, y: floorY + 0.75, color: 0x334155 },
-    { x: deskX + 0.34, z: deskZ - 0.16, w: 0.08, d: 0.08, h: 0.11, y: floorY + 0.75, color: 0x334155 },
-    // Glowing monitor screens
-    { x: deskX - 0.22, z: deskZ - 0.15, w: 0.48, d: 0.01, h: 0.30, y: floorY + 0.88, color: 0x38bdf8 },
-    { x: deskX + 0.34, z: deskZ - 0.13, w: 0.40, d: 0.01, h: 0.26, y: floorY + 0.88, color: 0x34d399 },
-    // Keyboard & mouse
     { x: deskX - 0.05, z: deskZ + 0.14, w: 0.42, d: 0.14, h: 0.02, y: floorY + 0.75, color: 0x1e293b },
     { x: deskX + 0.28, z: deskZ + 0.14, w: 0.07, d: 0.11, h: 0.02, y: floorY + 0.75, color: 0x1e293b },
-    // Desk lamp + binders
-    { x: deskX - 0.68, z: deskZ - 0.22, w: 0.14, d: 0.14, h: 0.38, y: floorY + 0.75, color: 0xf59e0b },
-    { x: deskX + 0.65, z: deskZ - 0.20, w: 0.22, d: 0.26, h: 0.28, y: floorY + 0.75, color: 0x2563eb },
   ], 0x111827));
+  for (let k = 0; k < 4; k++) real.add('binder', { x: deskX + 0.62, z: deskZ + 0.12, y: floorY + 0.75 + k * PROP_MODELS.binder.size[1], rotY: 0.2 - k * 0.13 });
 
-  // Office swivel chair + dedicated Seat facing the computer (-z).
+  // The worker's chair + dedicated Seat facing the computer (-z).
   const chairX = deskX;
   const chairZ = deskZ + 0.72;
-  const officeChair = boxes('showroom office chair', [
-    { x: chairX, z: chairZ, w: 0.52, d: 0.52, h: 0.08, y: floorY + 0.42, color: 0x1e293b },
-    { x: chairX, z: chairZ + 0.22, w: 0.50, d: 0.08, h: 0.54, y: floorY + 0.48, color: 0x1e293b },
-    { x: chairX, z: chairZ, w: 0.10, d: 0.10, h: 0.42, y: floorY, color: 0x64748b },
-  ], 0x1e293b, { solid: true }); // the seat marker needs a solid chair under it
-  const agencySeat: Seat = { x: chairX, z: chairZ, y: floorY + 0.50, yaw: 0 }; // faces -z (toward monitor)
+  const officeChair = blockers('showroom office chair', [{ x: chairX, z: chairZ, w: 0.52, d: 0.52, h: 0.46, y: floorY }]); // the seat marker needs something solid under it
+  real.add('chair', { x: chairX, z: chairZ, y: floorY, rotY: 0, tint: 0x3a4250 });
+  const agencySeat: Seat = { x: chairX, z: chairZ, y: floorY + 0.46, yaw: 0 }; // faces -z (toward monitor)
   withSeats(officeChair, [agencySeat]);
   scene.add(officeChair);
 
@@ -177,39 +176,40 @@ export function buildShowroom(scene: THREE.Scene): ShowroomInfo {
   const lx = x0 + 2.4;
   const lz = z1 - 2.3;
   scene.add(flats('showroom lounge rug', [{ x: lx + 0.4, z: lz - 0.3, w: 3.4, d: 2.6 }], 0xc2b29b, floorY + 0.01));
-  const sofa = boxes('showroom lounge sofa', [
-    // L-sofa base + back + chaise
-    { x: lx, z: lz + 0.65, w: 2.4, d: 0.85, h: 0.40, y: floorY, color: 0x334155 },
-    { x: lx, z: lz + 1.0, w: 2.4, d: 0.18, h: 0.42, y: floorY + 0.40, color: 0x334155 },
-    { x: lx - 0.8, z: lz - 0.15, w: 0.8, d: 0.85, h: 0.40, y: floorY, color: 0x334155 },
-    // Coffee table
-    { x: lx + 0.35, z: lz - 0.35, w: 1.1, d: 0.62, h: 0.38, y: floorY, color: 0x9a6b3f },
-    // Media console & wall TV
-    { x: lx + 0.4, z: lz - 1.55, w: 1.8, d: 0.42, h: 0.48, y: floorY, color: 0x6b4423 },
-  ], 0x334155, { solid: true });
+  const sofa = blockers('showroom lounge sofa', [
+    { x: lx, z: lz + 1.07, w: 2.2, d: 0.86, h: 0.42, y: floorY },
+    { x: lx + 0.35, z: lz - 0.55, w: 1.1, d: 0.62, h: 0.38, y: floorY }, // coffee table, room to stand up in front of the sofa
+    { x: lx + 0.4, z: lz - 1.55, w: 1.8, d: 0.46, h: 0.5, y: floorY }, // media console
+  ]);
+  real.fill('sofa', { x: lx, z: lz + 1.07, y: floorY, w: 2.2, h: 0.8, d: 0.86 });
+  real.fill('bench', { x: lx + 0.35, z: lz - 0.55, y: floorY, w: 1.1, h: 0.38, d: 0.62 });
+  real.fill('counter', { x: lx + 0.4, z: lz - 1.55, y: floorY, rotY: SOUTH, w: 1.8, h: 0.5, d: 0.46 });
   const loungeSeats: Seat[] = [
-    { x: lx - 0.45, z: lz + 0.90, y: floorY + 0.42, yaw: 0 },
-    { x: lx + 0.45, z: lz + 0.90, y: floorY + 0.42, yaw: 0 },
+    { x: lx - 0.45, z: lz + 0.97, y: floorY + 0.45, yaw: 0 }, // on the cushions, clear of the backrest
+    { x: lx + 0.45, z: lz + 0.97, y: floorY + 0.45, yaw: 0 },
   ];
   withSeats(sofa, loungeSeats);
   scene.add(sofa);
-  // Flatscreen TV + cushions + indoor plant
-  scene.add(boxes('showroom lounge decor', [
-    { x: lx + 0.4, z: lz - 1.55, w: 1.35, d: 0.06, h: 0.78, y: floorY + 0.62, color: 0x0f172a },
-    { x: lx - 0.7, z: lz + 0.72, w: 0.35, d: 0.16, h: 0.30, y: floorY + 0.40, color: 0xf59e0b },
-    { x: lx + 0.7, z: lz + 0.72, w: 0.35, d: 0.16, h: 0.30, y: floorY + 0.40, color: 0x10b981 },
-    // Potted plant near entrance/lounge
-    { x: x0 + 0.65, z: z1 - 0.65, w: 0.42, d: 0.42, h: 0.44, y: floorY, color: 0xb45309 },
-    { x: x0 + 0.65, z: z1 - 0.65, w: 0.56, d: 0.56, h: 0.75, y: floorY + 0.44, color: 0x2f7d4f },
-  ], 0x10b981));
+  // A flat television on the console, cushions, magazines on the table and a potted aloe by the entrance.
+  real.add('flatTv', { x: lx + 0.4, z: lz - 1.57, y: floorY + 0.5, rotY: SOUTH, scale: 1.3 });
+  real.add('pillows', { x: lx + 0.62, z: lz + 1.18, y: floorY + 0.42, scale: 0.7 });
+  real.add('plant', { x: x0 + 0.65, z: z1 - 0.65, y: floorY, scale: 3.2 });
 
   // ── 3. Kitchenette (back-south corner, under/beside loft) ────────────────────────────────────────
   const kx = x1 - 1.6;
   const kz = z0 + 1.0;
-  scene.add(boxes('showroom kitchen', [
-    { x: kx, z: kz, w: 2.6, d: 0.7, h: 0.88, y: floorY, color: 0xe2e8f0 },
-    { x: x1 - 0.75, z: kz + 1.1, w: 0.7, d: 0.7, h: 1.68, y: floorY, color: 0x94a3b8 }, // fridge
-  ], 0xe2e8f0, { solid: true }));
+  scene.add(blockers('showroom kitchen counter', [{ x: kx, z: kz, w: 2.6, d: 0.7, h: 0.88, y: floorY }]));
+  real.fill('counter', { x: kx, z: kz, y: floorY, rotY: SOUTH, w: 2.6, h: 0.88, d: 0.7 });
+  real.add('pot', { x: kx - 0.5, z: kz, y: floorY + 0.88, scale: 1.3, rotY: 0.6 });
+  // The fridge, its freezer door above and its handles (no library has a plain one).
+  const fridge = { x: x1 - 0.75, z: kz + 1.1 };
+  scene.add(boxes('showroom fridge', [{ ...fridge, w: 0.66, d: 0.7, h: 1.68, y: floorY, color: 0xb9c0c8 }], 0xb9c0c8, { solid: true }));
+  scene.add(boxes('showroom fridge doors', [
+    { x: fridge.x - 0.35, z: fridge.z, w: 0.04, d: 0.68, h: 1.12, y: floorY + 0.06, color: 0xd5dae0 },
+    { x: fridge.x - 0.35, z: fridge.z, w: 0.04, d: 0.68, h: 0.46, y: floorY + 1.2, color: 0xd5dae0 },
+    { x: fridge.x - 0.385, z: fridge.z + 0.27, w: 0.03, d: 0.03, h: 0.42, y: floorY + 0.72, color: 0x6b7280 },
+    { x: fridge.x - 0.385, z: fridge.z + 0.27, w: 0.03, d: 0.03, h: 0.24, y: floorY + 1.24, color: 0x6b7280 },
+  ], 0xd5dae0));
 
   // ── 4. Intentional Floating Staircase (climbs +z along x ≈ 32.0 from z=418.2 to z=423.0) ──────────
   const stairX = cx + 0.4;
@@ -246,30 +246,23 @@ export function buildShowroom(scene: THREE.Scene): ShowroomInfo {
   const bedX = x1 - 1.35;
   const bedZ = z1 - 1.65;
   const loftFurn = boxes('showroom loft furniture', [
-    // Bed frame + headboard
-    { x: bedX, z: bedZ, w: 1.6, d: 2.05, h: 0.34, y: loftY, color: 0x7c4d2b },
-    { x: bedX, z: bedZ + 0.98, w: 1.65, d: 0.10, h: 1.05, y: loftY, color: 0x5c3820 },
-    // Duvet + pillows
-    { x: bedX, z: bedZ - 0.12, w: 1.52, d: 1.65, h: 0.18, y: loftY + 0.34, color: 0xe2e8f0 },
-    { x: bedX - 0.35, z: bedZ + 0.72, w: 0.55, d: 0.32, h: 0.12, y: loftY + 0.52, color: 0xf8fafc },
-    { x: bedX + 0.35, z: bedZ + 0.72, w: 0.55, d: 0.32, h: 0.12, y: loftY + 0.52, color: 0xf8fafc },
-    // Bedside table + warm lamp
-    { x: bedX - 1.05, z: bedZ + 0.72, w: 0.44, d: 0.44, h: 0.50, y: loftY, color: 0x8b5a2b },
-    { x: bedX - 1.05, z: bedZ + 0.72, w: 0.18, d: 0.18, h: 0.32, y: loftY + 0.50, color: 0xfde047 },
-    // Study desk + laptop
-    { x: x1 - 0.85, z: z0 + 2.0, w: 0.70, d: 1.35, h: 0.74, y: loftY, color: 0x8b5a2b },
-    { x: x1 - 0.85, z: z0 + 2.0, w: 0.28, d: 0.38, h: 0.03, y: loftY + 0.74, color: 0x1e293b },
-    // Built-in wardrobe
-    { x: x1 - 0.65, z: cz + 0.2, w: 0.65, d: 1.4, h: 2.1, y: loftY, color: 0xd6d3d1 },
+    { x: x1 - 0.85, z: z0 + 2.0, w: 0.28, d: 0.38, h: 0.03, y: loftY + 0.74, color: 0x1e293b }, // a closed laptop on the desk
     // Balcony glass railing along loft edge
     { x: loftX0 + 0.04, z: z0 + 2.0, w: 0.06, d: 3.6, h: 0.95, y: loftY, color: 0x475569 },
   ], 0x8b5a2b);
-  const loftSeat: Seat = { x: bedX, z: bedZ - 0.82, y: loftY + 0.50, yaw: Math.PI };
+  real.fill('bed', { x: bedX, z: bedZ, y: loftY, w: 1.6, h: 1.05, d: 2.05 });
+  real.add('stool', { x: bedX - 1.05, z: bedZ + 0.72, y: loftY }); // by the bed
+  for (const [k, name] of (['bookHardcover', 'magazine'] as const).entries()) real.add(name, { x: bedX - 1.07 + k * 0.05, z: bedZ + 0.72, y: loftY + PROP_MODELS.stool.size[1] });
+  real.fill('table', { x: x1 - 0.85, z: z0 + 2.0, y: loftY, rotY: WEST, w: 1.35, h: 0.74, d: 0.7 }); // study desk
+  real.fill('wardrobe', { x: x1 - 0.65, z: cz + 0.2, y: loftY, rotY: WEST, w: 1.4, h: 2.1, d: 0.65 });
+  const loftSeat: Seat = { x: bedX, z: bedZ - 0.82, y: loftY + 0.50, yaw: 0 }; // on the foot of the bed, facing away from its head
   // The bed is upstairs, so its visible mesh is non-solid; this small invisible box gives the seat a support
   // without turning the whole loft into a ground-floor obstacle.
   scene.add(blockers('showroom loft seat support', [{ x: loftSeat.x, z: loftSeat.z, w: 0.55, d: 0.3, h: 0.4, y: loftY }]));
   withSeats(loftFurn, [loftSeat]);
   scene.add(loftFurn);
+
+  real.addTo(scene, 'showroom', 60);
 
   // Fascia sign outside above the door
   if (typeof document !== 'undefined') {

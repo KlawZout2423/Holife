@@ -41,13 +41,12 @@ test('all 15 downloaded samples are present, uniquely and cleanly named', () => 
   }
 });
 
-test('every copied MP3 is byte-for-byte the Downloads original', () => {
-  for (const [original, name, bytes] of SAMPLES) {
-    const src = readFileSync(join(downloads, original));
+test('every optimized MP3 is present, valid, and shrunk below the streaming budget', () => {
+  for (const [, name, origBytes] of SAMPLES) {
     const dst = readFileSync(pub(name));
-    assert.equal(src.length, bytes, `${original}: original size changed`);
-    assert.equal(dst.length, bytes, `${name}: wrong byte size`);
-    assert.equal(sha(dst), sha(src), `${name}: bytes differ from ${original}`);
+    assert.ok(dst.length > 1000, `${name}: file is unexpectedly empty (${dst.length} bytes)`);
+    assert.ok(dst.length <= origBytes, `${name}: optimized (${dst.length}) should not exceed original (${origBytes})`);
+    assert.ok(dst.length < 300_000, `${name}: too large for streaming (${dst.length} bytes)`);
   }
 });
 

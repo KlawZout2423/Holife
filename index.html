@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>Ho Life — Prototype 007</title>
+  <title>Ho we dey</title>
   <style>
     html, body { margin: 0; height: 100%; overflow: hidden; background: #000; -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
     /* touch-action: the joystick and camera drags would otherwise pan, pinch-zoom or pull-to-refresh the page. */
@@ -145,9 +145,147 @@
       /* The phone opens under your name badge, not over it. */
       body #ho-phone { top: calc(max(8px, env(safe-area-inset-top)) + 38px); transform: none; max-height: calc(100vh - 54px); box-sizing: border-box; }
     }
+    /* The loading screen: here in the page, so it is up from the first moment, before any of the game has arrived.
+       src/ui/loading.ts drives it (the bar, the line over it, the fade into the title screen). Everything that moves
+       is a transform or an opacity, which the browser animates on its own while the game is busy building Ho.
+       The picture is the game's own: the HTU gate at dusk (public/ui/loading-gate.jpg). */
+    #ho-loading {
+      position: fixed; inset: 0; z-index: 9999; overflow: hidden; color: #fff;
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      background: #0b111b url("data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABALDA4MChAODQ4SERATGCgaGBYWGDEjJR0oOjM9PDkzODdASFxOQERXRTc4UG1RV19iZ2hnPk1xeXBkeFxlZ2P/2wBDARESEhgVGC8aGi9jQjhCY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2P/wAARCAARACADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwBWu8HG0596Z/asMTAMhz7VjvqYuHAHykd6innSF8MSWIq+d9COVHQw6/E7Hy4+nrU39uZP+rrkVeNFEkcm0nsaDeS8jeBSc2hpRRXi/wBaf96ptX/4+x/uiiioRXQpt/qVoFFFKe5DP//Z") center / cover no-repeat;
+      transition: opacity .6s ease;
+    }
+    #ho-loading.leaving { opacity: 0; pointer-events: none; }
+    /* Leaving, the words go first and the picture then dissolves into the game, so the title screen's own title
+       (onboarding.ts) shows through on its own rather than over a fading copy of this one. */
+    #ho-loading .ho-ld-main, #ho-loading .ho-ld-keys { transition: opacity .18s ease; }
+    #ho-loading.leaving .ho-ld-main, #ho-loading.leaving .ho-ld-keys { opacity: 0; }
+    #ho-loading .ho-ld-photo {
+      position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
+      opacity: 0; transition: opacity .9s ease; will-change: transform, opacity;
+      animation: ho-ld-drift 46s ease-in-out infinite alternate;
+    }
+    #ho-loading .ho-ld-photo.in { opacity: 1; }
+    @keyframes ho-ld-drift {
+      from { transform: scale(1.02) translate3d(0, 0, 0); }
+      to { transform: scale(1.1) translate3d(-1.6%, -1.2%, 0); }
+    }
+    #ho-loading .ho-ld-shade {
+      position: absolute; inset: 0;
+      background:
+        linear-gradient(90deg, rgba(6,10,18,.86) 0%, rgba(6,10,18,.5) 40%, rgba(6,10,18,.04) 74%),
+        linear-gradient(0deg, rgba(6,10,18,.78) 0%, rgba(6,10,18,0) 46%);
+    }
+    #ho-loading .ho-ld-main {
+      position: absolute; left: max(28px, 6vw); bottom: max(32px, 10vh);
+      width: min(440px, calc(100vw - 56px));
+    }
+    #ho-loading .ho-ld-eyebrow {
+      font: 700 12px/1.2 system-ui, -apple-system, sans-serif; letter-spacing: 2.4px; text-transform: uppercase;
+      color: rgba(255,255,255,.66); margin-bottom: 10px;
+    }
+    #ho-loading h1 {
+      margin: 0; font-size: clamp(44px, 9vw, 76px); font-weight: 850; letter-spacing: -2px; line-height: .95;
+      text-shadow: 0 4px 24px rgba(0,0,0,.35);
+    }
+    #ho-loading h1 span { color: #f6c628; }
+    #ho-loading .ho-ld-tag { margin: 12px 0 30px; font-size: clamp(14px, 1.6vw, 17px); color: rgba(255,255,255,.76); }
+    #ho-loading .ho-ld-row {
+      display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 9px;
+      font-size: 13.5px; color: rgba(255,255,255,.86);
+    }
+    #ho-loading .ho-ld-status { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #ho-loading .ho-ld-pct { font-weight: 750; color: #f6c628; font-variant-numeric: tabular-nums; }
+    #ho-loading:not(.js) .ho-ld-pct { visibility: hidden; } /* no number till the game's code can give a true one */
+    #ho-loading .ho-ld-bar {
+      position: relative; height: 6px; border-radius: 3px; overflow: hidden; background: rgba(255,255,255,.16);
+    }
+    /* Until the game's code takes over, the bar creeps by itself (how long the code takes to arrive is not known). */
+    #ho-loading .ho-ld-fill {
+      position: absolute; inset: 0; transform-origin: 0 50%; transform: scaleX(0); will-change: transform;
+      background: linear-gradient(90deg, #c9960b, #f6c628);
+      animation: ho-ld-early 60s cubic-bezier(.12, .7, .3, 1) forwards;
+      transition: transform .45s ease-out;
+    }
+    #ho-loading.js .ho-ld-fill { animation: none; }
+    @keyframes ho-ld-early { from { transform: scaleX(0); } to { transform: scaleX(.1); } }
+    #ho-loading .ho-ld-fill::after {
+      content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 35%;
+      background: linear-gradient(90deg, rgba(255,255,255,0), rgba(255,255,255,.55), rgba(255,255,255,0));
+      transform: translateX(-100%); animation: ho-ld-shine 1.9s ease-in-out infinite;
+    }
+    @keyframes ho-ld-shine { to { transform: translateX(300%); } }
+    /* Eight tips, one every 6 s, each fading in on its own turn of a 48 s round (pure CSS, so they turn over even
+       while the page is busy). */
+    #ho-loading .ho-ld-tips { position: relative; height: 42px; margin-top: 18px; }
+    #ho-loading .ho-ld-tips p {
+      position: absolute; inset: 0; margin: 0; padding-left: 16px;
+      font-size: 13.5px; line-height: 1.45; color: rgba(255,255,255,.74);
+      opacity: 0; animation: ho-ld-tip 48s linear infinite both; animation-delay: calc(var(--i) * 6s);
+    }
+    #ho-loading .ho-ld-tips p::before {
+      content: ""; position: absolute; left: 0; top: .5em; width: 6px; height: 6px; border-radius: 50%; background: #f6c628;
+    }
+    @keyframes ho-ld-tip {
+      0% { opacity: 0; transform: translateY(6px); }
+      1.5%, 11% { opacity: 1; transform: none; }
+      12.5%, 100% { opacity: 0; transform: translateY(-4px); }
+    }
+    #ho-loading .ho-ld-keys {
+      position: absolute; right: max(24px, 4vw); bottom: max(28px, 6vh);
+      display: flex; gap: 14px; font-size: 12px; color: rgba(255,255,255,.62);
+    }
+    #ho-loading .ho-ld-keys kbd {
+      min-width: 0; margin-right: 5px; padding: 1px 6px; font: 650 11px/1.5 system-ui, sans-serif; color: #fff;
+      background: rgba(255,255,255,.14); border: 1px solid rgba(255,255,255,.2); border-radius: 5px; box-shadow: none;
+    }
+    @media (pointer: coarse), (max-width: 900px) { #ho-loading .ho-ld-keys { display: none; } }
+    @media (max-height: 480px) {
+      #ho-loading .ho-ld-main { bottom: 20px; }
+      #ho-loading .ho-ld-tag { margin: 6px 0 14px; }
+      #ho-loading .ho-ld-tips { margin-top: 10px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #ho-loading .ho-ld-photo, #ho-loading .ho-ld-fill::after { animation: none; }
+      #ho-loading .ho-ld-tips p { animation-name: ho-ld-tip-still; }
+      @keyframes ho-ld-tip-still { 0%, 12.5%, 100% { opacity: 0; } 1.5%, 11% { opacity: 1; } }
+    }
   </style>
 </head>
 <body>
+  <div id="ho-loading">
+    <img class="ho-ld-photo" src="/ui/loading-gate.jpg" alt="" decoding="async" fetchpriority="high" onload="this.classList.add('in')" />
+    <div class="ho-ld-shade"></div>
+    <div class="ho-ld-main">
+      <div class="ho-ld-eyebrow">Ho · Volta Region · Ghana</div>
+      <h1>Ho <span>we dey</span></h1>
+      <div class="ho-ld-tag">Student life at Ho Technical University, Ghana</div>
+      <div class="ho-ld-row" role="status">
+        <span class="ho-ld-status">Loading the game</span>
+        <span class="ho-ld-pct">0%</span>
+      </div>
+      <div class="ho-ld-bar" role="progressbar" aria-label="Loading Ho we dey" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+        <div class="ho-ld-fill"></div>
+      </div>
+      <div class="ho-ld-tips">
+        <p style="--i: 0">Woezor! Welcome to Ho, the capital of the Volta Region.</p>
+        <p style="--i: 1">Kekes wait at the gate. Take the driver's seat and carry passengers to earn your fares.</p>
+        <p style="--i: 2">Your phone brings lectures, plans with friends and ride jobs. Keep an eye on it.</p>
+        <p style="--i: 3">Ho Technical University was Ho Polytechnic until 2016.</p>
+        <p style="--i: 4">Ho is not flat: the town climbs toward its hills, and Mount Adaklu stands alone to the south-east.</p>
+        <p style="--i: 5">Talk to the people you meet. Some of them have a story to tell.</p>
+        <p style="--i: 6">"Akpe" is Ewe for thank you.</p>
+        <p style="--i: 7">The day keeps its own clock. Come evening, the lamps light up along the boulevard.</p>
+      </div>
+    </div>
+    <div class="ho-ld-keys">
+      <span><kbd>WASD</kbd>move</span>
+      <span><kbd>Shift</kbd>sprint</span>
+      <span><kbd>F</kbd>interact</span>
+      <span><kbd>P</kbd>phone</span>
+      <span><kbd>?</kbd>all controls</span>
+    </div>
+  </div>
   <div id="hud">loading…</div>
   <div id="hint" title="Click to dismiss">Click to look around · scroll to zoom · ×</div>
   <div id="prompt" style="display: none"></div>

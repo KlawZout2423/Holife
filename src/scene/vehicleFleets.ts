@@ -6,7 +6,7 @@
 // about their own hubs; the body leans with the road and the driving. The seats use seating.ts's boarding contract,
 // so F, the townspeople and the routine AI all use the same doors.
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { createGLTFLoader } from '../assets/gltfLoader.ts';
 import type { Point } from '../autopilot.ts';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { registerStage1Material } from './stage1Materials.ts';
@@ -111,6 +111,8 @@ export function vehicleSeats(spec: CarSpec, s: VehicleSpot): VehicleSeat[] {
       floor: spec.floor,
       roof,
       ways,
+      body: shell,
+      solid: spec.solid,
       slide: true,
       driver: i === 0,
       // the driver's hands on the wheel (the same grip as on a keke's handlebars)
@@ -443,7 +445,7 @@ export function withBackface(g: THREE.BufferGeometry): void {
 /** Loads the three GLBs and batches each kind: one mesh per kind, body and four wheels per car. */
 async function loadView(spots: readonly VehicleSpot[]): Promise<VehicleView | null> {
   const models = await Promise.all(
-    CAR_KEY_LIST.map((key) => new GLTFLoader().loadAsync(CAR_SPECS[key].model).then((g) => g.scene).catch(() => null)),
+    CAR_KEY_LIST.map((key) => createGLTFLoader().loadAsync(CAR_SPECS[key].model).then((g) => g.scene).catch(() => null)),
   );
   if (models.every((m) => !m)) {
     console.warn('vehicle models failed to load');

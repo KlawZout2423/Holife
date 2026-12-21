@@ -298,6 +298,7 @@ tests/social.test.ts, tests/voice.test.ts and tests/socialServer.test.ts.
   classrooms).
 - `/?nostreet` — leaves out the street life (vendors, gutters, poles, compound walls), to measure what it
   costs in FPS.
+- `/?noanimals` — leaves out the goats, hens and dogs.
 - `/?nocrowd` — leaves out the townspeople, to measure what they cost. `/?seed=N` gives the same crowd every
   time (otherwise it's different each load).
 - `/?dpr=1` fixes the pixel ratio (the game now draws at the screen's real resolution, e.g. 1.25 on a 125%
@@ -369,6 +370,24 @@ forecourt runs along the front with bollards. The banks also have an ATM wall, a
 with a screen at each window, the bank's colour behind it, and rows of chairs to wait in (F to sit). Customers'
 cars are parked outside GCB. To make another building modern, give it `facade` in `FOOTPRINTS.fromList`
 (`layout.ts`); the styles are `FACADES` in `modern.ts`.
+
+The town now runs out to Mawuli School and Mawuko Girls' (north-east) and to Mirage and Voradep (south-west),
+2026-12-17 to 19. Its 2,087 buildings, 190 roads, pitches, courts and named places are all **[osm]**, in
+`src/scene/osmTown.ts`, and checked against 2026 satellite pictures at Mawuli. Three guesses of ours turned out wrong
+and are gone: a straight road through Mawuli School, a roundabout at Mirage, and a UHAS gate (UHAS is at
+Sokode-Lokoe, 2.7 km west, off the map).
+- **Poly Road** ends at a T-junction on Sogakofe Road. Mawuli School is up it to the left.
+- **Mirage** is the bar at the end of SSNIT Road, behind the campus.
+- **The laterite road from behind the campus to Mirage** was graded out during 2026. **[satellite]** Sentinel-2's
+  passes of January and December put it at about 30 m, +/- 5 m; it is drawn 28 m wide.
+  The one on south-east from Mirage was already about 24 m.
+- **[guess]**: Mawuli's gate and colours, its blocks' storeys, the drinking spot at Mirage, the name boards, the courts'
+  posts and hoops. No photos of any of these yet.
+- **The ground:** the town's real hills, from two height maps made from space ([docs/hills.md](docs/hills.md)): Mawuli's
+  field is about 30 m above the campus gate and Mirage about 16 m below it. Roads are level from side to side and
+  buildings stand on level plots. After moving either, run `npm run hills`. `?flat` shows the town without them.
+
+To bring in later edits to the town, run `node tools/osm-town-extract.ts --fetch`, then `npm test`.
 
 The OSM data is saved in `src/scene/osmData.ts`, made by `tools/osm-extract.ts`. To bring in later
 edits to OpenStreetMap, run `node tools/osm-extract.ts --fetch`, then `npm test`. Map data © OpenStreetMap
@@ -482,6 +501,10 @@ npm run typecheck # TypeScript check of src/
   (the fill crosses each doorway by really walking through it both ways); the walls are solid everywhere but
   the door; `indoors()` knows inside from out, through the doorway; there are 300+ seats indoors; no grass
   grows on a floor indoors
+- the town (`tests/mirage.test.ts`): Mirage and Mawuli are where OSM has them; the road to Mirage, Sogakofe Road and
+  Mawuli's way in, gate and all, can be walked; every driven road is open from end to end; the graded road is its
+  2026 width with nothing on it; no trees or walls stand on a pitch
+- moves borrowed from the Mixamo bundle: a jumping student stays upright from the push off to the landing
 - townspeople: lanes run 0.9 m in from a road's edge on the walker's side; dead ends of the network are joined to
   the road beside them; the network mostly joins up and 98%+ of its lanes are clear; at five places round the
   world, a minute of crowd never puts anyone inside anything or indoors and keeps the walkers coming; walkers
@@ -527,9 +550,17 @@ behind you, so it looks down over your shoulder.
 - `src/scene/layout.ts` — every layout number, tagged [photo], [map], [osm], [list], [satellite] or [guess]
 - `src/scene/geo.ts` — latitude/longitude to scene metres (toScene)
 - `src/scene/osmData.ts` — building outlines, roads, the campus outline and the pitch from OSM (generated)
+- `src/scene/osmTown.ts` — the same for the town out to Mawuli School and Mirage (generated)
+- `src/scene/town.ts` — what else the town has: pitches, courts, name boards, Mawuli's gate, the spot at Mirage
 - `src/scene/gate.ts` — gate, guard houses, boundary wall, planted island on the approach
 - `src/scene/approach.ts` — Poly Road, Gbalave Street, Wudake Avenue, outside land and trees
 - `src/scene/shops.ts` — shops along Poly Road and the procedural sign atlas
+- `src/scene/wallKit.ts` — what every wall is made of: one material for paint, cement, block, shutters, tiles and sheets,
+  with rain streaks and red earth at the foot; `quadBatch.ts` collects the quads that wear it
+- `src/scene/realOpenings.ts` — windows, doors and burglar bars as built things, for the shops; `nearOpenings.ts` puts them
+  on the houses nearest to the eye, over the pictures (`openings.ts`) every other house keeps
+- `src/scene/sunShadows.ts` — the sun's shadows, drawn into one picture that is only redrawn when the player has moved on;
+  `look.ts` grades the finished picture (contrast, warmth, edges)
 - `src/scene/campus.ts` — paving, roads, the boulevard and its walls, roundabout, street lights, the
   front campus's trees, cars, benches, flag
 - `src/scene/buildings.ts` — auditorium and F. O. Kwami Block, Asogli Complex
@@ -567,20 +598,26 @@ behind you, so it looks down over your shoulder.
   (each model's own strides, so the women's walk keeps its feet planted too)
 - `src/crowd.ts` — the townspeople (pure): the walking network from the roads, who walks where, sitting down and
   getting up, stepping round people, `slideRound` for the player
+- `src/animals.ts` — the goats, hens and dogs (pure): which squares of the town have a herd, feeding, wandering,
+  keeping out of the way of people and traffic. `src/animalsView.ts` draws them; `tools/build_animals.mjs` makes them.
 - `src/crowdView.ts` — the townspeople's bodies: which models, pooling, clothing tints, animating only those in
   view and near (`CROWD_MODELS`)
 - `public/models/*.glb` — the player (male_adult_12) and the five townspeople, Microsoft Rocketbox (MIT, see
   `LICENSE-Microsoft-Rocketbox.txt`), built outside this repo by HoLife-rocketbox-spike/tools/build_glb.py
 - `src/scene/sky.ts` — the sky photo, the real sun over Ho at one moment, the light and the haze colour
 - `src/scene/terrain.ts`, `terrainData.ts` — the real land round Ho out to 24 km (SRTM heights, Sentinel-2 colour)
+- `src/scene/hills.ts`, `hillFit.ts`, `hillShader.ts`, `tools/hills_bake.ts` — the town's own hills; everything else is
+  built on a level town at y = 0 and raised as it is drawn. Read `docs/hills.md` before adding to the town
 - `src/scene/openings.ts` — which window and door each building gets, from the Blender atlas
 - `src/scene/realProps.ts` — Poly Haven props baked into chunked meshes once they load
 - `public/sky/`, `public/terrain/`, `public/textures/`, `public/models/props.glb` — the real assets, each folder
   with its CREDITS.md; `docs/assets.md` lists every asset and why it was chosen
+- `tools/build_walls.py`, `tools/openings_glass.py` — pack the wall photos; put the sky in the window glass
 - `tools/terrain_extract.py`, `tools/fetch_textures.py`, `tools/fetch_models.py`, `tools/hdr_sun.py` — fetch and
   prepare the real assets (resumable, md5-checked; downloads cached in `tools/.cache/`)
 - `tools/blender/build_openings.py`, `tools/blender/build_props.py` — Blender 5.1 builds of the window and door
   atlas and the props atlas
 - `tools/osm-extract.ts` — turns an OpenStreetMap download into `src/scene/osmData.ts`
+- `tools/osm-town-extract.ts` — the same for `src/scene/osmTown.ts`, leaving out what `osmData.ts` already has
 - `docs/reference/htu-footprints-2026-11-17.json` — the footprint list the campus was checked against
 - `tests/` — the tests above

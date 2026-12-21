@@ -6,8 +6,9 @@
 // heights where nobody says, colours of town houses, windows, doors and name boards.
 //
 // A near-rectangular outline gets a hipped sheet roof over its best-fitting rectangle; anything else a flat
-// concrete roof. Real surfaces (nature.ts): walls are painted cement plaster with red earth splashed up their feet;
-// roofs are corrugated zinc (older town houses) or painted long-span sheets (newer houses, the HTU blocks), the
+// concrete roof. Real surfaces: walls (wallKit.ts) are render, bare blocks or flaking paint, streaked by rain, with red
+// earth splashed up their feet, sills and hoods at the windows near a road and a fascia board along the eaves; roofs
+// (nature.ts) are corrugated zinc (older town houses) or painted long-span sheets (newer houses, the HTU blocks), the
 // corrugations running down each slope; flat roofs are concrete. All buildings together are six draw calls (walls,
 // two kinds of sheet roof, flat roofs, windows and doors, name boards), plus one per 48 m square for the insides,
 // drawn only near the camera.
@@ -15,17 +16,20 @@ import * as THREE from 'three';
 import type { Rect } from '../collision.ts';
 import { pointInRing, shoelace, type Ring } from '../walls.ts';
 import { approachRoads } from './approach.ts';
-import { drawCorridor, drawPlinthBand, drawPorch, PLINTH } from './entrances.ts';
+import { drawCorridor, drawPlinthBand, drawPorch } from './entrances.ts';
 import { drawInterior, INSIDE, planInterior, solidPieces, WINDOW, type InteriorPlan } from './interiors.ts';
 import { canvasTexture, fitText, lambert, single, withSeats } from './kit.ts';
 import { pavementMaterial, plasterMaterial, sheetMaterial, SHEETS, type SheetKind } from './nature.ts';
+import { NearOpenings } from './nearOpenings.ts';
 import { doorFor, openingsMaterial, openingUv, windowFor } from './openings.ts';
+import { QuadBatch } from './quadBatch.ts';
 import { RealProps } from './realProps.ts';
-import { BOUNDS, FOOTPRINTS, OCTAGON, type FacadeName } from './layout.ts';
+import { BOUNDS, FOOTPRINTS, OCTAGON, TOWN, type FacadeName } from './layout.ts';
 import { drawFacade, facadeHeight, FacadeParts, glassSpans, PARAPET } from './modern.ts';
 import { ChunkedBatch } from './props.ts';
 import { OSM_BUILDINGS, type OsmBuilding } from './osmData.ts';
-import { terrainHeight } from './terrainField.ts';
+import { OSM_TOWN_BUILDINGS, type OsmTownBuilding } from './osmTown.ts';
+import { indoorMaterial, townWall, wallMaterial, type WallLook } from './wallKit.ts';
 
 /** One building ready to draw: its outline and everything decided about it. */
 export interface Footprint {
@@ -33,6 +37,8 @@ export interface Footprint {
   name?: string;
   kind: string;
   campus: boolean;
+  /** The school (or hospital) whose grounds it stands in, from OSM (osmTown.ts): Mawuli School's houses, say. */
+  site?: string;
   levels: number;
   /** Ground to the eaves (or the top of the parapet on a flat roof). */
   height: number;
@@ -47,10 +53,6 @@ export interface Footprint {
   facade?: FacadeName;
   /** Where its front is glass: [from, to] along the door side (set by buildFootprints, read by interiors.ts). */
   glass?: [number, number][];
-  /** Pad elevation (m) on sloped terrain (entrance-side reference); 0 on flat ground. */
-  padY?: number;
-  /** Foundation bottom elevation (m), extending below the lowest terrain corner. */
-  baseY?: number;
 }
 
 /** A rectangle at any angle: centre, unit vector along its long side, half the length and half the width. */
@@ -85,6 +87,14 @@ const TOWN_ROOFS: RoofLook[] = [
 const GREEN_ROOF = 0x8fcaa6; // [photo] the octagon
 const FLAT_ROOF = 0xe4e0d8; // times the concrete photo's own grey
 const SOFFIT = 0xd8d0c0;
+/** [guess] Fascia boards: white or cream on the campus, any house paint or dark timber in town. */
+const CAMPUS_FASCIAS = [0xece7db, 0xece7db, 0xd8d2c4];
+const TOWN_FASCIAS = [0xe6e0d3, 0x5f4634, 0x4d3a2d, 0x7a3b2c, 0xcfc7b6, 0x3f5f4a];
+const FASCIA = 0.2;
+/** Window sills and hoods. */
+const TRIM = 0xd9d3c6;
+/** Buildings this near a road (m) get the sills and hoods; from further off nobody can tell. */
+const ROADSIDE = 24;
 const LETTERS = '#1d5fb4'; // [photo] the same blue as the auditorium's name
 
 const OVERHANG = 0.5; // [guess] eaves past the walls
@@ -164,22 +174,28 @@ function ringBox(r: Ring): Rect {
   return b;
 }
 
+/** A school's or the university's: drawn in the institutional look (cream walls, long-span roofs, name boards). */
+const institutional = (f: { campus: boolean; site?: string }) => f.campus || f.site !== undefined;
+
 /** Storeys, height and roof for one OSM building. */
-export function footprintOf(b: OsmBuilding): Footprint {
+export function footprintOf(b: OsmBuilding | OsmTownBuilding): Footprint {
   const f = FOOTPRINTS;
   const list = f.fromList[b.id] ?? {};
   const area = ringArea(b.ring);
-  const levels = b.levels ?? list.levels ?? (area > (b.campus ? f.twoStoreysFrom.campus : f.twoStoreysFrom.town) ? 2 : 1);
+  const site = 'site' in b ? b.site : undefined;
+  const big = b.campus || site ? f.twoStoreysFrom.campus : f.twoStoreysFrom.town;
+  const levels = b.levels ?? list.levels ?? TOWN.levels[b.id] ?? (area > big ? 2 : 1);
   const rect = bestRect(b.ring);
   const fits = area / (4 * rect.halfL * rect.halfW) >= 0.85 && rect.halfW <= 20;
   const facade = list.facade;
   // A modern building's fascia stands taller than a storey, its flat roof hidden behind it.
-  const height = facade ? facadeHeight(facade, levels, f.storey) : Math.round(levels) * f.storey + f.parapet;
+  const height = facade ? facadeHeight(facade, levels, f.storey) : TOWN.tall[b.id] ?? Math.round(levels) * f.storey + f.parapet;
   return {
     id: b.id,
     name: list.name ?? b.name,
     kind: b.kind,
     campus: b.campus,
+    ...(site ? { site } : {}),
     levels,
     height,
     top: b.id === OCTAGON.id ? OCTAGON.hallHeight + OCTAGON.roofRise : facade ? height + 0.6 : height + (fits ? roofRise(rect) : 0),
@@ -197,7 +213,7 @@ export function osmFootprints(blockers: readonly Rect[]): { kept: Footprint[]; s
   const kept: Footprint[] = [];
   const skipped: number[] = [];
   const m = FOOTPRINTS.margin;
-  for (const osm of OSM_BUILDINGS) {
+  for (const osm of [...OSM_BUILDINGS, ...OSM_TOWN_BUILDINGS]) {
     const b = osm.campus ? osm : { ...osm, ring: offTheRoad(osm.ring) };
     const box = ringBox(b.ring);
     const clash = blockers.some((r) => r.maxX + m > box.minX && r.minX - m < box.maxX && r.maxZ + m > box.minZ && r.minZ - m < box.maxZ && ringNearRect(b.ring, r, m));
@@ -241,55 +257,65 @@ export function offTheRoad(ring: readonly number[]): number[] {
   return r;
 }
 
-/** Collects triangles with a colour per vertex, to become one mesh. */
-class Batch {
-  readonly pos: number[] = [];
-  readonly nor: number[] = [];
-  readonly col: number[] = [];
-  readonly uv: number[] = [];
-  private readonly c = new THREE.Color();
+/** The batches the roofs go into: one per kind of sheet, and concrete for the flat ones. */
+type Roofs = Record<SheetKind, QuadBatch> & { flat: QuadBatch };
 
-  /** A flat quad p0 p1 p2 p3 (in order round its edge) facing along (nx, ny, nz); `uv` gives each corner's (u, v). */
-  quad(p: readonly number[], n: readonly [number, number, number], color: number, uv?: readonly number[]): void {
-    this.tri(p, 0, 1, 2, n, color, uv);
-    this.tri(p, 0, 2, 3, n, color, uv);
+/** What one building is drawn into: walls (and porches), windows and doors, roofs. */
+interface Sink {
+  walls: QuadBatch;
+  openings: QuadBatch;
+  roofs: Roofs;
+}
+const newSink = (): Sink => ({ walls: new QuadBatch(), openings: new QuadBatch(), roofs: { zinc: new QuadBatch(), span: new QuadBatch(), flat: new QuadBatch() } });
+
+/** The town past osmData.ts's box (osmTown.ts): about 2000 houses out to Mawuli School and Mirage. */
+const TOWN_IDS = new Set(OSM_TOWN_BUILDINGS.map((b) => b.id));
+/**
+ * The town's buildings are drawn in squares this big (m), each one hidden from this far off (m, from its middle): past
+ * the fog (600 m, world.ts) plus half a square's diagonal. Out there in one mesh they would be drawn every frame,
+ * wherever the camera looks; in squares, three.js skips those out of view, and LOD those beyond the fog.
+ */
+const TOWN_SQUARE = 256;
+const TOWN_HIDE = 800;
+
+class TownSquares {
+  private readonly squares = new Map<string, { sink: Sink; x: number; z: number }>();
+
+  at(ring: readonly number[]): Sink {
+    const b = ringBox(ring);
+    const [ix, iz] = [Math.floor((b.minX + b.maxX) / 2 / TOWN_SQUARE), Math.floor((b.minZ + b.maxZ) / 2 / TOWN_SQUARE)];
+    const key = `${ix},${iz}`;
+    let sq = this.squares.get(key);
+    if (!sq) {
+      sq = { sink: newSink(), x: (ix + 0.5) * TOWN_SQUARE, z: (iz + 0.5) * TOWN_SQUARE };
+      this.squares.set(key, sq);
+    }
+    return sq.sink;
   }
 
-  /** A triangle of points i, j, k from the flat list p, wound to face along n. */
-  tri(p: readonly number[], i: number, j: number, k: number, n: readonly [number, number, number], color: number, uv?: readonly number[]): void {
-    const a = [p[i * 3], p[i * 3 + 1], p[i * 3 + 2]];
-    const b = [p[j * 3], p[j * 3 + 1], p[j * 3 + 2]];
-    const c = [p[k * 3], p[k * 3 + 1], p[k * 3 + 2]];
-    const cross = [
-      (b[1] - a[1]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[1] - a[1]),
-      (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]),
-      (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]),
-    ];
-    const keep = cross[0] * n[0] + cross[1] * n[1] + cross[2] * n[2] >= 0;
-    const [q, r] = keep ? [b, c] : [c, b];
-    const [qi, ri] = keep ? [j, k] : [k, j];
-    this.pos.push(...a, ...q, ...r);
-    if (uv) this.uv.push(uv[i * 2], uv[i * 2 + 1], uv[qi * 2], uv[qi * 2 + 1], uv[ri * 2], uv[ri * 2 + 1]);
-    else this.uv.push(0, 0, 0, 0, 0, 0);
-    this.c.setHex(color);
-    for (let v = 0; v < 3; v++) {
-      this.nor.push(n[0], n[1], n[2]);
-      this.col.push(this.c.r, this.c.g, this.c.b);
+  /** One LOD per square: its meshes (in world coordinates, the LOD's own offset cancelled), hidden past TOWN_HIDE. */
+  addTo(scene: THREE.Scene, materials: { walls: THREE.Material; zinc: THREE.Material; span: THREE.Material; flat: THREE.Material; openings: THREE.Material }): void {
+    for (const { sink, x, z } of this.squares.values()) {
+      const group = new THREE.Group();
+      group.position.set(-x, 0, -z);
+      const add = (name: string, batch: QuadBatch, material: THREE.Material, uv = false) => {
+        if (batch.pos.length > 0) group.add(single(name, batch.geometry(uv), material));
+      };
+      add('osm town buildings', sink.walls, materials.walls);
+      add('osm town roofs: zinc sheets', sink.roofs.zinc, materials.zinc, true);
+      add('osm town roofs: long-span sheets', sink.roofs.span, materials.span, true);
+      add('osm town roofs: concrete', sink.roofs.flat, materials.flat);
+      add('osm town windows and doors', sink.openings, materials.openings, true);
+      if (group.children.length === 0) continue;
+      const lod = new THREE.LOD();
+      lod.name = 'osm town square';
+      lod.position.set(x, 0, z);
+      lod.addLevel(group, 0);
+      lod.addLevel(new THREE.Object3D(), TOWN_HIDE);
+      scene.add(lod);
     }
   }
-
-  geometry(withUv = false): THREE.BufferGeometry {
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
-    g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nor, 3));
-    g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
-    if (withUv) g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
-    return g;
-  }
 }
-
-/** The batches the roofs go into: one per kind of sheet, and concrete for the flat ones. */
-type Roofs = Record<SheetKind, Batch> & { flat: Batch };
 
 /** Unit normal of a triangle's plane, pointing up (for roofs). */
 function upNormal(p: readonly number[]): [number, number, number] {
@@ -310,17 +336,35 @@ export function sideNormal(r: Ring, i: number): [number, number] {
   return [dz / len, -dx / len];
 }
 
+/** The curtains people hang at home. [guess] */
+const CURTAINS = [0xb5443c, 0xd9b36a, 0x5c7fa3, 0xe8ddc6, 0x7d5a86, 0x5f8f6a];
+
+/** A wall's own weather left off: sills, boards and steps, too small or too low to show it. */
+const bare = (kind: WallLook['kind'], seed: number): WallLook => ({ kind, base: -20, top: 60, seed });
+
+/** A concrete sill under a window and a hood over it, standing out from the wall (the quads that can be seen). */
+function drawSillAndHood(walls: QuadBatch, c: readonly [number, number], t: readonly [number, number], n: readonly [number, number, number], y0: number, y1: number): void {
+  const at = (along: number, out: number, y: number) => [c[0] + t[0] * along + n[0] * out, y, c[1] + t[1] * along + n[2] * out];
+  const [sill, hood] = [0.72, 0.78];
+  walls.quad([...at(-sill, 0, y0), ...at(sill, 0, y0), ...at(sill, 0.1, y0), ...at(-sill, 0.1, y0)], [0, 1, 0], TRIM);
+  walls.quad([...at(-sill, 0.1, y0 - 0.08), ...at(sill, 0.1, y0 - 0.08), ...at(sill, 0.1, y0), ...at(-sill, 0.1, y0)], n, TRIM);
+  walls.quad([...at(-hood, 0, y1), ...at(hood, 0, y1), ...at(hood, 0.22, y1), ...at(-hood, 0.22, y1)], [0, -1, 0], TRIM);
+  walls.quad([...at(-hood, 0.22, y1), ...at(hood, 0.22, y1), ...at(hood, 0.22, y1 + 0.08), ...at(-hood, 0.22, y1 + 0.08)], n, TRIM);
+  walls.quad([...at(-hood, 0, y1 + 0.08), ...at(hood, 0, y1 + 0.08), ...at(hood, 0.22, y1 + 0.08), ...at(-hood, 0.22, y1 + 0.08)], [0, 1, 0], TRIM);
+}
+
 /** Walls, windows and a door for one building: a real opening when it has an inside, else a painted door. */
-function addWalls(f: Footprint, walls: Batch, openings: Batch, floorBatch?: Batch): void {
+function addWalls(f: Footprint, walls: QuadBatch, openings: QuadBatch, near: NearOpenings, roadside: boolean): void {
   const r = f.ring;
-  const wall = pick(f.campus ? CAMPUS_WALLS : TOWN_WALLS, f.id, 1);
+  const wall = pick(institutional(f) ? CAMPUS_WALLS : TOWN_WALLS, f.id, 1);
   const plan = f.interior;
-  const pad = f.padY ?? 0;
-  const base = f.baseY ?? 0;
-  const topY = pad + f.height;
+  const made = townWall(f.id, institutional(f), roofLook(f).sheet === 'span');
+  const look: WallLook = { ...made, base: 0, top: f.height };
+  walls.wear(look);
   // Windows and door from the Blender atlas (openings.ts); a long-span roof means a newer house.
-  const windowUv = openingUv(windowFor(f.id, f.campus, roofLook(f).sheet === 'span'));
-  const door = doorFor(f.id, f.campus);
+  const windowKind = windowFor(f.id, institutional(f), roofLook(f).sheet === 'span');
+  const windowUv = openingUv(windowKind);
+  const door = doorFor(f.id, institutional(f));
   let doorSide = -1;
   let longest = 0;
   for (let i = 0; i < r.length; i += 2) {
@@ -331,7 +375,7 @@ function addWalls(f: Footprint, walls: Batch, openings: Batch, floorBatch?: Batc
   if (plan) doorSide = plan.side;
   // A building with an inside: its walls stand round the shell (with a corridor, the front set back behind it).
   const shell = plan ? plan.shell : r;
-  const Fy = pad + (plan ? INSIDE.floor : 0);
+  const Fy = plan ? INSIDE.floor : 0;
   const H = Fy + INSIDE.door.height;
   for (let i = 0; i < shell.length; i += 2) {
     const j = (i + 2) % shell.length;
@@ -345,15 +389,15 @@ function addWalls(f: Footprint, walls: Batch, openings: Batch, floorBatch?: Batc
       // Full height between the openings; over each, from its head up, and under it the face of the plinth.
       for (const [p0, p1] of solidPieces(plan.openings, len)) {
         const [a, b] = [at(p0), at(p1)];
-        walls.quad([a[0], base, a[1], b[0], base, b[1], b[0], topY, b[1], a[0], topY, a[1]], n, wall);
+        walls.quad([a[0], 0, a[1], b[0], 0, b[1], b[0], f.height, b[1], a[0], f.height, a[1]], n, wall);
       }
       for (const [o0, o1] of plan.openings) {
         const [a, b] = [at(o0), at(o1)];
-        walls.quad([a[0], H, a[1], b[0], H, b[1], b[0], topY, b[1], a[0], topY, a[1]], n, wall);
-        walls.quad([a[0], base, a[1], b[0], base, b[1], b[0], Fy, b[1], a[0], Fy, a[1]], n, wall);
+        walls.quad([a[0], H, a[1], b[0], H, b[1], b[0], f.height, b[1], a[0], f.height, a[1]], n, wall);
+        walls.quad([a[0], 0, a[1], b[0], 0, b[1], b[0], Fy, b[1], a[0], Fy, a[1]], n, wall);
       }
     } else {
-      walls.quad([ax, base, az, bx, base, bz, bx, topY, bz, ax, topY, az], n, wall);
+      walls.quad([ax, 0, az, bx, 0, bz, bx, f.height, bz, ax, f.height, az], n, wall);
     }
 
     // Windows: 1.2 m wide, 1.3 m tall, about one every 3 m along each side, on every floor. [guess] On the
@@ -362,35 +406,44 @@ function addWalls(f: Footprint, walls: Batch, openings: Batch, floorBatch?: Batc
     if (count < 1) continue;
     const off = 0.04;
     for (let floor = 0; floor < f.levels; floor++) {
-      const y0 = pad + (floor === 0 && plan ? WINDOW.sill : floor * FOOTPRINTS.storey + 0.95);
+      const y0 = floor === 0 && plan ? WINDOW.sill : floor * FOOTPRINTS.storey + 0.95;
       for (let k = 0; k < count; k++) {
         const t = ((k + 0.5) / count) * len;
         if (floor === 0 && plan && i === plan.side && plan.openings.some(([o0, o1]) => t + 0.6 > o0 - 0.4 && t - 0.6 < o1 + 0.4)) continue;
         if (floor === 0 && !plan && i === doorSide && Math.abs(t - len / 2) < 1.8) continue; // the painted door goes here
         const [cx, cz] = [ax + tx * t + nx * off, az + tz * t + nz * off];
         openings.quad([cx - tx * 0.6, y0, cz - tz * 0.6, cx + tx * 0.6, y0, cz + tz * 0.6, cx + tx * 0.6, y0 + 1.3, cz + tz * 0.6, cx - tx * 0.6, y0 + 1.3, cz - tz * 0.6], n, 0xffffff, windowUv);
+        near.add(windowKind, ax + tx * t, y0, az + tz * t, nx, nz); // the real thing, when somebody is close by
+        if (roadside) {
+          walls.wear(bare('paint', made.seed));
+          drawSillAndHood(walls, [ax + tx * t, az + tz * t], [tx, tz], n, y0, y0 + 1.3);
+          walls.wear(look);
+        }
       }
     }
     if (i === doorSide && !plan) {
       const [cx, cz] = [ax + tx * (len / 2) + nx * off, az + tz * (len / 2) + nz * off];
       const w = f.campus ? 0.95 : 0.475; // campus blocks get double doors
       const h = f.campus ? 2.2 : 2.15;
-      openings.quad([cx - tx * w, pad, cz - tz * w, cx + tx * w, pad, cz + tz * w, cx + tx * w, pad + h, cz + tz * w, cx - tx * w, pad + h, cz - tz * w], n, door.tint, openingUv(door.kind));
+      openings.quad([cx - tx * w, 0, cz - tz * w, cx + tx * w, 0, cz + tz * w, cx + tx * w, h, cz + tz * w, cx - tx * w, h, cz - tz * w], n, door.tint, openingUv(door.kind));
+      if (door.kind !== 'double') near.add(door.kind, ax + tx * (len / 2), 0, az + tz * (len / 2), nx, nz, door.tint);
     }
   }
 
   // The ways in (entrances.ts): the plinth the floor stands on, and the steps and landing at the door, or the
   // corridor along the front.
   if (!plan) return;
-  drawPlinthBand(walls, shell, wall, (i) => sideNormal(shell, i), base, pad + PLINTH);
-  if (plan.porch) drawPorch(walls, plan.porch, wall, pad, base, floorBatch ?? walls);
+  drawPlinthBand(walls, shell, wall, (i) => sideNormal(shell, i));
+  walls.wear(bare('cement', made.seed));
+  if (plan.porch) drawPorch(walls, plan.porch, wall);
+  walls.wear({ ...look, dado: 0 });
   if (plan.corridor) drawCorridor(walls, plan.corridor, f.levels, f.height, wall);
 }
 
 /** What a building's roof is made of and its colour, kept from run to run by its OSM id. */
 function roofLook(f: Footprint): RoofLook {
   if (f.id === OCTAGON.id) return { color: GREEN_ROOF, sheet: 'span' };
-  return pick(f.campus ? CAMPUS_ROOFS : TOWN_ROOFS, f.id, 2);
+  return pick(institutional(f) ? CAMPUS_ROOFS : TOWN_ROOFS, f.id, 2);
 }
 
 /**
@@ -398,12 +451,12 @@ function roofLook(f: Footprint): RoofLook {
  * outline. Sheet UVs are in tiles of the sheet photo: u along the eaves, v up the slope, so the corrugations run
  * from the eaves to the ridge as real sheets are laid.
  */
-function addRoof(f: Footprint, roofs: Roofs): void {
+function addRoof(f: Footprint, roofs: Roofs, walls: QuadBatch): void {
   const look = roofLook(f);
   const sheets = roofs[look.sheet];
   const tile = SHEETS[look.sheet].tile;
   // A modern building's roof is flat and low behind its fascia (modern.ts draws the parapet round it).
-  const h = (f.padY ?? 0) + (f.facade ? f.height - PARAPET : f.height);
+  const h = f.facade ? f.height - PARAPET : f.height;
   const rr = f.facade ? null : f.roofRect;
   if (!rr) {
     // Flat roof: the outline itself, triangulated, at the top of the walls. The octagon's are its green sheets.
@@ -448,16 +501,23 @@ function addRoof(f: Footprint, roofs: Roofs): void {
   }
   // Underside of the eaves, seen from the street: the same sheets from below.
   sheets.quad(c.flat(), [0, -1, 0], SOFFIT, t([-L, -W, L, -W, L, W, -L, W]));
+  // The fascia board the gutter would hang on, along all four eaves.
+  walls.wear(bare('paint', 0));
+  const board = pick(institutional(f) ? CAMPUS_FASCIAS : TOWN_FASCIAS, f.id, 3);
+  for (const [p, q, nx, nz] of [[c[0], c[1], -vx, -vz], [c[1], c[2], ux, uz], [c[2], c[3], vx, vz], [c[3], c[0], -ux, -uz]] as const) {
+    walls.quad([p[0], h - FASCIA, p[2], q[0], h - FASCIA, q[2], q[0], h + 0.01, q[2], p[0], h + 0.01, p[2]], [nx, 0, nz], board);
+  }
 }
 
 /** The octagon's central hall: eight-sided, taller than its four arms, with a green pyramid roof. */
-function addOctagonHall(f: Footprint, walls: Batch, roofs: Roofs): void {
+function addOctagonHall(f: Footprint, walls: QuadBatch, roofs: Roofs): void {
   let [cx, cz] = [0, 0];
   for (let i = 0; i < f.ring.length; i += 2) [cx, cz] = [cx + f.ring[i], cz + f.ring[i + 1]];
   [cx, cz] = [cx / (f.ring.length / 2), cz / (f.ring.length / 2)];
   const o = OCTAGON;
   // Corners of the hall line up with the inside corners of the cross (the arms run at 45° between them).
   const r0 = bestRect(f.ring);
+  walls.wear({ ...townWall(f.id, true, true), base: 0, top: o.hallHeight });
   const a0 = Math.atan2(r0.uz, r0.ux) + Math.PI / 8;
   const pts: [number, number][] = [];
   for (let k = 0; k < 8; k++) pts.push([cx + o.hallRadius * Math.cos(a0 + (k * Math.PI) / 4), cz + o.hallRadius * Math.sin(a0 + (k * Math.PI) / 4)]);
@@ -478,7 +538,10 @@ function addOctagonHall(f: Footprint, walls: Batch, roofs: Roofs): void {
   }
 }
 
-/** Name boards on the named campus buildings: blue letters on cream, high on the side nearest a road. */
+/** OSM names that are what a building is for, not what it is called: no board for them. */
+const UNBOARDED = /^(pantry|bathroom|washroom|shed|toilet|kitchen|store)$/i;
+
+/** Name boards on the named campus and school buildings: blue letters on cream, high on the side nearest a road. */
 function addNameBoards(scene: THREE.Scene, named: Footprint[], nearRoad: (x: number, z: number) => number): void {
   if (named.length === 0) return;
   const rowH = 64;
@@ -560,84 +623,80 @@ function mayEnter(f: Footprint): boolean {
 export function buildFootprints(scene: THREE.Scene, blockers: readonly Rect[], nearRoad: (x: number, z: number) => number): Footprint[] {
   const { kept } = osmFootprints(blockers);
   const boxes = kept.map((f) => ringBox(f.ring));
+  // Outlines built by hand from photos round an OSM house (nogora.ts): its door must not open onto them.
+  const builtRings: number[][] = [];
+  scene.traverse((o) => {
+    if (o.userData.doorsKeepOff) builtRings.push(...(o.userData.solidRings as number[][]));
+  });
+  const builtBoxes = builtRings.map(ringBox);
   kept.forEach((f, k) => {
     if (!mayEnter(f)) return;
     const b = boxes[k];
-    const others = kept
-      .filter((_, m) => m !== k && boxes[m].minX < b.maxX + 3 && boxes[m].maxX > b.minX - 3 && boxes[m].minZ < b.maxZ + 3 && boxes[m].maxZ > b.minZ - 3)
-      .map((o) => o.ring);
+    const near = (o: { minX: number; maxX: number; minZ: number; maxZ: number }) => o.minX < b.maxX + 3 && o.maxX > b.minX - 3 && o.minZ < b.maxZ + 3 && o.maxZ > b.minZ - 3;
+    const others = [
+      ...kept.filter((_, m) => m !== k && near(boxes[m])).map((o) => o.ring),
+      ...builtRings.filter((_, m) => near(builtBoxes[m])),
+    ];
     f.interior = planInterior(f, others, nearRoad);
     if (f.facade) f.glass = glassSpans(f);
-    // Fit building pad to entrance-side terrain elevation and extend foundation below lowest corner.
-    let minH = Infinity;
-    let maxH = -Infinity;
-    for (let i = 0; i < f.ring.length; i += 2) {
-      const h = terrainHeight(f.ring[i], f.ring[i + 1]);
-      if (h < minH) minH = h;
-      if (h > maxH) maxH = h;
-    }
-    if (maxH > 0.01) {
-      const door = f.interior?.door;
-      const pad = door
-        ? terrainHeight((door.ax + door.bx) / 2, (door.az + door.bz) / 2)
-        : terrainHeight((b.minX + b.maxX) / 2, (b.minZ + b.maxZ) / 2);
-      f.padY = pad;
-      f.baseY = Math.min(minH, pad) - 0.35;
-      f.top += pad;
-      if (f.interior) {
-        f.interior.padY = pad;
-        for (const s of f.interior.seats) s.y += pad;
-        for (const o of f.interior.occluders) o.top += pad;
-      }
-    }
   });
-  const walls = new Batch();
-  const slopedFloors = new Batch();
-  const roofs: Roofs = { zinc: new Batch(), span: new Batch(), flat: new Batch() };
-  const openings = new Batch();
+  const main = newSink();
+  const { walls, openings, roofs } = main;
+  const town = new TownSquares();
+  const near = new NearOpenings();
   const insides = new ChunkedBatch(48);
   const indoorProps = new RealProps();
   const modern = new FacadeParts();
   for (const f of kept) {
-    const pad = f.padY ?? 0;
-    const floorBatch = pad > 0 ? slopedFloors : undefined;
     if (f.facade) {
       drawFacade(f, modern);
       // the landing and step at its door, without the porch's own canopy (the facade has its own)
-      if (f.interior?.porch) drawPorch(walls, { ...f.interior.porch, canopy: null, columns: [] }, 0xb9bab6, pad, f.baseY ?? 0, floorBatch ?? walls);
-    } else addWalls(f, walls, openings, floorBatch);
-    addRoof(f, roofs);
+      walls.wear(bare('cement', 0));
+      if (f.interior?.porch) drawPorch(walls, { ...f.interior.porch, canopy: null, columns: [] }, 0xb9bab6);
+    } else {
+      const sink = TOWN_IDS.has(f.id) ? town.at(f.ring) : main;
+      const box = ringBox(f.ring);
+      const reach = Math.max(box.maxX - box.minX, box.maxZ - box.minZ) / 2;
+      const roadside = nearRoad((box.minX + box.maxX) / 2, (box.minZ + box.maxZ) / 2) - reach < ROADSIDE;
+      addWalls(f, sink.walls, sink.openings, near, roadside);
+    }
+    const under = TOWN_IDS.has(f.id) && !f.facade ? town.at(f.ring) : main;
+    addRoof(f, under.roofs, under.walls);
     if (f.id === OCTAGON.id) addOctagonHall(f, walls, roofs);
     if (f.interior) {
       const b = ringBox(f.ring);
-      // drawInterior already emits the coloured floor into `insides`. Emitting the same triangle into
-      // `slopedFloors` too made the two different-looking floors fight on every sloped building.
-      drawInterior(f.interior, f, insides.at((b.minX + b.maxX) / 2, (b.minZ + b.maxZ) / 2), indoorProps);
+      const home = !institutional(f);
+      const cloth = CURTAINS[f.id % CURTAINS.length];
+      drawInterior(f.interior, f, insides.at((b.minX + b.maxX) / 2, (b.minZ + b.maxZ) / 2), indoorProps, (x, y, z, nx, nz) => {
+        near.add('inside', x, y, z, nx, nz);
+        if (home) near.add('curtains', x, y, z, nx, nz, cloth);
+      });
     }
   }
-  const wallMesh = single('osm buildings', walls.geometry(), plasterMaterial(0xffffff, 1, true));
+  const wallMesh = single('osm buildings', walls.geometry(), wallMaterial(true));
+  // Every building's outlines, insides and seats ride on this one mesh, the town's included (drawn in squares below).
   wallMesh.userData.solidRings = kept.flatMap((f) => (f.interior ? f.interior.rings : [f.ring]));
   wallMesh.userData.occluders = kept.flatMap((f) => (f.interior ? f.interior.occluders : [{ ring: f.ring, top: f.top }]));
-  wallMesh.userData.indoors = kept.filter((f) => f.interior).map((f) => ({
-    ring: f.ring,
-    floor: (f.padY ?? 0) + INSIDE.floor,
-    ceiling: (f.padY ?? 0) + INSIDE.ceiling,
-  }));
+  wallMesh.userData.indoors = kept.filter((f) => f.interior).map((f) => ({ ring: f.ring, floor: INSIDE.floor, ceiling: INSIDE.ceiling }));
   wallMesh.userData.interiors = kept.flatMap((f) => (f.interior ? [f.interior] : [])); // for the tests
   withSeats(wallMesh, kept.flatMap((f) => f.interior?.seats ?? []));
   scene.add(wallMesh);
-  if (slopedFloors.pos.length > 0) {
-    const floorMesh = single('osm sloped floors', slopedFloors.geometry(), plasterMaterial(0xffffff, 1, true));
-    floorMesh.userData.floor = true;
-    scene.add(floorMesh);
-  }
-  insides.addTo(scene, 'osm insides', lambert({ vertexColors: true }), 60);
+  insides.addTo(scene, 'osm insides', indoorMaterial(), 60);
   indoorProps.addTo(scene, 'osm insides: chairs', 60);
-  scene.add(single('osm roofs: zinc sheets', roofs.zinc.geometry(true), sheetMaterial('zinc')));
-  scene.add(single('osm roofs: long-span sheets', roofs.span.geometry(true), sheetMaterial('span')));
-  scene.add(single('osm roofs: concrete', roofs.flat.geometry(), pavementMaterial('concrete', 0xffffff, 1, true)));
-  scene.add(single('osm windows and doors', openings.geometry(true), openingsMaterial()));
+  const materials = {
+    walls: wallMesh.material as THREE.Material,
+    zinc: sheetMaterial('zinc'),
+    span: sheetMaterial('span'),
+    flat: pavementMaterial('concrete', 0xffffff, 1, true),
+    openings: openingsMaterial(),
+  };
+  scene.add(single('osm roofs: zinc sheets', roofs.zinc.geometry(true), materials.zinc));
+  scene.add(single('osm roofs: long-span sheets', roofs.span.geometry(true), materials.span));
+  scene.add(single('osm roofs: concrete', roofs.flat.geometry(), materials.flat));
+  scene.add(single('osm windows and doors', openings.geometry(true), materials.openings));
+  town.addTo(scene, materials);
+  near.addTo(scene);
   modern.addTo(scene);
-  addNameBoards(scene, kept.filter((f) => f.campus && f.name && !f.facade), nearRoad);
+  addNameBoards(scene, kept.filter((f) => institutional(f) && f.name && !f.facade && !UNBOARDED.test(f.name)), nearRoad);
   return kept;
 }

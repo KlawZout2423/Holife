@@ -1,6 +1,11 @@
 node_modules
 dist
+source-assets/
 tools/.cache/
 *.fbx
 tools/mixamo/**/in/
 .superpowers/
+.env
+.env.local
+__pycache__/
+*.pyc

@@ -8,7 +8,7 @@ interface Glb {
   nodes: { name: string; translation?: number[]; mesh?: number }[];
   meshes: { primitives: { attributes: { POSITION: number; COLOR_0?: number; TEXCOORD_0?: number }; indices?: number }[] }[];
   accessors: { count: number; min?: number[]; max?: number[] }[];
-  materials: { name: string; pbrMetallicRoughness?: { baseColorTexture?: object } }[];
+  materials: { name: string; emissiveTexture?: object; pbrMetallicRoughness?: { baseColorTexture?: object; metallicRoughnessTexture?: object } }[];
   images?: { bufferView?: number; uri?: string }[];
   buffers?: { uri?: string }[];
 }
@@ -34,13 +34,15 @@ test('motorbike.glb is the downloaded XDiavel, packed into one real-size GLB', (
   const model = bike();
   assert.equal(model.materials.length, 1, 'one material so four instanced meshes draw every bike');
   assert.ok(model.materials[0].pbrMetallicRoughness?.baseColorTexture, 'the factory livery is embedded');
+  assert.ok(model.materials[0].pbrMetallicRoughness?.metallicRoughnessTexture, 'paint shines and tyres do not');
+  assert.ok(model.materials[0].emissiveTexture, 'the lamp lenses can light up');
   assert.ok(model.images?.length && model.images[0].bufferView !== undefined, 'the image is inside the GLB');
   assert.ok(model.images!.every((i) => i.uri === undefined), 'no loose or remote image reference');
   assert.ok(model.buffers?.every((b) => b.uri === undefined), 'no loose buffer');
   for (const m of model.meshes) {
     for (const p of m.primitives) {
       assert.ok(p.attributes.TEXCOORD_0 !== undefined, 'faces point into the livery');
-      assert.ok(p.attributes.COLOR_0 !== undefined, 'lamp glow can ride in the vertex colours');
+      assert.ok(p.attributes.POSITION !== undefined);
     }
   }
   for (const name of NEEDED) nodeAt(model, name);
@@ -50,7 +52,8 @@ test('motorbike.glb is the downloaded XDiavel, packed into one real-size GLB', (
     if (n.mesh === undefined) continue;
     for (const p of model.meshes[n.mesh].primitives) tris += (model.accessors[p.indices!]?.count ?? 0) / 3;
   }
-  assert.ok(tris > 20000 && tris <= 28000, `${tris} triangles, expected >20000 and <=28000`);
+  // there is one bike in the world, so the download keeps all its faces (cut down, its tank and tyres went lumpy)
+  assert.ok(tris > 28000 && tris <= 32000, `${tris} triangles, expected >28000 and <=32000`);
 
   const lo = [Infinity, Infinity, Infinity];
   const hi = [-Infinity, -Infinity, -Infinity];
@@ -66,7 +69,7 @@ test('motorbike.glb is the downloaded XDiavel, packed into one real-size GLB', (
     }
   }
   const size = hi.map((v, k) => v - lo[k]);
-  assert.ok(Math.abs(size[2] - 2.70) < 0.15, `length ${size[2].toFixed(2)}`);
+  assert.ok(Math.abs(size[2] - 2.27) < 0.05, `length ${size[2].toFixed(2)}: nothing sticks out ahead of the tyre`);
   assert.ok(Math.abs(size[0] - 1.0) < 0.25, `width ${size[0].toFixed(2)}`);
   assert.ok(Math.abs(size[1] - 1.25) < 0.25, `height ${size[1].toFixed(2)}`);
   assert.ok(lo[1] > -0.02 && lo[1] < 0.12, `lowest point ${lo[1].toFixed(3)}`);

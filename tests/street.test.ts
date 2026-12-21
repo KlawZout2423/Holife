@@ -44,6 +44,20 @@ function edgePoints(r: Rect, step = 0.5): [number, number][] {
   return out;
 }
 
+/** The rings whose box comes within `by` metres of `r`'s: the only ones near enough to matter, out of thousands. */
+function ringsNear<T>(all: readonly T[], ringOf: (t: T) => readonly number[], r: readonly number[], by = 1): T[] {
+  const box = (q: readonly number[]) => {
+    let [x0, x1, z0, z1] = [Infinity, -Infinity, Infinity, -Infinity];
+    for (let i = 0; i < q.length; i += 2) [x0, x1, z0, z1] = [Math.min(x0, q[i]), Math.max(x1, q[i]), Math.min(z0, q[i + 1]), Math.max(z1, q[i + 1])];
+    return [x0, x1, z0, z1];
+  };
+  const [a0, a1, b0, b1] = box(r);
+  return all.filter((t) => {
+    const [x0, x1, z0, z1] = box(ringOf(t));
+    return x0 < a1 + by && x1 > a0 - by && z0 < b1 + by && z1 > b0 - by;
+  });
+}
+
 const count = (pred: (s: StreetPlan['stalls'][number]) => boolean) => plan.stalls.filter(pred).length;
 
 test('vendors line the walkway out of the gate and both sides of Poly Road', () => {
@@ -68,9 +82,10 @@ test('small market stalls do not compete with the permanent shops from z=95', ()
 test('no stall stands on a road, on the walkway in front of it, or in a house', () => {
   for (const s of plan.stalls) {
     const label = `${s.kind} at z ${s.minZ.toFixed(1)}..${s.maxZ.toFixed(1)}`;
+    const near = ringsNear(houses, (h) => h, [s.minX, s.minZ, s.maxX, s.maxZ]);
     for (const [x, z] of edgePoints(s)) {
       assert.ok(roadDistance(roads, x, z) >= 0.5, `${label}: (${x.toFixed(1)}, ${z.toFixed(1)}) is on a road`);
-      for (const h of houses) assert.ok(!pointInRing(x, z, h) && distanceToRing(x, z, h) >= 0.5, `${label}: in or against a house at (${x.toFixed(1)}, ${z.toFixed(1)})`);
+      for (const h of near) assert.ok(!pointInRing(x, z, h) && distanceToRing(x, z, h) >= 0.5, `${label}: in or against a house at (${x.toFixed(1)}, ${z.toFixed(1)})`);
     }
     if (s.stretch.startsWith('poly')) {
       // The whole front stays behind Poly Road's earth walkway.
@@ -130,14 +145,16 @@ test('houses in town have compound walls, and every compound can be walked into 
 test('compound walls never cross a road, a house or another compound', () => {
   for (const c of plan.compounds) {
     const r = c.outline;
+    const nearHouses = ringsNear(houses, (h) => h, r);
+    const nearCompounds = ringsNear(plan.compounds, (o) => o.outline, r);
     for (let i = 0; i < r.length; i += 2) {
       const j = (i + 2) % r.length;
       for (let t = 0; t <= 1; t += 0.05) {
         const [x, z] = [r[i] + t * (r[j] - r[i]), r[i + 1] + t * (r[j + 1] - r[i + 1])];
         const label = `compound round house ${c.houseId} at (${x.toFixed(1)}, ${z.toFixed(1)})`;
         assert.ok(roadDistance(roads, x, z) >= 0.25, `${label}: on a road`);
-        for (const h of houses) assert.ok(!pointInRing(x, z, h) && distanceToRing(x, z, h) >= 0.5, `${label}: through a house`);
-        for (const o of plan.compounds) if (o !== c) assert.ok(!pointInRing(x, z, o.outline), `${label}: inside the compound round house ${o.houseId}`);
+        for (const h of nearHouses) assert.ok(!pointInRing(x, z, h) && distanceToRing(x, z, h) >= 0.5, `${label}: through a house`);
+        for (const o of nearCompounds) if (o !== c) assert.ok(!pointInRing(x, z, o.outline), `${label}: inside the compound round house ${o.houseId}`);
       }
     }
   }

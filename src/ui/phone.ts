@@ -92,6 +92,12 @@ const CSS = `
   border-radius:999px; padding:2px 7px; font-weight:700; font-size:10px; }
 #ho-phone .ho-momo-bal { font-size:24px; font-weight:800; font-variant-numeric:tabular-nums; margin:6px 0 2px; letter-spacing:-.3px; }
 #ho-phone .ho-momo-sub { font-size:11px; color:rgba(255,255,255,.78); }
+#ho-phone .ho-btn-row { padding:6px 16px; border-bottom:1px solid rgba(255,255,255,.05); }
+#ho-phone .ho-act-btn { width:100%; display:flex; justify-content:space-between; align-items:center; gap:8px;
+  border:1px solid rgba(52,211,153,.35); border-radius:10px; padding:7px 10px; cursor:pointer; pointer-events:auto;
+  background:rgba(16,185,129,.14); color:#ecfdf5; font:600 12px system-ui,sans-serif; text-align:left; }
+#ho-phone .ho-act-btn:hover { background:rgba(16,185,129,.26); }
+#ho-phone .ho-act-btn small { color:#a7f3d0; font-weight:500; }
 /* bottom app dock */
 #ho-phone .ho-dock { display:grid; grid-template-columns:repeat(4,1fr); gap:4px; padding:8px 10px 10px;
   background:rgba(7,10,18,.92); border-top:1px solid rgba(255,255,255,.08); flex-shrink:0; }
@@ -114,10 +120,21 @@ const TAB_ICONS: Record<PhoneTab, string> = {
 };
 
 export type PhoneTab = 'campus' | 'momo' | 'circle' | 'badges';
-export type PhoneRow = [string, string] | { bar: number } | { locked: [string, string] };
+export type PhoneRow =
+  | [string, string]
+  | { bar: number }
+  | { locked: [string, string] }
+  | { button: { cmd: string; label: string; hint?: string } };
 export interface PhoneSection {
   title: string;
   rows: readonly PhoneRow[];
+}
+export interface PhoneMeta {
+  clock?: string;
+  battery?: number;
+  energy?: number;
+  dumsor?: boolean;
+  momo?: string;
 }
 
 const TAB_LABELS: readonly { id: PhoneTab; label: string }[] = [
@@ -183,7 +200,12 @@ export class PhoneView {
   private readonly phoneEl: HTMLDivElement;
   private shownAlert = '';
   private shownMissions = '';
-  private shownPhone = '';
+  private shownStatus = '';
+  private shownBody = '';
+  private shownDock = '';
+  private statusEl: HTMLDivElement | null = null;
+  private bodyEl: HTMLDivElement | null = null;
+  private dockEl: HTMLDivElement | null = null;
   private activeTab: PhoneTab = 'campus';
   private lastSections: readonly PhoneSection[] = [];
   /** What the buttons do (lifeGame.ts sets them). */
@@ -191,6 +213,7 @@ export class PhoneView {
   onSkip: () => void = () => {};
   onPhone: () => void = () => {};
   onAction: () => void = () => {};
+  onCommand: (cmd: string) => void = () => {};
 
   constructor() {
     if (!document.getElementById('ho-phone-css')) {
@@ -226,8 +249,15 @@ export class PhoneView {
       const tab = target.closest<HTMLButtonElement>('.ho-tab');
       if (tab?.dataset.tab) {
         this.activeTab = tab.dataset.tab as PhoneTab;
-        this.shownPhone = '';
+        this.shownBody = '';
+        this.shownDock = '';
+        if (this.bodyEl) this.bodyEl.scrollTop = 0;
         this.phone(true, this.lastSections);
+        return;
+      }
+      const cmdBtn = target.closest<HTMLButtonElement>('.ho-act-btn');
+      if (cmdBtn?.dataset.cmd) {
+        this.onCommand(cmdBtn.dataset.cmd);
         return;
       }
       if (target.closest('.ho-ph-close')) this.onPhone();
@@ -276,12 +306,16 @@ export class PhoneView {
     return this.phoneEl.style.display === 'flex';
   }
 
+  private lastMeta: PhoneMeta | undefined;
+
   /** Shows or hides the phone; `sections` are [heading, rows of [left, right] or a bar 0..1] in order. */
-  phone(open: boolean, sections: readonly PhoneSection[]): void {
+  phone(open: boolean, sections: readonly PhoneSection[], meta?: PhoneMeta): void {
     setUiActivityState({ phone: open });
     this.phoneEl.style.display = open ? 'flex' : 'none';
     if (!open) return;
     this.lastSections = sections;
+    if (meta !== undefined) this.lastMeta = meta;
+    const m = this.lastMeta;
     const grouped = groupPhoneSections(sections);
     const active = grouped[this.activeTab];
     const renderRows = (rows: readonly PhoneRow[]) =>
@@ -291,7 +325,9 @@ export class PhoneView {
             ? `<div class="item"><span>${esc(r[0])}</span><span>${esc(r[1])}</span></div>`
             : 'bar' in r
               ? `<div class="bar"><i style="width:${(Math.min(1, r.bar) * 100).toFixed(0)}%"></i></div>`
-              : `<div class="item locked"><span>${esc(r.locked[0])}</span><span>${esc(r.locked[1])}</span></div>`,
+              : 'button' in r
+                ? `<div class="ho-btn-row"><button class="ho-act-btn" data-cmd="${esc(r.button.cmd)}"><span>${esc(r.button.label)}</span>${r.button.hint ? `<small>${esc(r.button.hint)}</small>` : ''}</button></div>`
+                : `<div class="item locked"><span>${esc(r.locked[0])}</span><span>${esc(r.locked[1])}</span></div>`,
         )
         .join('');
 
@@ -306,8 +342,8 @@ export class PhoneView {
       bodyHtml +=
         `<div class="ho-momo">` +
         `<div class="ho-momo-top"><span>Ho MoMo</span><span class="ho-momo-badge">GH₵</span></div>` +
-        `<div class="ho-momo-bal">${esc(cashRow?.[1] ?? 'GH₵ 0.00')}</div>` +
-        `<div class="ho-momo-sub">${esc(kekeRow ? `Keke · ${kekeRow[1]}` : 'Ho Technical University Student Wallet')}</div>` +
+        `<div class="ho-momo-bal">${esc(m?.momo ?? cashRow?.[1] ?? 'GH₵ 0.00')}</div>` +
+        `<div class="ho-momo-sub">${esc(`Pocket Cash: ${cashRow?.[1] ?? 'GH₵ 0.00'}`)} · ${esc(kekeRow ? `Keke: ${kekeRow[1]}` : 'Student Wallet')}</div>` +
         `</div>`;
       bodyHtml += rest.filter((s) => s.rows.length).map((s) => `<h3>${esc(s.title)}</h3>${renderRows(s.rows)}`).join('');
     } else if (active.length) {
@@ -316,24 +352,41 @@ export class PhoneView {
       bodyHtml = `<div class="ho-empty">Nothing here yet — explore Ho to fill this app.</div>`;
     }
 
-    const dockHtml =
-      `<div class="ho-dock">` +
-      TAB_LABELS.map(
-        ({ id, label }) =>
-          `<button class="ho-tab${this.activeTab === id ? ' active' : ''}" data-tab="${id}">${TAB_ICONS[id]}<span>${label}</span></button>`,
-      ).join('') +
-      `</div>`;
+    const gridTag = m?.dumsor ? '🕯️ DUMSOR' : '⚡ ON';
+    const battTag = m?.battery !== undefined ? `🔋 ${Math.round(m.battery)}%` : '4G';
+    const energyTag = m?.energy !== undefined ? ` · ⚡ ${Math.round(m.energy)}%` : '';
+    const clockTag = m?.clock ?? hoTime();
+    const statusHtml = `<span>${esc(clockTag)} · HoOS${energyTag}</span><span class="ho-status-r"><span class="ho-net">${gridTag} · ${battTag}</span>${SVG_SIG}</span>`;
 
-    const html =
-      `<div class="ho-status"><span>${hoTime()} · HoOS</span><span class="ho-status-r"><span class="ho-net">4G</span>${SVG_SIG}</span></div>` +
-      `<div class="ho-ph-head"><div class="ho-ph-icon">${SVG_PHONE_ICON}</div>` +
-      `<div><div class="ho-ph-title">HoOS</div><div class="ho-ph-sub">Ho Technical University</div></div>` +
-      `<button class="ho-ph-close"><kbd>P</kbd>Close</button></div>` +
-      `<div class="ho-ph-body">${bodyHtml}</div>` +
-      dockHtml;
-    if (html !== this.shownPhone) {
-      this.shownPhone = html;
-      this.phoneEl.innerHTML = html;
+    if (!this.statusEl) {
+      this.phoneEl.innerHTML =
+        `<div class="ho-status"></div>` +
+        `<div class="ho-ph-head"><div class="ho-ph-icon">${SVG_PHONE_ICON}</div>` +
+        `<div><div class="ho-ph-title">HoOS</div><div class="ho-ph-sub">Ho Technical University</div></div>` +
+        `<button class="ho-ph-close"><kbd>P</kbd>Close</button></div>` +
+        `<div class="ho-ph-body"></div>` +
+        `<div class="ho-dock"></div>`;
+      this.statusEl = this.phoneEl.querySelector('.ho-status');
+      this.bodyEl = this.phoneEl.querySelector('.ho-ph-body');
+      this.dockEl = this.phoneEl.querySelector('.ho-dock');
+    }
+    if (this.statusEl && statusHtml !== this.shownStatus) {
+      this.shownStatus = statusHtml;
+      this.statusEl.innerHTML = statusHtml;
+    }
+    if (this.bodyEl && bodyHtml !== this.shownBody) {
+      const prevScroll = this.bodyEl.scrollTop;
+      this.shownBody = bodyHtml;
+      this.bodyEl.innerHTML = bodyHtml;
+      this.bodyEl.scrollTop = prevScroll;
+    }
+    const innerDockHtml = TAB_LABELS.map(
+      ({ id, label }) =>
+        `<button class="ho-tab${this.activeTab === id ? ' active' : ''}" data-tab="${id}">${TAB_ICONS[id]}<span>${label}</span></button>`,
+    ).join('');
+    if (this.dockEl && innerDockHtml !== this.shownDock) {
+      this.shownDock = innerDockHtml;
+      this.dockEl.innerHTML = innerDockHtml;
     }
   }
 }

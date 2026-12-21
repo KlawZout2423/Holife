@@ -7,9 +7,10 @@
 // "HO TECHNICAL UNIVERSITY" in blue on the beam. The blue gates hang on the back row and fold inwards.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { boxes, canvasTexture, fitText, lambert, placed, railingWalls, seeded, single, withSeats, type BoxSpec, type Placement, type Seat } from './kit.ts';
+import { blockers, boxes, canvasTexture, fitText, lambert, placed, railingWalls, seeded, single, withSeats, type BoxSpec, type Placement, type Seat } from './kit.ts';
 import { GATE, GATEHOUSE, LANES, MEDIAN, OUTER_PILLAR_X, PED_OPENINGS, WALL, WEST } from './layout.ts';
 import { leafyShrubs } from './nature.ts';
+import { RealProps } from './realProps.ts';
 
 const CREAM = 0xe7e1d2; // [photo] gate, guard houses
 const VAULT_BROWN = 0x7a5045; // [photo] the faces inside the arches
@@ -33,7 +34,7 @@ export const GUARD_ROOM = {
   back: ROOM_BACK,
   /** Middle of the 1 m doorway in the back wall, towards the pedestrian gate. */
   doorX: GATEHOUSE.innerX + 1.5,
-  seat: { x: GATEHOUSE.innerX + 3.1, z: ROOM_BACK + 1.8, y: 0.58, yaw: 0 } as Seat,
+  seat: { x: GATEHOUSE.innerX + 3.1, z: ROOM_BACK + 1.8, y: 0.46, yaw: 0 } as Seat,
 };
 
 export function buildGate(scene: THREE.Scene): void {
@@ -188,9 +189,15 @@ function buildGatehouses(scene: THREE.Scene): void {
   scene.add(boxes('guard house doors', doors, 0xd9a441));
 
   // A desk and one chair: the chair's seat is the guard-room post. Its position is the marker (no new seat type).
-  const desk = boxes('guard room desk', [{ x: GUARD_ROOM.seat.x, z: GUARD_ROOM.seat.z - 0.95, w: 1.6, d: 0.6, h: 0.75 }], 0x6b4a30, { solid: true });
-  const chair = boxes('guard room chair', [{ x: GUARD_ROOM.seat.x, z: GUARD_ROOM.seat.z, w: 0.5, d: 0.5, h: 0.54 }], 0x33445c, { solid: true });
+  // Real models (realProps.ts) standing in invisible solid boxes.
+  const { x, z, yaw } = GUARD_ROOM.seat;
+  const desk = blockers('guard room desk', [{ x, z: z - 0.95, w: 1.6, d: 0.6, h: 0.75 }]);
+  const chair = blockers('guard room chair', [{ x, z, w: 0.5, d: 0.5, h: 0.45 }]);
   scene.add(desk, withSeats(chair, [GUARD_ROOM.seat]));
+  const real = new RealProps();
+  real.fill('table', { x, z: z - 0.95, rotY: yaw, w: 1.6, h: 0.75, d: 0.6 });
+  real.add('chair', { x, z, rotY: yaw, tint: 0x4f6f9c });
+  real.addTo(scene, 'guard room', 60);
 
   // The room's outline, for world.indoors(): the camera and the seated-body path treat it as inside.
   const t = 0.22;

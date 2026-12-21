@@ -1,6 +1,6 @@
 // The HTU bus line in the game: the three hostel buses at the bus park by Defiat Hostel, their AI drivers running the
 // timetable, and your runs (the phone offers you one, or sit in a parked bus's driver's seat): townspeople wait at
-// the stops and climb in, the trip through town to Mirage and UHAS is a card on screen, and the transport office
+// the stops and climb in, the trip through town past Mawuli School towards UHAS is a card on screen, and the transport office
 // pays when you're back at the hostel. main.ts makes it once (createBusLine), lets it drive its buses over the
 // routine's plan (steer), and calls update() each frame after the vehicles have moved; lifeGame.ts puts its offers on
 // the phone and its row on the missions card.
@@ -31,11 +31,11 @@ const STOP_NAMES: Record<StopId | 'exit', string> = {
   gateIn: 'HTU Main Gate',
   gateOut: 'HTU Main Gate',
   hostel: 'Defiat Hostel',
-  mirage: 'Mirage',
-  uhas: 'UHAS Junction',
-  exit: 'UHAS Junction, for UHAS campus',
+  mirage: 'Mawuli School',
+  uhas: 'Sogakofe Road (for UHAS)',
+  exit: 'Sogakofe Road, out to Ho town and UHAS',
 };
-const DEST_NAMES: Record<Dest, string> = { gate: 'HTU', mirage: 'Mirage', uhas: 'UHAS', hostel: 'Defiat Hostel' };
+const DEST_NAMES: Record<Dest, string> = { gate: 'HTU', mirage: 'Mawuli School', uhas: 'UHAS', hostel: 'Defiat Hostel' };
 const KIND_NAMES = { toCampus: 'to school', toHostels: 'home to the hostels' } as const;
 
 /** The line's stops for bus b: its bay, and the points along its paths. */
@@ -354,6 +354,8 @@ export interface BusLineGame {
   readonly holding: boolean;
   /** You're on a run, or have one coming. */
   readonly busy: boolean;
+  /** The opening story's run is on your roster or under way (its row on the missions card is the bus line's). */
+  readonly storyActive: boolean;
   /** Book the opening run for the story (idempotent while it is still on your roster). */
   startStoryRun(): Departure | null;
   /** The AI buses' controls this frame, over the routine's plan for the cars (which leaves buses parked). */
@@ -402,6 +404,8 @@ export function createBusLine(opts: {
   let toldNoRun = false;
   /** The run booked for Chapter 01; kept so re-entering the stage cannot book a second one. */
   let storyDep: Departure | null = null;
+  /** Whether update() has told us the time yet: booking before it would book "the 00:00 run". */
+  let clockKnown = false;
 
   const seatsOf = (L: LineBus) => () => passengerSeats(fleet.seats[L.i]);
   const driverSeat = (L: LineBus) => fleet.seats[L.i].find((s) => boardingOf(s)?.driver) ?? null;
@@ -504,7 +508,7 @@ export function createBusLine(opts: {
           if (ev.n) toast(`🚌 ${ev.n} on at ${STOP_NAMES[ev.at]}.${ev.at === 'bay' ? ' First stop: HTU Main Gate, on Gbalave Street.' : ' Next: Defiat Hostel.'}`);
           break;
         case 'dropped':
-          toast(`🚌 ${ev.n} off at ${STOP_NAMES[ev.at]}${ev.at === 'gateIn' ? '. Now up Poly Road past Nogora Junction, for Mirage and UHAS.' : '.'}`);
+          toast(`🚌 ${ev.n} off at ${STOP_NAMES[ev.at]}${ev.at === 'gateIn' ? '. Now up Poly Road past Nogora Junction and left onto Sogakofe Road, for Mawuli School and UHAS.' : '.'}`);
           break;
         case 'left':
           toast(`😤 You left ${ev.n} behind at ${STOP_NAMES[ev.at]}.`);
@@ -543,7 +547,7 @@ export function createBusLine(opts: {
           break;
       }
     } else if (ev.kind === 'away') {
-      // off the map for the town: out of sight until it comes back down Poly Road
+      // off the map for the town: out of sight until it comes back down Sogakofe Road
       unseatDriver(L, true);
       (L.riders as Counted).hide();
       put(L, { x: 2000 + 40 * L.b, z: 2000, yaw: 0 });
@@ -574,9 +578,14 @@ export function createBusLine(opts: {
     get busy() {
       return !!myBus() || roster.mine.size > 0;
     },
+    get storyActive() {
+      return !!storyDep && (roster.mine.has(storyDep.id) || myBus()?.run?.dep === storyDep);
+    },
 
     startStoryRun() {
-      if (storyDep && roster.mine.has(storyDep.id)) return storyDep;
+      // Still on your roster, or under way: nothing to book. (A failed run clears it: the next departure is booked.)
+      if (storyDep && (roster.mine.has(storyDep.id) || myBus()?.run?.dep === storyDep)) return storyDep;
+      if (!clockKnown) return null; // the story asks again next frame
       const next = departuresBetween(hoursNow - 0.25, hoursNow + 1.5, buses.length)[0];
       const dep: Departure = next ?? {
         id: `story-${Math.floor(hoursNow * 60)}`,
@@ -584,7 +593,9 @@ export function createBusLine(opts: {
         at: hoursNow,
         kind: hoursNow < BUS.turn ? 'toCampus' : 'toHostels',
       };
-      roster.take(dep);
+      // The first job waits for a new player walking to the bus park, however long that takes (a game hour is two
+      // real minutes, and an ordinary run goes back to its driver half an hour after it is due).
+      roster.take(dep, { waits: true });
       storyDep = dep;
       toast(`🚌 Transport office: ${describe(dep)} is your first job. Get to the bus park at Defiat Hostel and drive safely — bring the bus back.`, 'big');
       return dep;
@@ -621,6 +632,7 @@ export function createBusLine(opts: {
 
     update(dt, hours, at, remoteNow) {
       hoursNow = hours;
+      clockKnown = true;
       me = at;
       remote = remoteNow;
       if (card) card.left -= dt;
@@ -640,7 +652,7 @@ export function createBusLine(opts: {
           toast(
             dep.kind === 'toCampus'
               ? `🚌 Bus ${sat.b + 1}, ${describe(dep)}. Wait for the students to get on, then out by the east road to Gbalave Street.`
-              : `🚌 Bus ${sat.b + 1}, ${describe(dep)}. Up Gbalave Street and Poly Road, out past Nogora Junction for UHAS and Mirage.`,
+              : `🚌 Bus ${sat.b + 1}, ${describe(dep)}. Up Gbalave Street and Poly Road, left onto Sogakofe Road past Mawuli School, out towards UHAS.`,
             'big',
           );
           toldNoRun = false;
@@ -660,7 +672,7 @@ export function createBusLine(opts: {
         const s = fleet.spots[L.i];
         const m = fleet.motions[L.i];
         if (L.returning) {
-          // back down Poly Road from the town, once there's room
+          // back down Sogakofe Road and Poly Road from the town, once there's room
           const p = startOfBack(L);
           if (p) {
             put(L, p);
@@ -756,7 +768,7 @@ export function createBusLine(opts: {
         from: 'HTU Transport Office',
         title: `Bus duty: ${describe(d)}`,
         body:
-          (d.kind === 'toCampus' ? 'Defiat Hostel → HTU Main Gate → Mirage → UHAS, and back.' : 'Out to UHAS and Mirage → HTU Main Gate → Defiat Hostel.') +
+          (d.kind === 'toCampus' ? 'Defiat Hostel → HTU Main Gate → Mawuli School → UHAS, and back.' : 'Out to UHAS and Mawuli School → HTU Main Gate → Defiat Hostel.') +
           ` ${cedis(BUS.wage)} + ${cedis(BUS.perStudent)} a student if you drive safely. The bus park is ${metres(dist(at, park))} away.`,
       };
     },
@@ -777,16 +789,16 @@ export function createBusLine(opts: {
         const aboard = L.riders?.aboard() ?? 0;
         rows.push({
           color: BUS_COLOR,
-          title: `🚌 Bus ${L.b + 1}: ${describe(run.dep)}`,
+          title: `🚌 ${run.dep === storyDep ? 'First job · ' : ''}Bus ${L.b + 1}: ${describe(run.dep)}`,
           sub: `${run.stage === 'board' && dist(at, BAYS[L.b]) > 12 ? `Bus park · ${metres(dist(at, BAYS[L.b]))}` : where} · ${aboard} aboard · safety ${run.safety}`,
           meter: run.safety / 100,
         });
-        if (next) marks.push({ x: next.at.x, z: next.at.z, color: BUS_COLOR, label: next.id === 'exit' ? 'Mirage/UHAS' : STOP_NAMES[next.id] });
+        if (next) marks.push({ x: next.at.x, z: next.at.z, color: BUS_COLOR, label: next.id === 'exit' ? 'To UHAS' : STOP_NAMES[next.id] });
       } else {
         const d = [...roster.mine.values()].sort((a, b) => a.at - b.at)[0];
         if (d) {
           const there = dist(at, BAYS[1]) < 25;
-          rows.push({ color: BUS_COLOR, title: `🚌 Bus duty: ${describe(d)}`, sub: there ? 'Front corner of a bus, by the door: F to drive' : `Defiat Hostel bus park · ${metres(dist(at, BAYS[1]))}` });
+          rows.push({ color: BUS_COLOR, title: `🚌 ${d === storyDep ? 'First job' : 'Bus duty'}: ${describe(d)}`, sub: there ? 'Front corner of a bus, by the door: F to drive' : `Defiat Hostel bus park · ${metres(dist(at, BAYS[1]))}` });
           marks.push({ x: BAYS[1].x, z: BAYS[1].z, color: BUS_COLOR, label: 'Bus park' });
         }
       }
@@ -799,7 +811,7 @@ export function createBusLine(opts: {
         .map((d) => [`${formatTime(d.at)} ${d.kind === 'toCampus' ? 'to school' : 'home'}`, roster.driver(d)]);
       const out = buses.map((L): [string, string] => {
         const r = L.run;
-        const state = !r ? 'parked at Defiat Hostel' : L.hidden || r.stage === 'away' ? 'in town: Mirage, UHAS' : r.stage === 'board' ? 'loading at the bus park' : r.stage === 'out' ? 'on the way out' : 'on the way back';
+        const state = !r ? 'parked at Defiat Hostel' : L.hidden || r.stage === 'away' ? 'in town: Mawuli School, UHAS' : r.stage === 'board' ? 'loading at the bus park' : r.stage === 'out' ? 'on the way out' : 'on the way back';
         return [`Bus ${L.b + 1}${L.mine ? ' (you)' : r ? ` · ${DRIVERS[L.b % DRIVERS.length]}` : ''}`, state];
       });
       return [

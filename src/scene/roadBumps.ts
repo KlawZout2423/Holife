@@ -191,14 +191,17 @@ export function buildRoadBumps(scene: THREE.Scene, plan = planBumps()): RoadBump
     const holes: THREE.BufferGeometry[] = [];
     const r = seeded(7);
     for (const p of plan.potholes) {
-      const shape = Array.from({ length: 11 }, () => 0.78 + 0.3 * r());
-      rims.push(blob(p, shape, 1.0, top + 0.005));
-      holes.push(blob(p, shape, 0.8, top + 0.01));
+      // Longer one way than the other, its edge bitten out in lumps large and small.
+      const [turn, lump, n] = [r() * 6, 2 + Math.floor(r() * 3), 30];
+      const round = (k: number) => 0.86 + 0.09 * Math.sin(2 * ((k / n) * 2 * Math.PI) + turn) + 0.06 * Math.sin((lump + 1) * ((k / n) * 2 * Math.PI) + 2 * turn);
+      const rim = Array.from({ length: n }, (_, k) => round(k) + 0.09 * (r() - 0.5));
+      rims.push(blob(p, rim, 1.0, top + 0.005));
+      holes.push(blob(p, rim.map((v) => v - 0.05 - 0.13 * r()), 0.94, top + 0.01));
     }
-    // Broken edges darker than the road, red laterite in the hole, darker for the damp and the shadow.
-    const rim = pavementMaterial('asphaltWorn', 0x2b2826, 0.72);
+    // Broken edges darker than the road; in the hole the red earth of the road's bed, dulled by dust and grit.
+    const rim = pavementMaterial('asphaltWorn', 0x8f8a86, 0.8);
     scene.add(single('pothole rims', mergeAll(rims), rim));
-    scene.add(single('potholes', mergeAll(holes), groundMaterial('earth', 0xb48a72, 0.62)));
+    scene.add(single('potholes', mergeAll(holes), groundMaterial('earth', 0xbcefff, 0.9)));
   }
   return new RoadBumps(plan.potholes, plan.ramps);
 }

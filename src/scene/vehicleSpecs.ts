@@ -197,22 +197,22 @@ export const CAR_SPECS: Record<'r8' | 'gt500' | 'bus', CarSpec> = {
     mass: 8500 + 80,
     passenger: 80,
     power: 140000,
-    pull: 9000,
+    pull: 18500,
     drag: 3.2,
     rolling: 0.016,
     engineBrake: 1.2,
     brake: 5.5,
     handbrake: 4,
-    reverse: { top: 3.5, pull: 4000 },
+    reverse: { top: 5, pull: 15000 },
     steerMax: 0.42,
     steerRate: 1.0, // a big flat wheel: slower, but not sluggish
     steerBack: 1.7,
     grip: 4.5,
     idle: 650,
-    shiftUp: 2600,
-    shiftDown: 1300,
+    shiftUp: 4200,
+    shiftDown: 1900,
     gears: [22, 38, 55, 72, 90],
-    shiftTime: 0.5,
+    shiftTime: 0.25,
     rollPer: 0.0015,
     pitchPer: 0.0015,
     cgBack: 2.3,
@@ -239,7 +239,8 @@ export const CAR_SPECS: Record<'r8' | 'gt500' | 'bus', CarSpec> = {
     eye: { x: 0.62, y: 2.18, z: 3.35 },
     grips: { left: { x: 0.84, y: 1.55, z: 3.74 }, right: { x: 0.38, y: 1.55, z: 3.74 } }, // the flat wheel at (0.61, 1.53, 3.78)
     // the passenger door, front right (the kerb side), ahead of the front wheel: it opens whenever anybody boards
-    doors: [{ side: -1, x: -1.07, z: 3.98, rear: 2.98, swing: 1.05, any: true }],
+    // [measured] the model's own shut lines (tools/build_vehicle_glbs.py `outline`)
+    doors: [{ side: -1, x: -1.07, z: 4.01, rear: 3.215, swing: 1.2, any: true }],
     lamps: {
       front: [{ x: -0.85, y: 0.85, z: 4.25 }, { x: 0.85, y: 0.85, z: 4.25 }],
       rear: [{ x: -0.85, y: 1.0, z: -4.68 }, { x: 0.85, y: 1.0, z: -4.68 }],

@@ -29,7 +29,7 @@ function drive(c: Carrier, m: Motion, k: DriveControls | null, seconds: number, 
 
 test('BIKE is the downloaded XDiavel with a lean and no wheel lift', () => {
   assert.equal(BIKE.name, 'Motor');
-  assert.equal(BIKE.length, 2.70);
+  assert.equal(BIKE.length, 2.27);
   assert.equal(BIKE.wheelbase, 1.61);
   assert.equal(BIKE.liftMax, 0);
   assert.ok(BIKE.lean && BIKE.lean.per > 0 && BIKE.lean.max > 0, 'bike leans into the turn');

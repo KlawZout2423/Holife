@@ -27,9 +27,23 @@ import type { DriveWorld } from '../src/driving.ts';
 
 interface Gltf {
   nodes: { name: string; translation?: number[]; mesh?: number }[];
+  meshes: { primitives: { attributes: Record<string, number> }[] }[];
+  accessors: { min?: number[]; max?: number[] }[];
 }
 
-function readGlb(key: CarKey): Gltf {
+/** A named part's box in its model's own axes. */
+function partBox(glb: Gltf, name: string): { min: number[]; max: number[] } {
+  const node = glb.nodes.find((n) => n.name === name);
+  assert.ok(node?.mesh !== undefined, `the model has a ${name}`);
+  const t = node.translation ?? [0, 0, 0];
+  const boxes = glb.meshes[node.mesh].primitives.map((p) => glb.accessors[p.attributes.POSITION]);
+  return {
+    min: t.map((v, k) => v + Math.min(...boxes.map((b) => b.min![k]))),
+    max: t.map((v, k) => v + Math.max(...boxes.map((b) => b.max![k]))),
+  };
+}
+
+function readGlb(key: CarKey | 'motorbike'): Gltf {
   const buf = readFileSync(`public/models/${key}.glb`);
   assert.equal(buf.toString('ascii', 0, 4), 'glTF');
   const length = buf.readUInt32LE(12);
@@ -48,6 +62,33 @@ test('vehicle seats match the seat empties in their GLBs', () => {
       assert.ok(Math.hypot(at[0] - seat.x, at[1] - seat.y, at[2] - seat.z) < 1e-3, `${seat.name} is where the spec says`);
     }
     assert.equal(spec.seats.length, glb.nodes.filter((n) => n.name.startsWith('seat_')).length, 'no missing seat');
+  }
+});
+
+test('each car door turns about its own front edge and is as long as the leaf in the model', () => {
+  for (const key of CAR_KEY_LIST) {
+    const glb = readGlb(key);
+    for (const d of CAR_SPECS[key].doors) {
+      const leaf = partBox(glb, d.side > 0 ? 'door_l' : 'door_r');
+      assert.ok(Math.abs(leaf.max[2] - d.z) < 0.03, `${key}: hinge at ${d.z}, the leaf's front edge at ${leaf.max[2].toFixed(3)}`);
+      assert.ok(Math.abs(leaf.min[2] - d.rear) < 0.03, `${key}: rear ${d.rear}, the leaf's rear edge at ${leaf.min[2].toFixed(3)}`);
+    }
+  }
+});
+
+test("the coach's door is only the door: it ends at the model's own shut lines, not in the side of the bus", () => {
+  // [measured 2026-12-19] the shut lines are at z 3.21 behind and 4.01 in front, from y 0.32 to 2.39
+  const leaf = partBox(readGlb('bus'), 'door_r');
+  assert.ok(Math.abs(leaf.min[2] - 3.215) < 0.02 && Math.abs(leaf.max[2] - 4.01) < 0.02, `z ${leaf.min[2].toFixed(3)}..${leaf.max[2].toFixed(3)}`);
+  assert.ok(leaf.min[1] > 0.3 && leaf.max[1] < 2.41, `y ${leaf.min[1].toFixed(3)}..${leaf.max[1].toFixed(3)}`);
+});
+
+test("nothing sticks out of the motorbike: its bars, lamp and fairing stay behind the front tyre's front edge", () => {
+  const glb = readGlb('motorbike');
+  const tyre = partBox(glb, 'wheel_front');
+  for (const part of ['body', 'steer']) {
+    const box = partBox(glb, part);
+    assert.ok(box.max[2] < tyre.max[2] + 0.05, `${part} reaches z ${box.max[2].toFixed(2)}, the tyre ${tyre.max[2].toFixed(2)}`);
   }
 });
 

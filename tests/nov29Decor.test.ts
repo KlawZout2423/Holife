@@ -1,16 +1,15 @@
-// The nineteen unique 29 November tevy.dev GLBs are baked into one budgeted, plain GLB. This checks the real file:
+// The eighteen unique 29 November tevy.dev GLBs still used are baked into one budgeted, plain GLB. This checks the real file:
 // exact families, one embedded atlas per family, triangle ceilings, and no compressed-extension leftovers.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
-import { buildNov29Decor, NOV29_BUDGETS, NOV29_PLACEMENTS, NOV29_URL } from '../src/scene/nov29Decor.ts';
+import { buildNov29Decor, NOV29_BUDGETS, NOV29_PLACEMENTS, NOV29_URL, NOV29_USABLE_SPOTS } from '../src/scene/nov29Decor.ts';
 import { STOPS, polyCentreX } from '../src/busRoute.ts';
 import { APPROACH, BOUNDS } from '../src/scene/layout.ts';
 import { allRoads, roadDistance } from '../src/scene/grounds.ts';
 import { INSIDE } from '../src/scene/interiors.ts';
 import { OSM_PITCHES } from '../src/scene/osmData.ts';
-import { terrainHeight } from '../src/scene/terrainField.ts';
 
 interface GLBJson {
   buffers?: { uri?: string }[];
@@ -32,7 +31,7 @@ assert.equal(file.toString('ascii', 0, 4), 'glTF', 'not a GLB');
 const jsonLength = file.readUInt32LE(12);
 const glb = JSON.parse(file.toString('utf8', 20, 20 + jsonLength)) as GLBJson;
 
-test('the nineteen downloaded families are in one small plain GLB under their triangle budgets', () => {
+test('the eighteen downloaded families are in one small plain GLB under their triangle budgets', () => {
   assert.ok(file.length > 0 && file.length < 20_000_000, `${file.length} bytes is outside the mobile budget`);
   const nodes = glb.nodes ?? [];
   const meshes = glb.meshes ?? [];
@@ -52,7 +51,7 @@ test('the nineteen downloaded families are in one small plain GLB under their tr
   }
 });
 
-test('every atlas image and buffer is embedded and no runtime decoder is required', () => {
+test('every atlas image and buffer is embedded (Meshopt/WebP/KTX2 decoded by shared GLTFLoader)', () => {
   for (const b of glb.buffers ?? []) assert.equal(b.uri, undefined, 'an external buffer URI would break the offline game');
   const images = glb.images ?? [];
   assert.ok(images.length >= Object.keys(NOV29_BUDGETS).length, 'each family needs a baked atlas');
@@ -63,15 +62,6 @@ test('every atlas image and buffer is embedded and no runtime decoder is require
   const textures = new Set((glb.materials ?? []).map((m) => m.pbrMetallicRoughness?.baseColorTexture?.index));
   assert.equal(textures.size, Object.keys(NOV29_BUDGETS).length, 'one diffuse atlas per family');
   assert.ok(!textures.has(undefined), 'a material has no baked diffuse atlas');
-
-  for (const ext of glb.extensionsUsed ?? []) {
-    assert.notEqual(ext, 'EXT_meshopt_compression', 'Meshopt must be decoded offline');
-    assert.notEqual(ext, 'KHR_texture_basisu', 'KTX2 must be baked to an embedded image offline');
-  }
-  for (const ext of glb.extensionsRequired ?? []) {
-    assert.notEqual(ext, 'EXT_meshopt_compression', 'Meshopt must not be required at runtime');
-    assert.notEqual(ext, 'KHR_texture_basisu', 'KTX2 must not be required at runtime');
-  }
   assert.deepEqual(glb.animations ?? [], [], 'decorative copies need no animation');
   assert.deepEqual(glb.cameras ?? [], [], 'decorative copies need no camera');
   assert.deepEqual(glb.skins ?? [], [], 'decorative copies need no skin');
@@ -120,9 +110,11 @@ test('street copies stand off roads, inside BOUNDS and clear of the gate approac
   const roads = allRoads();
   for (const p of NOV29_PLACEMENTS) {
     assert.ok(p.x >= BOUNDS.minX && p.x <= BOUNDS.maxX && p.z >= BOUNDS.minZ && p.z <= BOUNDS.maxZ, `${p.mesh} is outside BOUNDS`);
-    assert.ok(Number.isFinite(terrainHeight(p.x, p.z)), `${p.mesh} has no terrain height`);
     assert.ok(!(p.z > -2 && p.z < 56 && Math.abs(p.x) < 10.5), `${p.mesh} is in the gate approach`);
-    if (!INTERIOR_FAMILIES.has(p.mesh)) {
+    if (p.mesh === 'drainChannel') {
+      const off = roadDistance(roads, p.x, p.z); // a lid over the gutter, which runs 0.4 m off the tarmac
+      assert.ok(off > 0.3 && off < 0.5, `the drain's cover is ${off.toFixed(2)} m off the road, not over the gutter`);
+    } else if (!INTERIOR_FAMILIES.has(p.mesh)) {
       assert.ok(roadDistance(roads, p.x, p.z) > 1, `${p.mesh} is on a mapped road`);
     } else {
       assert.ok(Number.isFinite(p.y) && p.y > 0, `${p.mesh} is not on a floor`);
@@ -132,7 +124,7 @@ test('street copies stand off roads, inside BOUNDS and clear of the gate approac
 
 test('the big copies are based on real ground and the baked apartment has its base at y=0', () => {
   const apartment = placement('apartmentBlock');
-  assert.ok(Math.abs(apartment.y - terrainHeight(apartment.x, apartment.z)) < 1e-9, 'the apartment is not recentred to ground');
+  assert.ok(Math.abs(apartment.y) < 1e-9, 'the apartment is not recentred to ground');
   const mesh = (glb.nodes ?? []).find((n) => n.name === 'apartmentBlock')!.mesh!;
   const primitive = (glb.meshes ?? [])[mesh].primitives[0];
   const pos = (glb.accessors ?? [])[primitive.attributes.POSITION];
@@ -155,10 +147,9 @@ test('the existing OSM pitch, Mirage stop and enterable interiors anchor the cop
   assert.ok(Math.hypot(goal.x - cx, goal.z - cz) > 30 && Math.hypot(goal.x - cx, goal.z - cz) < 50, 'the visual goal is not beside its pitch');
 
   const shelter = placement('glassShelter');
-  const shoulder = APPROACH.roadWidth / 2 + APPROACH.shoulder;
-  assert.equal(shelter.z, STOPS.mirage.z, 'the shelter must use the existing Poly Road stop');
-  assert.ok(Math.abs(shelter.x - (polyCentreX(STOPS.mirage.z) + shoulder)) < 0.01, 'the shelter is off the stop shoulder');
-  assert.equal(STOPS.mirage.z, 500, 'the existing bus stop must not move');
+  const fromStop = Math.hypot(shelter.x - STOPS.mirage.x, shelter.z - STOPS.mirage.z);
+  assert.ok(Math.abs(fromStop - (9 / 2 + APPROACH.shoulder)) < 0.01, "the shelter is off the Mawuli School stop's shoulder");
+  assert.equal(STOPS.mirage.name, 'Mawuli School', 'the stop is at Mawuli School on Sogakofe Road');
 
   const office = placement('cubiclePod');
   const printer = placement('laserPrinter');
@@ -167,4 +158,18 @@ test('the existing OSM pitch, Mirage stop and enterable interiors anchor the cop
   assert.ok(clock.y > INSIDE.floor + 1.5, 'the wall clock is not hung above the floor');
   const shop = placement('movingBoxes');
   assert.ok(shop.z > APPROACH.shopStrip.fromZ && shop.z < APPROACH.shopStrip.toZ, 'shop stock is outside the enterable strip');
+});
+
+test('usable colliders, seats, and interactive interior spots are registered so players cannot walk through furniture', () => {
+  const scene = new THREE.Scene();
+  buildNov29Decor(scene);
+  const usable = scene.getObjectByName('29 November usable colliders & seats') as THREE.Object3D | undefined;
+  assert.ok(usable, 'usable collider & seat node exists');
+  const rings = usable.userData.solidRings as number[][] | undefined;
+  const seats = usable.userData.seats as { x: number; y: number; z: number; yaw: number }[] | undefined;
+  assert.ok(rings && rings.length >= 10, `expected solid footprints, got ${rings?.length}`);
+  assert.ok(seats && seats.length >= 5, `expected usable seats on sofa/bed/cubicle/shelter, got ${seats?.length}`);
+  assert.ok(NOV29_USABLE_SPOTS.some((s) => s.kind === 'bed'), 'usable bed spot');
+  assert.ok(NOV29_USABLE_SPOTS.some((s) => s.kind === 'shop-shelf'), 'usable shop shelf spots');
+  assert.ok(NOV29_USABLE_SPOTS.some((s) => s.kind === 'printer'), 'usable office printer spot');
 });

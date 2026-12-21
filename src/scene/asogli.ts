@@ -28,6 +28,7 @@ import { leafyShrubs, plasterMaterial } from './nature.ts';
 import { Glazing, type Fixture } from './afeti.ts';
 import { openingsMaterial, openingUv, type DoorKind, type WindowKind } from './openings.ts';
 import { plasticChairGeometry } from './props.ts';
+import { PROP_MODELS, RealProps } from './realProps.ts';
 
 const A = EAST.asogli;
 const C = EAST.asogliCourt;
@@ -809,7 +810,9 @@ function stairs(scene: THREE.Scene): void {
  * chairs at each, facing the board, an aisle down the side the door is on. Tables are solid; the chairs are seats.
  */
 function lectureRooms(scene: THREE.Scene, rooms: readonly Room[]): void {
-  const tables: BoxSpec[] = [];
+  const tables: BoxSpec[] = []; // what's solid: the real tables stand in these (realProps.ts)
+  const real = new RealProps();
+  const [tw, th, td] = PROP_MODELS.table.size;
   const boards: BoxSpec[] = [];
   const chairs: Placement[] = [];
   const seats: Seat[] = [];
@@ -828,9 +831,16 @@ function lectureRooms(scene: THREE.Scene, rooms: readonly Room[]): void {
     // The board, and the lecturer's table.
     const mid = (s0 + s1) / 2;
     const at = (d: number, s: number) => (fx !== 0 ? { x: front - fx * d, z: s } : { x: s, z: front - fz * d });
+    const yaw = Math.atan2(-fx, -fz); // facing the board
+    /** One table, its user facing the board or (the lecturer) the room; a single model each, as there are hundreds. */
+    const table = (d: number, s: number, w: number, deep: number, h: number) => {
+      const p = at(d, s);
+      tables.push({ ...p, w: fx !== 0 ? deep : w, d: fx !== 0 ? w : deep, h, y: fl });
+      real.add('table', { ...p, y: fl, rotY: yaw, scale: [w / tw, h / th, deep / td] });
+    };
     const bw = Math.min(3.6, width - 1.2);
     boards.push({ ...at(0.04, mid), w: fx !== 0 ? 0.05 : bw, d: fx !== 0 ? bw : 0.05, h: 1.2, y: fl + 0.95, color: 0xf7f7f4 });
-    tables.push({ ...at(1.5, mid), w: fx !== 0 ? 0.7 : 1.4, d: fx !== 0 ? 1.4 : 0.7, h: 0.76, y: fl, color: 0x6e4a2e });
+    table(1.5, mid, 1.4, 0.7, 0.76);
     // The rows: an aisle of 1.1 m on the side the door is on, tables of 1.8 m across the rest.
     // The door's wall: facing -z ('n') is the room's z-min wall, facing -x ('w') its x-min wall, and so on.
     const doorSide = fx !== 0 ? (r.door.side === 'n' ? s0 : r.door.side === 's' ? s1 : r.door.at) : r.door.side === 'w' ? s0 : r.door.side === 'e' ? s1 : r.door.at;
@@ -838,12 +848,11 @@ function lectureRooms(scene: THREE.Scene, rooms: readonly Room[]): void {
     const [c0, c1] = doorNearStart ? [s0 + 1.2, s1 - 0.4] : [s0 + 0.4, s1 - 1.2];
     const n = Math.floor((c1 - c0 + 0.3) / 2.1);
     if (n < 1) continue;
-    const yaw = Math.atan2(-fx, -fz); // facing the board
     // Rows 2 m apart: room behind each chair to stand up (seating.ts standSpot, 0.75 m back) before the next table.
     for (let d = 3.0; d < depth - 1.8; d += 2.0) {
       for (let k = 0; k < n; k++) {
         const sc = c0 + 0.9 + k * 2.1;
-        tables.push({ ...at(d, sc), w: fx !== 0 ? 0.45 : 1.8, d: fx !== 0 ? 1.8 : 0.45, h: 0.74, y: fl, color: 0x7a5537 });
+        table(d, sc, 1.8, 0.45, 0.74);
         for (const ds of [-0.45, 0.45]) {
           const p = at(d + 0.6, sc + ds);
           chairs.push({ x: p.x, z: p.z, y: fl, rotY: yaw });
@@ -853,7 +862,8 @@ function lectureRooms(scene: THREE.Scene, rooms: readonly Room[]): void {
       }
     }
   }
-  scene.add(boxes('asogli tables', tables, 0x7a5537, { solid: true }));
+  scene.add(blockers('asogli tables', tables));
+  real.addTo(scene, 'asogli tables', 45);
   scene.add(boxes('asogli whiteboards', boards, 0xf7f7f4));
   scene.add(blockers('asogli chair footprints', feet));
   scene.add(withSeats(placed('asogli chairs', plasticChairGeometry(), chairs, 0x2f79c6, { material: lambert() }), seats));

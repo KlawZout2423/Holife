@@ -67,7 +67,7 @@ test('the body is a narrow moving outline, and the rider eye sits over the seat'
   assert.ok(walls.overlaps(mid.x, mid.z, PLAYER_RADIUS), 'the body stops you walking through it');
   const eye = driverEye(s);
   const seat = bikeSeats(s)[0];
-  assert.ok(Math.hypot(eye.x - seat.x, eye.z - seat.z) < 0.1, 'over the seat');
+  assert.ok(Math.abs(eye.x - seat.x) < 0.01 && eye.z > seat.z && eye.z < seat.z + 0.45, 'leaning forward from the seat');
   assert.ok(eye.y > seat.y + 0.5, 'at a rider\'s eye height');
 });
 

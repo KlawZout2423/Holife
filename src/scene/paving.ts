@@ -13,7 +13,6 @@ import { blockers, boxes, flatRing, LAYER, lambert, placed, roadStrip, single, t
 import type { Area, Point2 } from './layout.ts';
 import { paversMaterial } from './nature.ts';
 import { OSM_BUILDINGS, OSM_CAMPUS } from './osmData.ts';
-import { terrainHeight } from './terrainField.ts';
 
 /**
  * A paved shape: a walk or drive along a centreline, a rectangle, a ring round a centre (a disc when r0 is 0), or any
@@ -209,12 +208,9 @@ export function buildPaving(scene: THREE.Scene, pavers: readonly Paved[], others
   const edges = kerbEdges(pavers, others);
   const kerbs: Placement[] = edges.map((e) => {
     const len = Math.hypot(e.bx - e.ax, e.bz - e.az) + 0.04;
-    const x = (e.ax + e.bx) / 2 + e.nx * (KERB.width / 2 - 0.03);
-    const z = (e.az + e.bz) / 2 + e.nz * (KERB.width / 2 - 0.03);
     return {
-      x,
-      z,
-      y: terrainHeight(x, z), // the east campus walks climb with the Gbalave prototype terrain
+      x: (e.ax + e.bx) / 2 + e.nx * (KERB.width / 2 - 0.03),
+      z: (e.az + e.bz) / 2 + e.nz * (KERB.width / 2 - 0.03),
       rotY: Math.atan2(-(e.bz - e.az), e.bx - e.ax),
       scale: [len, KERB.height, KERB.width],
     };
@@ -241,16 +237,15 @@ export function buildPaving(scene: THREE.Scene, pavers: readonly Paved[], others
     const z = e.bz + e.nz * LAMP.out;
     if (!pointInRing(x, z, OSM_CAMPUS) || pavers.some((p) => onPaved(p, x, z, 0.2)) || others.some((p) => onPaved(p, x, z, 0.2))) continue;
     if (!clearOfBuildings(x, z, 3)) continue;
-    const ground = terrainHeight(x, z);
-    posts.push({ x, z, y: ground, w: LAMP.post, d: LAMP.post, h: LAMP.height, color: 0x26292b });
-    globes.push({ x, y: ground + LAMP.height + LAMP.globe * 0.8, z });
+    posts.push({ x, z, w: LAMP.post, d: LAMP.post, h: LAMP.height, color: 0x26292b });
+    globes.push({ x, y: LAMP.height + LAMP.globe * 0.8, z });
     if (count++ % 4 === 2) {
       // Along the kerb from the lamp, towards where the piece began.
       const [tx, tz] = [(e.ax - e.bx) / len, (e.az - e.bz) / len];
       const [bx, bz] = [x + tx * 1.1, z + tz * 1.1];
       if (!clearOfBuildings(bx, bz, 3)) continue;
-      bins.push({ x: bx, z: bz, y: ground, w: 2 * BIN.radius, d: 2 * BIN.radius, h: BIN.height });
-      binTops.push({ x: bx, z: bz, y: ground, rotY: Math.atan2(tx, tz) });
+      bins.push({ x: bx, z: bz, w: 2 * BIN.radius, d: 2 * BIN.radius, h: BIN.height });
+      binTops.push({ x: bx, z: bz, y: 0, rotY: Math.atan2(tx, tz) });
     }
   }
   scene.add(boxes('path lamp posts', posts, 0x26292b, { solid: true }));

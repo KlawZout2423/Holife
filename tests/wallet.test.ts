@@ -98,3 +98,20 @@ test('money from other than fares (a loan paid back, a delivery) comes in whole;
   assert.deepEqual([w.pesewas, w.paidOwner, w.trips, w.owned], [15000, 0, 0, false]);
   assert.equal(START_CASH, 15000);
 });
+
+test('the wallet says when the money changes, so the cash card never shows an old amount', () => {
+  const w = new Wallet(null);
+  w.reset(START_CASH);
+  let calls = 0;
+  w.onChange = () => calls++;
+  assert.equal(w.spend(2_000), true);
+  assert.equal(calls, 1, 'paying dues');
+  w.receive(500);
+  assert.equal(calls, 2, 'pay received');
+  w.takeFare(500, 0);
+  assert.equal(calls, 3, 'a fare');
+  assert.equal(w.spend(10_000_000), false);
+  assert.equal(calls, 3, 'a payment that fails changes nothing');
+  w.reset(0);
+  assert.equal(calls, 4, 'a new game');
+});

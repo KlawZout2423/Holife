@@ -95,8 +95,17 @@ def _q(m):
     return m.to_3x3().normalized().to_quaternion()
 
 
-def retarget(src, tgt, mapping, action_name, root_bone="Bip01 Pelvis", aim_child=AIM_CHILD):
-    """Bake src's current action onto tgt as a new action. Returns (action, info)."""
+def retarget(src, tgt, mapping, action_name, root_bone="Bip01 Pelvis", aim_child=AIM_CHILD, travel="horizontal"):
+    """Bake src's current action onto tgt as a new action. Returns (action, info).
+
+    travel="horizontal" (gestures): the clip's horizontal start->end travel is removed, evenly over the clip, so it
+    plays on the spot and keeps its height change (sitting down, the JumpDown drop).
+    travel="root" (moves the game itself carries the body through: a jump, a climb): the travel is taken out frame by
+    frame instead, so the clip plays in place, and reported as the root's path for the game to follow. Forward: the
+    pelvis's travel along the start->end direction (its sway to the sides stays). Up: how far the lowest foot is off
+    the clip's floor (a crouch stays in the clip; the flight, or the climb onto the top, is the game's). info["path"]
+    lists (seconds, forward m, up m) per frame, in the game's metres.
+    """
     scene = bpy.context.scene
     inv = mapping
     tnames = [b.name for b in tgt.data.bones]           # bones are stored parents-first
@@ -133,6 +142,8 @@ def retarget(src, tgt, mapping, action_name, root_bone="Bip01 Pelvis", aim_child
     p_last = samples[f1][root_bone].translation.copy() if s_root else Vector()
     # Horizontal travel only: a sitting or jumping clip must keep its height change.
     drift = Vector((p_last.x - p_first.x, p_last.y - p_first.y, 0.0))
+    fwd = drift.normalized() if drift.length > 1e-4 else Vector((0.0, 0.0, 0.0))
+    along = {}
 
     tw_q = _q(tgt.matrix_world)
     tw_inv = tgt.matrix_world.inverted()
@@ -173,7 +184,11 @@ def retarget(src, tgt, mapping, action_name, root_bone="Bip01 Pelvis", aim_child
         if s_root:
             p = samples[f][root_bone].translation
             frac = (f - f0) / max(1, (f1 - f0))
-            pc = p - drift * frac
+            if travel == "root":
+                along[f] = (p - p_first).dot(fwd)
+                pc = p - fwd * along[f]
+            else:
+                pc = p - drift * frac
             src_rest_z = src_head[root_bone].z
             off = Vector(((pc.x - p_first.x) * k, (pc.y - p_first.y) * k, (pc.z - src_rest_z) * k))
             want_head_arm = tw_inv @ (tgt_head[root_bone] + off)
@@ -201,9 +216,31 @@ def retarget(src, tgt, mapping, action_name, root_bone="Bip01 Pelvis", aim_child
                         kp.handle_left[1] += d_loc[fc.array_index]
                         kp.handle_right[1] += d_loc[fc.array_index]
                     fc.update()
+    path = []
+    if travel == "root" and s_root and feet:
+        # The lift: the lowest foot off the clip's floor, frame by frame, taken out of the pelvis (the game lifts the root).
+        lift = {}
+        for f in range(f0, f1 + 1):
+            scene.frame_set(f)
+            low = min((tgt.matrix_world @ tgt.pose.bones[n].head).z for n in feet)
+            lift[f] = max(0.0, low - rest_min)
+        up_dir = tgt.data.bones[root_bone].matrix_local.to_3x3().inverted() @ (tw_inv.to_3x3() @ Vector((0, 0, 1)))
+        for coll in _fcurve_collections(act):
+            for fc in coll:
+                if fc.data_path == f'pose.bones["{root_bone}"].location':
+                    for kp in fc.keyframe_points:
+                        d = lift.get(int(round(kp.co[0])), 0.0) * up_dir[fc.array_index]
+                        kp.co[1] -= d
+                        kp.handle_left[1] -= d
+                        kp.handle_right[1] -= d
+                    fc.update()
+        fps = scene.render.fps
+        path = [(round((f - f0) / fps, 4), round(along.get(f, 0.0) * k, 4), round(lift[f], 4)) for f in range(f0, f1 + 1)]
     tgt.animation_data.action = None
     act.use_fake_user = True
     info = {"frames": (f0, f1), "bones": len(inv), "pelvis_scale": round(k, 3),
             "ground_shift_m": round(shift, 3),
             "horizontal_drift_removed_m": tuple(round(x, 3) for x in drift)}
+    if path:
+        info["path"] = path
     return act, info

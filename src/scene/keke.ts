@@ -9,7 +9,7 @@
 // All the kekes are drawn as one batch per kind of surface (three.js BatchedMesh), each part of each keke placed by
 // its own matrix: seven draw calls for all of them, and any of them can drive off.
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { createGLTFLoader } from '../assets/gltfLoader.ts';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { skyReflection } from './cars.ts';
 import {
@@ -201,7 +201,7 @@ export function kekeSeats(s: KekeSpot): VehicleSeat[] {
     ...kekeToWorld(s, at.x, at.z),
     y: (s.y ?? 0) + at.y,
     yaw,
-    boarding: { carrier: s, at: { x: at.x, y: at.y, z: at.z }, floor: KEKE.floor, roof: kekeRoof, ways, ...extra },
+    boarding: { carrier: s, at: { x: at.x, y: at.y, z: at.z }, floor: KEKE.floor, roof: kekeRoof, solid: KEKE.solid, ways, ...extra },
   });
   const sides = [1, -1];
   const grips = { left: { ...KEKE.grips.left }, right: { ...KEKE.grips.right } }; // steering moves them
@@ -318,7 +318,8 @@ export class KekeFleet {
 
   /**
    * One frame: the driven keke goes as `controls` say; any other still rolling, rocking or ticking over settles
-   * (the parking brake on). `people` are those on foot it must stop for.
+   * (the parking brake on). `people` are those on foot the AI kekes stop for; the one the player drives does not
+   * brake by itself for them.
    */
   update(dt: number, controls: DriveControls | null, world: DriveWorld, people: readonly Person[] = []): void {
     this.updateAll(dt, {
@@ -346,7 +347,7 @@ export class KekeFleet {
       const still = i !== this.driven && !plan.engine[i] && settled(m) && m.rpm === 0;
       if (still && !switched) return;
       const controls = plan.controls[i] ?? null;
-      if (!still) stepKeke(s, m, controls, world, dt, people, this.passengers(i));
+      if (!still) stepKeke(s, m, controls, world, dt, people, this.passengers(i), i === this.driven);
       this.moved(i);
     });
   }
@@ -491,7 +492,7 @@ class KekeView {
 async function loadView(spots: readonly KekeSpot[]): Promise<KekeView | null> {
   let root: THREE.Object3D;
   try {
-    root = (await new GLTFLoader().loadAsync(KEKE_URL)).scene;
+    root = (await createGLTFLoader().loadAsync(KEKE_URL)).scene;
   } catch (err) {
     console.warn('keke model failed to load', err);
     return null;

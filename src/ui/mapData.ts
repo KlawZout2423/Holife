@@ -3,7 +3,8 @@
 // checked in the Node tests.
 import { allRoads } from '../scene/grounds.ts';
 import { OSM_BUILDINGS, OSM_PITCHES } from '../scene/osmData.ts';
-import { APPROACH, FOOTPRINTS, MIRAGE, ROUNDABOUT, UHAS } from '../scene/layout.ts';
+import { OSM_TOWN_AREAS, OSM_TOWN_BUILDINGS, OSM_TOWN_PLACES } from '../scene/osmTown.ts';
+import { APPROACH, FOOTPRINTS, MIRAGE, ROUNDABOUT } from '../scene/layout.ts';
 import { GEO_ANCHOR, toScene } from '../scene/geo.ts';
 
 export interface MapPlace {
@@ -39,6 +40,9 @@ const SHORT: Record<string, string> = {
   'The Octagon (IT Department)': 'Octagon (IT)',
   'G. M. Afeti Auditorium': 'Afeti Auditorium',
   'Assemblies of God Campus Ministry': 'AG Campus Ministry',
+  "E.P.C. Mawuko Girls' Senior High School": "Mawuko Girls' SHS",
+  'Evangelical Presbyterian University College': 'EP University College',
+  'Walter Blege Assembly Hall': 'Mawuli Assembly Hall',
 };
 
 /** The minimap's view of the world. */
@@ -57,12 +61,11 @@ export function campusMapData(): MapData {
     { name: 'Roundabout', x: 0, z: ROUNDABOUT.z },
     { name: 'Nogora Junction', x: APPROACH.junction.x, z: APPROACH.junction.z },
     { name: MIRAGE.name, x: MIRAGE.x, z: MIRAGE.z },
-    { name: UHAS.name, x: UHAS.x, z: UHAS.z },
   ];
   const sums = new Map<string, { name: string; x: number; z: number; n: number }>();
-  for (const f of OSM_BUILDINGS) {
+  for (const f of [...OSM_BUILDINGS, ...OSM_TOWN_BUILDINGS]) {
     const raw = f.name ?? FOOTPRINTS.fromList[f.id]?.name;
-    if (!raw || /^dormitory block$/i.test(raw)) continue;
+    if (!raw || /^(dormitory block|pantry|bathroom|washroom|shed|classroom block|kitchen)$/i.test(raw)) continue;
     const name = SHORT[raw] ?? raw;
     const c = centre(f.ring);
     const s = sums.get(name.toLowerCase()) ?? { name, x: 0, z: 0, n: 0 };
@@ -73,11 +76,20 @@ export function campusMapData(): MapData {
   }
   for (const s of sums.values()) places.push({ name: s.name, x: s.x / s.n, z: s.z / s.n });
   for (const p of OSM_PITCHES) places.push({ name: p.sport === 'soccer' ? 'Football pitch' : 'Pitch', ...centre(p.ring) });
+  // The town's schools and parks by their grounds, and its named points (bars, shops, hostels) where nothing of the
+  // same name is listed yet. Mirage is listed above, at the bar.
+  for (const a of OSM_TOWN_AREAS) if (a.name && ['school', 'university', 'college', 'park', 'hospital'].includes(a.kind)) places.push({ name: SHORT[a.name] ?? a.name, ...centre(a.ring) });
+  const listed = new Set(places.map((p) => p.name.toLowerCase()));
+  for (const p of OSM_TOWN_PLACES) {
+    if (listed.has(p.name.toLowerCase()) || p.kind.startsWith('place:')) continue;
+    listed.add(p.name.toLowerCase());
+    places.push({ name: p.name, x: p.x, z: p.z });
+  }
 
   return {
     roads: allRoads().map((r) => ({ line: r.line as readonly (readonly [number, number])[], width: r.width })),
-    buildings: OSM_BUILDINGS.map((f) => f.ring),
-    pitches: OSM_PITCHES.map((p) => p.ring),
+    buildings: [...OSM_BUILDINGS, ...OSM_TOWN_BUILDINGS].map((f) => f.ring),
+    pitches: [...OSM_PITCHES.map((p) => p.ring), ...OSM_TOWN_AREAS.filter((a) => a.kind === 'pitch').map((a) => a.ring)],
     places,
     north,
   };

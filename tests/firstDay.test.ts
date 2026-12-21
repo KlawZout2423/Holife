@@ -111,3 +111,40 @@ test('skip() and reset() manage Chapter 01 lifecycle', () => {
   assert.equal(story.state.duesPaid, false);
   assert.equal(story.state.lifestyle, 'plain');
 });
+
+test('Senior Kwame talks about the first job from the start, and how to get to the bus park', () => {
+  const story = new FirstDayStory(memStorage(), () => 'Kofi');
+  story.start('Ho Living office');
+  const hello = story.dialogueFor('senior');
+  assert.ok(hello, 'the first person you meet has something to say');
+  assert.match(hello.line, /bus/i);
+  assert.equal(story.update(TITLE_DURATION, 20), 'bus_run');
+  const job = story.dialogueFor('senior');
+  assert.ok(job);
+  const how = job.choices.find((c) => c.id === 'how');
+  assert.ok(how, 'you can ask how to get there');
+  const { reply, nextStage } = story.pickChoice('senior', 'how');
+  assert.match(reply, /keke/i);
+  assert.match(reply, /\bH\b/);
+  assert.equal(nextStage, null, 'asking the way does not skip the job');
+  assert.equal(story.state.stage, 'bus_run');
+});
+
+test('Senior Kwame gives the real way to the desk when the game tells him where it is', () => {
+  const way = 'up Poly Road past Nogora Junction, on your left';
+  const story = new FirstDayStory(memStorage(), () => 'Kofi', { way });
+  story.start('Ho Living office');
+  story.update(TITLE_DURATION, 20);
+  story.onBusRunResult(true, 3);
+  assert.doesNotMatch(story.objective()?.sub ?? '', /HTU entrance/, 'Kwame waits on Poly Road, not at the gate');
+  const { reply } = story.pickChoice('senior', 'where');
+  assert.match(reply, /up Poly Road past Nogora Junction/);
+  assert.doesNotMatch(reply, /through the gate/);
+  assert.match(story.objective()?.sub ?? '', /Poly Road/);
+});
+
+test('an old save naming the desk the old way reads as the Ho Living office', () => {
+  const store = memStorage();
+  store.setItem('holife.firstday.v1', JSON.stringify({ stage: 'find_dept', deptName: 'HTU Admissions Desk · Ho Living' }));
+  assert.equal(new FirstDayStory(store).state.deptName, 'Ho Living office');
+});

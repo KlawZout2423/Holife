@@ -2,7 +2,8 @@
 // tools/build_27_28_avatars.py. This reads the GLB JSON/BIN directly: no renderer required.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { unpackGlb } from './unpackGlb.ts';
 
 type Accessor = { bufferView?: number; byteOffset?: number; componentType: number; count: number; type: string; min?: number[]; max?: number[] };
 type BufferView = { buffer?: number; byteOffset?: number; byteLength: number };
@@ -22,8 +23,8 @@ type Glb = {
 const CLIPS = ['Idle', 'Walk', 'Run', 'Sprint', 'Sit'];
 const PROBE_BONES = ['Bip01', 'Bip01 Pelvis', 'Bip01 Spine', 'Bip01 Head', 'Bip01 L Foot', 'Bip01 R Foot', 'Bip01 L Toe0', 'Bip01 R Toe0'];
 
-function glb(file: string) {
-  const b = readFileSync(new URL(`../public/models/${file}`, import.meta.url));
+async function glb(file: string) {
+  const b = await unpackGlb(fileURLToPath(new URL(`../public/models/${file}`, import.meta.url)));
   assert.equal(b.toString('ascii', 0, 4), 'glTF', `${file}: bad magic`);
   assert.equal(b.readUInt32LE(4), 2, `${file}: bad version`);
   assert.equal(b.readUInt32LE(8), b.length, `${file}: bad declared length`);
@@ -60,6 +61,13 @@ function triangles(g: Glb) {
 }
 
 function imageSize(bytes: Buffer) {
+  if (bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP') {
+    const kind = bytes.toString('latin1', 12, 16);
+    if (kind === 'VP8X') return { width: 1 + bytes.readUIntLE(24, 3), height: 1 + bytes.readUIntLE(27, 3) };
+    if (kind === 'VP8 ') return { width: bytes.readUInt16LE(26) & 0x3fff, height: bytes.readUInt16LE(28) & 0x3fff };
+    if (kind === 'VP8L') return { width: 1 + (bytes.readUInt32LE(21) & 0x3fff), height: 1 + ((bytes.readUInt32LE(21) >>> 14) & 0x3fff) };
+    return undefined;
+  }
   if (bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
     return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
   }
@@ -165,8 +173,8 @@ function weightStats(g: Glb, bin: Buffer) {
 }
 
 for (const file of ['mixamo_samanta.glb', 'mixamo_indian_suit.glb']) {
-  test(`${file}: a self-contained Rocketbox crowd GLB with the five clips`, () => {
-    const { json, bin, file: name } = glb(file);
+  test(`${file}: a self-contained Rocketbox crowd GLB with the five clips`, async () => {
+    const { json, bin, file: name } = await glb(file);
     assert.deepEqual(json.animations?.map((a) => a.name), CLIPS, `${name}: clip names`);
     assert.ok((json.buffers?.length ?? 0) > 0, `${name}: no buffer`);
     for (const b of json.buffers ?? []) {
@@ -186,8 +194,8 @@ for (const file of ['mixamo_samanta.glb', 'mixamo_indian_suit.glb']) {
     }
   });
 
-  test(`${file}: Bip01 rig, low-poly standing body and feet on glTF y=0`, () => {
-    const { json, file: name } = glb(file);
+  test(`${file}: Bip01 rig, low-poly standing body and feet on glTF y=0`, async () => {
+    const { json, file: name } = await glb(file);
     const nodes = json.nodes ?? [];
     const names = new Set(nodes.map((n) => n.name));
     for (const bone of PROBE_BONES) assert.ok(names.has(bone), `${name}: missing ${bone}`);
@@ -203,8 +211,8 @@ for (const file of ['mixamo_samanta.glb', 'mixamo_indian_suit.glb']) {
     assert.ok(maxY > 1.7 && maxY < 1.85, `${name}: height ${maxY}`);
   });
 
-  test(`${file}: smooth, normalized skin weights (no torn seams under the clips)`, () => {
-    const { json, bin, file: name } = glb(file);
+  test(`${file}: smooth, normalized skin weights (no torn seams under the clips)`, async () => {
+    const { json, bin, file: name } = await glb(file);
     const s = weightStats(json, bin);
     assert.equal(s.unweighted, 0, `${name}: unweighted vertices`);
     assert.equal(s.badSum, 0, `${name}: weights not normalized`);

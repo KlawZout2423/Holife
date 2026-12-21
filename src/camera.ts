@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { isDown } from './input.ts';
 import type { Occluders } from './occluders.ts';
 import { DampedFollow } from './smoothing.ts';
+import { rise } from './scene/hills.ts';
 
 const EYE = 1.6; // the line of sight is checked from the player's head
 const PIVOT = 1.5; // the camera orbits a point at shoulder height...
@@ -96,10 +97,10 @@ export class FollowCamera {
     // Under a ceiling, and above the floor or the ground when looking up: shorten the boom rather than squash it flat.
     const top = room ? room.ceiling - HEADROOM : Infinity;
     const bottom = (room ? room.floor : target.y) + LOWEST;
-    const rise = this.goal.y - this.head.y;
-    const limit = rise > 0 ? top : bottom;
-    if ((rise > 0 && this.goal.y > top) || (rise < 0 && this.goal.y < bottom)) {
-      this.goal.lerpVectors(this.head, this.goal, Math.max(0.15, (limit - this.head.y) / rise));
+    const over = this.goal.y - this.head.y;
+    const limit = over > 0 ? top : bottom;
+    if ((over > 0 && this.goal.y > top) || (over < 0 && this.goal.y < bottom)) {
+      this.goal.lerpVectors(this.head, this.goal, Math.max(0.15, (limit - this.head.y) / over));
     }
     const full = this.head.distanceTo(this.goal);
     this.dir.subVectors(this.goal, this.head).normalize();
@@ -130,6 +131,8 @@ export class FollowCamera {
     p.y = Math.min(p.y + RISE * lift, top);
     this.aim.set(target.x + cy * side, target.y + PIVOT, target.z - sy * side);
     this.aim.lerp(this.chest.set(target.x, target.y + 1.2, target.z), lift);
+    // Both are drawn raised by the ground under them (hillShader.ts): on a slope it looks up or down along it.
+    this.aim.y += rise(this.aim.x, this.aim.z) - rise(p.x, p.z);
     this.cam.lookAt(this.aim);
 
     // A wider view indoors, eased so walking through a doorway doesn't jolt.

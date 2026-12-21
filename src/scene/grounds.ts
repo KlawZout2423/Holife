@@ -7,17 +7,17 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Rect } from '../collision.ts';
 import { distanceToRing, pointInRing, type Ring } from '../walls.ts';
-import { approachRoads, outsideLawnRing } from './approach.ts';
+import { approachRoads, LATERITE, outsideLawnRing } from './approach.ts';
 import { ASOGLI_PAVING, asogliWings } from './asogli.ts';
 import { bestRect, type Footprint } from './footprints.ts';
 import { GrassMask, GROWTH } from './grass.ts';
 import { flatRing, LAYER, lambert, roadStrip, seeded, single } from './kit.ts';
-import { ACCESS_HALF_WIDTH, APPROACH, BOULEVARD, BOUNDS, EAST, MIRAGE, ROUNDABOUT, UHAS, WEST, type Point2 } from './layout.ts';
+import { ACCESS_HALF_WIDTH, APPROACH, BOULEVARD, BOUNDS, EAST, ROUNDABOUT, WEST, type Point2 } from './layout.ts';
 import { groundMaterial, pavementMaterial, type TreeSpot } from './nature.ts';
 import { OSM_CAMPUS, OSM_PITCHES, OSM_ROADS, type OsmRoad } from './osmData.ts';
+import { OSM_TOWN_ROADS } from './osmTown.ts';
 import { filletRing } from './paving.ts';
 import { perimeterPaths } from './perimeter.ts';
-import { GBALAVE_ZONE, slopedRoadStrip, terrainHeight } from './terrainField.ts';
 
 const TARMAC = 0x3d3e40; // the same as the campus and approach roads
 const CONCRETE = 0x8f8b84;
@@ -28,7 +28,7 @@ const EARTH = 0xb07448; // the same as the approach roads' shoulders
 const PITCH = 0xd6dca0; // [guess] worn, yellower grass than the lawns (a tint on the grass texture)
 const LINE = 0xeeeee6;
 
-/** The ground the scene is drawn on: OSM's download box extended north to cover the Mirage and UHAS roads. */
+/** The ground the scene is drawn on, out to Mawuli School (north-east) and Mirage (south-west): the town fills it (osmTown.ts). */
 export const GROUND = { minX: -720, maxX: 580, minZ: -1350, maxZ: 1500 };
 
 /** OSM ways drawn by hand elsewhere, with more detail from the photos. */
@@ -63,28 +63,64 @@ const DRIVEN = new Set(['primary', 'secondary', 'tertiary', 'unclassified', 'res
  * [photo] OSM ways wider than their type says: the walk from the south up to the auditorium's porch is about 9 m kerb
  * to kerb (the 2021 photo up it, its people for scale; the drone shot).
  */
-const WIDER: Record<number, number> = { 314563754: 9 };
+const WIDER: Record<number, number> = {
+  314563754: 9,
+  1339060852: 28, // the graded laterite road to Mirage (GRADED)
+  632083575: 28,
+  632083558: 24, // [satellite] the laterite road on south-east from Mirage: about 24 m (Google, 0.3 m a pixel, +/- 3 m)
+  1550585876: 45, // [satellite] the junction at Mirage, opened out into about 45 m of bare earth
+};
+
+/**
+ * [satellite] The laterite road from behind the campus to Mirage was graded out during 2026: a strip of bare earth
+ * 22 m across in Sentinel-2's pass of 27 January was 34 m in those of 8 and 15 December, so about 30 m really (the
+ * picture's 10 m pixels blur it; +/- 5 m). Drawn 28 m, which leaves the one house beside it (OSM 740787052) clear.
+ * It is earthworks, not tarmac. This OSM way is graded only from `from` on; the rest of the road is in WIDER.
+ */
+const GRADED = { id: 366523176, width: 28, from: [-616.8, -286.6] as Point2 };
+
+/** A road's line with its width, cut in two where the graded stretch starts. */
+function stretches(r: OsmRoad, width: number): [readonly number[], number][] {
+  if (r.id !== GRADED.id) return [[r.line, width]];
+  const i = r.line.findIndex((v, k) => k % 2 === 0 && v === GRADED.from[0] && r.line[k + 1] === GRADED.from[1]);
+  return i <= 0 ? [[r.line, width]] : [[r.line.slice(0, i + 2), width], [r.line.slice(i), GRADED.width]];
+}
 
 const WIDTHS: Record<string, number> = { primary: 9, secondary: 8, tertiary: 7, unclassified: 6, residential: 6, service: 4.5, track: 3, footway: 2, path: 1.6, steps: 2 };
+
+/** Driven roads mostly inside HTU's campus outline are tarred asphalt, not rough laterite earth. */
+function isCampusRoad(r: OsmRoad): boolean {
+  if (!DRIVEN.has(r.highway) || r.highway === 'track') return false;
+  const total = r.line.length / 2;
+  if (total === 0) return false;
+  let inside = 0;
+  for (let i = 0; i < r.line.length; i += 2) {
+    if (pointInRing(r.line[i], r.line[i + 1], OSM_CAMPUS)) inside++;
+  }
+  return inside * 2 > total;
+}
 
 function styleOf(r: OsmRoad): { color: number; layer: number } {
   const s = r.surface ?? '';
   if (s === 'asphalt' || s === 'paved') return { color: TARMAC, layer: LAYER.tarmac };
   if (s.startsWith('concrete')) return { color: CONCRETE, layer: LAYER.concrete };
   if (s === 'paving_stones' || s === 'sett') return { color: PAVERS, layer: LAYER.paving };
+  if (isCampusRoad(r)) return { color: TARMAC, layer: LAYER.tarmac };
   return { color: EARTH, layer: LAYER.earth }; // ground, dirt, compacted, or not tagged: earth, as most side roads in Ho
 }
 
 /** The OSM roads and paths this file draws: not built by hand, not Poly Street, not grass tracks, inside the ground. */
 export function osmRoadLines(): RoadLine[] {
   const out: RoadLine[] = [];
-  for (const r of OSM_ROADS) {
+  for (const r of [...OSM_ROADS, ...OSM_TOWN_ROADS]) {
     if (BUILT_BY_HAND.has(r.id) || r.name === 'Poly Street' || r.surface === 'grass') continue;
     const { color, layer } = styleOf(r);
     const earth = color === EARTH;
     const width = WIDER[r.id] ?? r.width ?? (WIDTHS[r.highway] ?? 4) - (earth && r.highway === 'residential' ? 1 : 0);
     const carriageway = DRIVEN.has(r.highway) && layer !== LAYER.paving;
-    for (const run of splitRuns(r.line)) out.push({ line: run, width, color, layer, carriageway });
+    for (const [line, wide] of stretches(r, width)) {
+      for (const run of splitRuns(line)) out.push({ line: run, width: wide, color, layer, carriageway });
+    }
   }
   return out;
 }
@@ -127,16 +163,16 @@ function angleBetween(ax: number, az: number, bx: number, bz: number): number {
 export function allRoads(): RoadLine[] {
   const b = BOULEVARD;
   const hand: RoadLine[] = [
-    ...approachRoads().map(([line, width]) => ({ line, width, color: TARMAC, layer: LAYER.tarmac, carriageway: true })),
+    ...approachRoads().map(([line, width]) =>
+      LATERITE.includes(line)
+        ? { line, width, color: EARTH, layer: LAYER.earth, carriageway: true }
+        : { line, width, color: TARMAC, layer: LAYER.tarmac, carriageway: true },
+    ),
     // boulevard, its walls and paths: as wide as out to its footpaths, so its lanes are on them (not a carriageway)
     { line: [[0, 60], [0, ROUNDABOUT.z]], width: 2 * b.wallX + 4, color: TARMAC, layer: LAYER.tarmac },
     ...[EAST.serviceRoad, WEST.serviceRoad, EAST.drive].map((a) => ({ ...areaLine(a), carriageway: true })),
     { line: WEST.drive.line, width: WEST.drive.width, color: PAVERS, layer: LAYER.paving },
     ...perimeterPaths().map(({ line, width }) => ({ line, width, color: CONCRETE, layer: LAYER.concrete })), // through the small gate
-    // UHAS branch road from Poly Road junction to the main gate
-    { line: UHAS.branchRoad as Point2[], width: UHAS.branchWidth, color: TARMAC, layer: LAYER.tarmac, carriageway: true },
-    // Back-campus road south-west from [-76.1, -704.5] to Mirage (Voradep)
-    { line: MIRAGE.road as Point2[], width: MIRAGE.roadWidth, color: TARMAC, layer: LAYER.tarmac, carriageway: true },
   ];
   return [...hand, ...osmRoadLines()];
 }
@@ -149,8 +185,102 @@ function areaLine(a: Rect): RoadLine {
   return { line, width: alongX ? a.maxZ - a.minZ : a.maxX - a.minX, color: TARMAC, layer: LAYER.tarmac };
 }
 
+/**
+ * A grid over a road list's segments, so roadDistance looks only at the roads near a point: with the town out to
+ * Mawuli and Mirage there are ~900 road pieces, and the house plans ask for the nearest one ~10^6 times.
+ */
+interface RoadGrid {
+  /** The list it was made for, as it was: a changed list gets a new grid. */
+  length: number;
+  first: RoadLine;
+  seg: Float64Array; // ax, az, bx, bz, half width: 5 numbers a segment
+  cells: Map<number, number[]>;
+  c0: [number, number];
+  c1: [number, number];
+  seen: Uint32Array;
+  stamp: number;
+}
+const GRID_CELL = 24;
+const GRIDS = new WeakMap<readonly RoadLine[], RoadGrid>();
+const cellKey = (cx: number, cz: number) => (cx + 32768) * 65536 + (cz + 32768);
+
+function roadGrid(roads: readonly RoadLine[]): RoadGrid {
+  const had = GRIDS.get(roads);
+  if (had && had.length === roads.length && had.first === roads[0]) return had;
+  const seg: number[] = [];
+  for (const r of roads) for (let k = 1; k < r.line.length; k++) seg.push(r.line[k - 1][0], r.line[k - 1][1], r.line[k][0], r.line[k][1], r.width / 2);
+  const cells = new Map<number, number[]>();
+  const c0: [number, number] = [Infinity, Infinity];
+  const c1: [number, number] = [-Infinity, -Infinity];
+  for (let s = 0; s < seg.length / 5; s++) {
+    const [ax, az, bx, bz, h] = seg.slice(s * 5, s * 5 + 5);
+    const x0 = Math.floor((Math.min(ax, bx) - h) / GRID_CELL);
+    const x1 = Math.floor((Math.max(ax, bx) + h) / GRID_CELL);
+    const z0 = Math.floor((Math.min(az, bz) - h) / GRID_CELL);
+    const z1 = Math.floor((Math.max(az, bz) + h) / GRID_CELL);
+    for (let cx = x0; cx <= x1; cx++) {
+      for (let cz = z0; cz <= z1; cz++) {
+        const key = cellKey(cx, cz);
+        const list = cells.get(key);
+        if (list) list.push(s);
+        else cells.set(key, [s]);
+      }
+    }
+    [c0[0], c0[1], c1[0], c1[1]] = [Math.min(c0[0], x0), Math.min(c0[1], z0), Math.max(c1[0], x1), Math.max(c1[1], z1)];
+  }
+  const grid: RoadGrid = { length: roads.length, first: roads[0], seg: Float64Array.from(seg), cells, c0, c1, seen: new Uint32Array(seg.length / 5), stamp: 0 };
+  GRIDS.set(roads, grid);
+  return grid;
+}
+
 /** How far (x, z) is from the edge of the nearest road; negative on the road. */
 export function roadDistance(roads: readonly RoadLine[], x: number, z: number): number {
+  if (roads.length > 16) return gridRoadDistance(roadGrid(roads), x, z);
+  return scanRoadDistance(roads, x, z);
+}
+
+/**
+ * The same answer from the grid: rings of cells outwards from the point's own. A segment not met by ring k has its
+ * box (grown by its half width) wholly outside the rings so far, so its edge is at least k cells away: stop there.
+ */
+function gridRoadDistance(g: RoadGrid, x: number, z: number): number {
+  if (g.seg.length === 0) return Infinity;
+  if (++g.stamp === 0xffffffff) [g.stamp, g.seen] = [1, new Uint32Array(g.seen.length)];
+  const [cx, cz] = [Math.floor(x / GRID_CELL), Math.floor(z / GRID_CELL)];
+  const reach = Math.max(Math.abs(cx - g.c0[0]), Math.abs(cx - g.c1[0]), Math.abs(cz - g.c0[1]), Math.abs(cz - g.c1[1]));
+  const s = g.seg;
+  let best = Infinity;
+  const visit = (key: number) => {
+    const list = g.cells.get(key);
+    if (!list) return;
+    for (const i of list) {
+      if (g.seen[i] === g.stamp) continue;
+      g.seen[i] = g.stamp;
+      const o = i * 5;
+      const [ax, az, ex, ez] = [s[o], s[o + 1], s[o + 2] - s[o], s[o + 3] - s[o + 1]];
+      const len2 = ex * ex + ez * ez;
+      const t = len2 > 0 ? Math.max(0, Math.min(1, ((x - ax) * ex + (z - az) * ez) / len2)) : 0;
+      best = Math.min(best, Math.hypot(x - ax - t * ex, z - az - t * ez) - s[o + 4]);
+    }
+  };
+  for (let k = 0; k <= reach; k++) {
+    if (k === 0) visit(cellKey(cx, cz));
+    else {
+      for (let d = -k; d <= k; d++) {
+        visit(cellKey(cx + d, cz - k));
+        visit(cellKey(cx + d, cz + k));
+      }
+      for (let d = -k + 1; d <= k - 1; d++) {
+        visit(cellKey(cx - k, cz + d));
+        visit(cellKey(cx + k, cz + d));
+      }
+    }
+    if (best <= k * GRID_CELL) return best;
+  }
+  return best;
+}
+
+function scanRoadDistance(roads: readonly RoadLine[], x: number, z: number): number {
   let best = Infinity;
   for (const r of roads) {
     for (let k = 1; k < r.line.length; k++) {
@@ -178,11 +308,9 @@ function buildRoads(scene: THREE.Scene): void {
   for (const r of osmRoadLines()) {
     if (r.color === PAVERS) continue; // paving.ts, with their kerbs (campus.ts buildCampus)
     const list = groups.get(r.color) ?? [];
-    const inProto = r.line.some(([x, z]) => x >= GBALAVE_ZONE.minX && x <= GBALAVE_ZONE.maxX && z >= GBALAVE_ZONE.minZ && z <= GBALAVE_ZONE.maxZ);
-    list.push(inProto ? slopedRoadStrip(r.line, r.width, r.layer, terrainHeight) : roadStrip(r.line, r.width, r.layer));
+    list.push(roadStrip(r.line, r.width, r.layer));
     for (const [x, z] of [r.line[0], r.line[r.line.length - 1]]) {
-      const y = inProto ? terrainHeight(x, z) + r.layer : r.layer;
-      list.push(new THREE.CircleGeometry(r.width / 2, 12).toNonIndexed().rotateX(-Math.PI / 2).translate(x, y, z).deleteAttribute('uv'));
+      list.push(new THREE.CircleGeometry(r.width / 2, 12).toNonIndexed().rotateX(-Math.PI / 2).translate(x, r.layer, z).deleteAttribute('uv'));
     }
     groups.set(r.color, list);
   }
@@ -253,12 +381,20 @@ export function clipBelowZ(ring: readonly number[], limit: number): number[] {
  */
 function buildPitch(scene: THREE.Scene): void {
   const pitch = OSM_PITCHES.find((p) => p.sport === 'soccer');
-  if (!pitch) return;
-  scene.add(single('pitch grass', flatRing(pitch.ring, LAYER.paving), groundMaterial('grass', PITCH, 1.3)));
+  if (pitch) drawFootballPitch(scene, pitch.ring);
+}
 
-  const r = bestRect(pitch.ring);
-  const L = Math.min(r.halfL - 4, 52.5); // [guess] half the length of the markings, run-off of at least 4 m
-  const W = Math.min(r.halfW - 4, 34); // [guess] half the width
+/**
+ * A football pitch on an OSM outline: worn grass, standard markings fitted inside it with 4 m to run off, and white
+ * goals (solid posts). `inset` shrinks the markings further, for a pitch inside a running track.
+ */
+export function drawFootballPitch(scene: THREE.Scene, ring: readonly number[], name = '', inset = 0): void {
+  const pre = name ? `${name} ` : '';
+  scene.add(single(`${pre}pitch grass`, flatRing(ring, LAYER.paving), groundMaterial('grass', PITCH, 1.3)));
+
+  const r = bestRect(ring as number[]);
+  const L = Math.min(r.halfL - 4 - inset, 52.5); // [guess] half the length of the markings, run-off of at least 4 m
+  const W = Math.min(r.halfW - 4 - inset, 34); // [guess] half the width
   const [ux, uz, vx, vz] = [r.ux, r.uz, -r.uz, r.ux];
   const at = (u: number, v: number): Point2 => [r.cx + ux * u + vx * v, r.cz + uz * u + vz * v];
   const lines: THREE.BufferGeometry[] = [];
@@ -285,7 +421,7 @@ function buildPitch(scene: THREE.Scene): void {
     box(s * L, -9.15, s * (L - 5.5), 9.15); // goal area
     circle(s * (L - 11), 0, 0.2); // penalty spot
   }
-  scene.add(single('pitch lines', mergeGeometries(lines), lambert({ color: LINE })));
+  scene.add(single(`${pre}pitch lines`, mergeGeometries(lines), lambert({ color: LINE })));
 
   // Goals: white posts and crossbar, 7.32 m by 2.44 m, on the goal lines.
   const parts: THREE.BufferGeometry[] = [];
@@ -300,7 +436,7 @@ function buildPitch(scene: THREE.Scene): void {
     const [x, z] = at(s * L, 0);
     parts.push(new THREE.BoxGeometry(0.12, 0.12, 7.44).rotateY(-angle).translate(x, 2.44, z));
   }
-  const goals = single('goals', mergeGeometries(parts), lambert({ color: 0xffffff }));
+  const goals = single(`${pre}goals`, mergeGeometries(parts), lambert({ color: 0xffffff }));
   goals.userData.solidRings = rings;
   scene.add(goals);
 }

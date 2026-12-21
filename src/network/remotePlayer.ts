@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CharacterBody, loadCharacter, loadGestures, type CharacterAsset } from '../character.ts';
+import { CharacterBody, loadAllGestures, loadCharacter, type CharacterAsset } from '../character.ts';
 import { performEmote } from '../bodyEmotes.ts';
 import type { EmoteId } from './socialProtocol.ts';
 import { angleTo } from '../locomotion.ts';
@@ -156,7 +156,7 @@ export class RemotePlayer {
 
     this.body = new CharacterBody(this.group);
     // The baked Mixamo clips, so their dances and taunts show here as on their own screen (bodyEmotes.ts).
-    loadGestures()
+    loadAllGestures()
       .then((clips) => {
         if (!this.disposed) this.body.setGestures(clips);
       })

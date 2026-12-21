@@ -34,17 +34,6 @@ import { START_CASH, type Wallet } from './wallet.ts';
 import type { WorldInfo } from './world.ts';
 
 const CSS = `
-#ho-fd-title {
-  position: fixed; left: 50%; top: 18%; transform: translateX(-50%);
-  text-align: center; pointer-events: none; z-index: 92; color: #fff;
-  opacity: 0; transition: opacity .8s ease;
-  text-shadow: 0 2px 18px rgba(0,0,0,.75);
-}
-#ho-fd-title.show { opacity: 1; }
-#ho-fd-title .ch { font: 700 11px/1.2 system-ui, sans-serif; letter-spacing: 2.2px; color: #f6c628; text-transform: uppercase; }
-#ho-fd-title h1 { margin: 4px 0 2px; font: 850 clamp(28px, 6vw, 46px)/1 system-ui, sans-serif; letter-spacing: -1px; }
-#ho-fd-title .sub { font: 500 14px/1.3 system-ui, sans-serif; color: rgba(255,255,255,.85); }
-
 #ho-fd-banner {
   position: fixed; left: 50%; top: 14%; transform: translate(-50%, -8px);
   width: min(360px, 86vw); pointer-events: none; z-index: 92;
@@ -99,7 +88,9 @@ const TALK_DIST = 3.4;
 const LEAVE_DIST = 5.5;
 /** The office desk used for admissions is the furnished Ho Living agency desk. */
 const OFFICE = { x: SHOWROOM.cx, z: SHOWROOM.cz };
-const OFFICE_NAME = 'HTU Admissions Desk · Ho Living';
+const OFFICE_NAME = 'Ho Living office';
+/** How Senior Kwame, on Poly Road just short of Nogora Junction, gives the way to it (it is on Poly Road's east side). */
+const OFFICE_WAY = 'up Poly Road past Nogora Junction, on your left';
 
 export interface FirstDayGame {
   /** True once Chapter 01 has reached the end lead or completed (lets normal phone offers run). */
@@ -146,18 +137,13 @@ export function createFirstDay(opts: {
   }
 
   const storage = browserStorage();
-  const story = new FirstDayStory(storage, opts.playerName);
+  const story = new FirstDayStory(storage, opts.playerName, { way: OFFICE_WAY });
   const wallet = opts.wallet ?? null;
   const cash = () => wallet?.pesewas ?? START_CASH;
   readLifestyle(storage);
   setCurrentLifestyle(story.state.lifestyle);
 
   // DOM elements
-  const titleEl = document.createElement('div');
-  titleEl.id = 'ho-fd-title';
-  titleEl.innerHTML = `<div class="ch">Chapter 01 · Fresh Start</div><h1>HO LIFE</h1><div class="sub">Ho, Ghana · A new chapter begins.</div>`;
-  document.body.appendChild(titleEl);
-
   const bannerEl = document.createElement('div');
   bannerEl.id = 'ho-fd-banner';
   document.body.appendChild(bannerEl);
@@ -199,7 +185,6 @@ export function createFirstDay(opts: {
 
   let activeTalkNpc: 'senior' | 'clerk' | null = null;
   let greetingShown = false;
-  let runBooked = false;
   let lastMe = { x: 0, z: 0 };
 
   const cleanupWorld = () => {
@@ -244,7 +229,7 @@ export function createFirstDay(opts: {
     const officer = opts.housing?.deskOfficer ?? null;
     clerkAgent = officer;
     if (clerkTag) dispose(clerkTag);
-    clerkTag = labelSprite('💬 Madam Akosua · Admissions', 'rgba(96, 165, 250, .92)', '#0b1220', 0.45);
+    clerkTag = labelSprite('💬 Madam Efua · Admissions', 'rgba(96, 165, 250, .92)', '#0b1220', 0.45);
     scene.add(clerkTag);
   };
 
@@ -283,8 +268,8 @@ export function createFirstDay(opts: {
   };
 
   const bookBusRun = () => {
-    if (runBooked || !opts.bus) return;
-    if (opts.bus.startStoryRun()) runBooked = true;
+    // Idempotent: books the first job once, and the next departure after a failed run (the side notice says so).
+    opts.bus?.startStoryRun();
   };
 
   const handleStageChange = (stage: FirstDayStage | null) => {
@@ -293,15 +278,14 @@ export function createFirstDay(opts: {
       bookBusRun();
       showBanner('FIRST JOB', 'Drive the HTU bus', 'Carry the students safely, drop them at their stops, and bring the bus back to Defiat Hostel.', 7);
     } else if (stage === 'senior_gate') {
-      titleEl.classList.remove('show');
       if (!seniorAgent) spawnSenior(SENIOR_GATE_POS);
-      showBanner('NEW OBJECTIVE', 'Ask a student', 'Senior Kwame is by the HTU entrance. He knows where the admissions desk is.');
+      showBanner('NEW OBJECTIVE', 'Ask a student', 'Senior Kwame is on Poly Road, where you arrived. He knows where freshers register.');
     } else if (stage === 'find_dept') {
       ensureDeptBeacon();
       spawnClerk();
       opts.housing?.setDeskOfficerSuspended(true);
       spawnSenior(SENIOR_OFFICE_POS);
-      showBanner('NEW OBJECTIVE', 'Find the admissions desk', `Walk to ${story.state.deptName} by Poly Road and confirm your registration.`);
+      showBanner('NEW OBJECTIVE', "Find the freshers' desk", `The ${story.state.deptName}: ${OFFICE_WAY}. Confirm your registration there.`);
     } else if (stage === 'confirm_reg') {
       spawnClerk();
       opts.housing?.setDeskOfficerSuspended(true);
@@ -370,7 +354,7 @@ export function createFirstDay(opts: {
       const paid = story.payDues(cash());
       if (!paid.ok) {
         talkEl.innerHTML = `
-          <div class="who"><b>Madam Akosua</b><span>Admissions Desk</span></div>
+          <div class="who"><b>Madam Efua</b><span>Admissions Desk</span></div>
           <div class="reply">“${paid.reason ?? 'Come back when you have the dues.'}”</div>
           <div class="opts"><button data-close="1"><kbd>Enter</kbd>Continue</button></div>`;
         return;
@@ -379,14 +363,14 @@ export function createFirstDay(opts: {
         showSideNotice('Registration complete — classes start tomorrow. Bring your ID photo for the card.', 'Admissions office');
       }
       talkEl.innerHTML = `
-        <div class="who"><b>Madam Akosua</b><span>Admissions Desk</span></div>
+        <div class="who"><b>Madam Efua</b><span>Admissions Desk</span></div>
         <div class="reply">“${reply}”</div>
         <div class="opts"><button data-close="1"><kbd>Enter</kbd>Continue</button></div>`;
       handleStageChange(paid.nextStage);
       return;
     }
     talkEl.innerHTML = `
-      <div class="who"><b>${npc === 'senior' ? 'Senior Kwame' : 'Madam Akosua'}</b><span>Chapter 01 · Fresh Start</span></div>
+      <div class="who"><b>${npc === 'senior' ? 'Senior Kwame' : 'Madam Efua'}</b><span>Chapter 01 · Fresh Start</span></div>
       <div class="reply">“${reply}”</div>
       <div class="opts"><button data-close="1"><kbd>Enter</kbd>Continue</button></div>`;
     handleStageChange(nextStage);
@@ -431,7 +415,10 @@ export function createFirstDay(opts: {
   // Restore world state if mid-Chapter 01 on page reload
   const syncFromSaved = () => {
     const s = story.state.stage;
-    if (s === 'bus_run') bookBusRun();
+    if (s === 'bus_run') {
+      bookBusRun();
+      spawnSenior(SENIOR_GATE_POS); // he still has the first job's directions for you
+    }
     else if (s === 'senior_gate') spawnSenior(SENIOR_GATE_POS);
     else if (s === 'find_dept' || s === 'confirm_reg' || s === 'dues') {
       ensureDeptBeacon();
@@ -455,18 +442,14 @@ export function createFirstDay(opts: {
     },
     start() {
       greetingShown = false;
-      runBooked = false;
       story.start(OFFICE_NAME);
-      titleEl.classList.add('show');
       spawnSenior(SENIOR_GATE_POS);
     },
     reset() {
       cleanupWorld();
       clearSideNotices();
-      titleEl.classList.remove('show');
       bannerEl.classList.remove('show');
       greetingShown = false;
-      runBooked = false;
       story.reset();
       setCurrentLifestyle('plain');
       writeLifestyle(storage, 'plain');
@@ -474,7 +457,6 @@ export function createFirstDay(opts: {
     },
     skip() {
       cleanupWorld();
-      titleEl.classList.remove('show');
       bannerEl.classList.remove('show');
       story.skip();
     },
@@ -492,6 +474,8 @@ export function createFirstDay(opts: {
     missionRow(): MissionRow | null {
       const obj = story.objective();
       if (!obj) return null;
+      // The bus line's own row for the first job has the live distance and the safety meter: one row, not two.
+      if (story.state.stage === 'bus_run' && opts.bus?.storyActive) return null;
       return {
         color: obj.color,
         title: obj.locked ? `🔒 ${obj.title}` : obj.title,

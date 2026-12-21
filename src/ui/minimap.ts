@@ -1,5 +1,6 @@
 /**
- * HUD minimap for Ho Life: a round radar in the top-left with the roads, buildings and pitches round the player,
+ * HUD minimap for Ho Life: a round radar in the top-left with the roads, buildings and pitches round the player over
+ * the newest satellite picture of the town (terrainData.ts TOWN_PHOTO),
  * named places, other players online (green, with names), the player's arrow, and N where north really is.
  * The scene's -z (into the campus, compass 218°) is up, as you see it walking in at the gate.
  * Click it to enlarge (it also shows more ground); [M] hides it.
@@ -7,6 +8,7 @@
 
 import type { RemotePlayer } from '../network/remotePlayer.ts';
 import { isTyping } from '../network/identity.ts';
+import { TOWN_PHOTO } from '../scene/terrainData.ts';
 import type { MapData } from './mapData.ts';
 
 export interface MinimapOptions {
@@ -55,9 +57,21 @@ const smallSize = () => Math.max(96, Math.min(136, Math.round(Math.min(window.in
 const largeSize = () => Math.min(220, Math.round(Math.min(window.innerWidth, window.innerHeight) * 0.55));
 /** Pixels per metre of the pre-drawn map (enough for the radar's scale, which is under 1.2 px/m at 2x DPR). */
 const MAP_PPM = 1.5;
+/** How far the satellite picture is darkened, so the roads, names and markers stand out on it. */
+const PHOTO_SHADE = 0.35;
 
-/** Draws the roads, buildings and pitches once, at MAP_PPM, onto a canvas the radar then copies from. */
-function drawMapLayer(data: MapData): { canvas: HTMLCanvasElement; minX: number; minZ: number; ppm: number } {
+interface MapLayer {
+  canvas: HTMLCanvasElement;
+  minX: number;
+  minZ: number;
+  ppm: number;
+}
+
+/**
+ * Draws the roads, buildings and pitches at MAP_PPM onto a canvas the radar then copies from: once straight away, and
+ * again over the satellite picture when that has loaded (without it the map is as it always was, on plain dark).
+ */
+function createMapLayer(data: MapData): MapLayer {
   let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
   const grow = (x: number, z: number) => {
     minX = Math.min(minX, x); maxX = Math.max(maxX, x);
@@ -65,13 +79,25 @@ function drawMapLayer(data: MapData): { canvas: HTMLCanvasElement; minX: number;
   };
   for (const r of data.roads) for (const [x, z] of r.line) grow(x, z);
   for (const ring of data.buildings) for (let i = 0; i < ring.length; i += 2) grow(ring[i], ring[i + 1]);
-  minX -= 20; minZ -= 20; maxX += 20; maxZ += 20;
+  // Out to the picture's edges, past the last road: the enlarged radar then has ground under it all the way round.
+  grow(TOWN_PHOTO.minX, TOWN_PHOTO.minZ);
+  grow(TOWN_PHOTO.minX + TOWN_PHOTO.width, TOWN_PHOTO.minZ + TOWN_PHOTO.depth);
   const ppm = Math.min(MAP_PPM, 4096 / (maxX - minX), 4096 / (maxZ - minZ));
   const canvas = document.createElement('canvas');
   canvas.width = Math.ceil((maxX - minX) * ppm);
   canvas.height = Math.ceil((maxZ - minZ) * ppm);
+  const layer = { canvas, minX, minZ, ppm };
   const g = canvas.getContext('2d');
-  if (!g) return { canvas, minX, minZ, ppm };
+  if (!g) return layer;
+  paintMap(g, data, layer);
+  const photo = new Image();
+  photo.onload = () => paintMap(g, data, layer, photo);
+  photo.onerror = () => console.warn(`[minimap] ${TOWN_PHOTO.url} did not load; the map has no satellite picture`);
+  photo.src = TOWN_PHOTO.url;
+  return layer;
+}
+
+function paintMap(g: CanvasRenderingContext2D, data: MapData, { canvas, minX, minZ, ppm }: MapLayer, photo?: HTMLImageElement): void {
   const X = (x: number) => (x - minX) * ppm;
   const Z = (z: number) => (z - minZ) * ppm;
   const ring = (r: readonly number[]) => {
@@ -80,6 +106,15 @@ function drawMapLayer(data: MapData): { canvas: HTMLCanvasElement; minX: number;
     for (let i = 2; i < r.length; i += 2) g.lineTo(X(r[i]), Z(r[i + 1]));
     g.closePath();
   };
+
+  g.clearRect(0, 0, canvas.width, canvas.height);
+  if (photo) {
+    g.imageSmoothingEnabled = true;
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(photo, X(TOWN_PHOTO.minX), Z(TOWN_PHOTO.minZ), TOWN_PHOTO.width * ppm, TOWN_PHOTO.depth * ppm);
+    g.fillStyle = `rgba(8, 12, 18, ${PHOTO_SHADE})`;
+    g.fillRect(0, 0, canvas.width, canvas.height);
+  }
 
   g.fillStyle = 'rgba(64, 140, 74, 0.55)';
   for (const p of data.pitches) { ring(p); g.fill(); }
@@ -98,7 +133,6 @@ function drawMapLayer(data: MapData): { canvas: HTMLCanvasElement; minX: number;
   g.strokeStyle = 'rgba(30, 30, 30, 0.6)';
   g.lineWidth = 1;
   for (const b of data.buildings) { ring(b); g.fill(); g.stroke(); }
-  return { canvas, minX, minZ, ppm };
 }
 
 export function createMinimap(data: MapData, options: MinimapOptions = {}): Minimap {
@@ -109,7 +143,7 @@ export function createMinimap(data: MapData, options: MinimapOptions = {}): Mini
 
   const baseRadius = options.viewRadius ?? 120;
   const DPR = Math.min(window.devicePixelRatio || 1, 2);
-  const map = drawMapLayer(data);
+  const map = createMapLayer(data);
   const SMALL = smallSize();
 
   const container = document.createElement('div');
@@ -123,7 +157,7 @@ export function createMinimap(data: MapData, options: MinimapOptions = {}): Mini
     box-shadow: 0 4px 18px rgba(0, 0, 0, 0.5);
     cursor: pointer; user-select: none;
   `;
-  container.title = 'Minimap · click to enlarge · [M] to hide';
+  container.title = `Minimap · click to enlarge · [M] to hide\nSatellite: ${TOWN_PHOTO.taken}, contains modified Copernicus Sentinel data`;
 
   const canvas = document.createElement('canvas');
   canvas.width = SMALL * DPR;

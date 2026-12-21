@@ -19,6 +19,7 @@ import { leafyShrubs, paversMaterial, plasterMaterial, sheetMaterial } from './n
 import { OPENING_CELLS, openingsMaterial, type DoorKind, type WindowKind } from './openings.ts';
 import { OSM_BUILDINGS } from './osmData.ts';
 import { plasticChairGeometry, StaticBatch, UNIT_BOX } from './props.ts';
+import { PROP_MODELS, RealProps } from './realProps.ts';
 import type { Fixture } from './afeti.ts';
 
 type P2 = [number, number];
@@ -137,6 +138,8 @@ class Parts {
   readonly lamps: Fixture[] = [];
   readonly indoors: { ring: number[]; floor: number; ceiling: number }[] = [];
   readonly treesOut: number[][] = [];
+  /** The tables and screens: real models, drawn where `post` makes them solid. */
+  readonly real = new RealProps();
   private readonly m = new THREE.Matrix4();
   private readonly q = new THREE.Quaternion();
   private readonly s = new THREE.Vector3();
@@ -184,6 +187,12 @@ class Parts {
     // Its x along (cos, -sin), its z along (sin, cos); wound as armBlock's.
     const corner = (sx: number, sz: number): P2 => [x + (sx * w * c + sz * d * s) / 2, z + (-sx * w * s + sz * d * c) / 2];
     this.solid.push([corner(1, 1), corner(-1, 1), corner(-1, -1), corner(1, -1)].flat());
+  }
+
+  /** A lecture table for two, 1.8 m by 0.45, its users facing `yaw`: one model each, as there are dozens. */
+  table(x: number, z: number, yaw: number): void {
+    const [w, h, d] = PROP_MODELS.table.size;
+    this.real.add('table', { x, z, y: PLINTH, rotY: yaw, scale: [1.8 / w, 0.74 / h, 0.45 / d] });
   }
 
   /** A window or door on a wall face at (x, z), facing (fx, fz), w wide, from y0 up h. */
@@ -374,11 +383,13 @@ function lab(p: Parts, a: Arm, r: Room, s: number): void {
   };
   const desk = (u0: number, u1: number, v: number, facing: number) => {
     const len = u1 - u0;
-    p.armBox(a, (u0 + u1) / 2, v, len, 0.7, PLINTH, 0.75, 0xd9d4c7);
     const [x, z] = at(a, (u0 + u1) / 2, v);
+    const sits = Math.atan2(a.v[0] * facing, a.v[1] * facing); // the way the sitters face: -facing along v
+    p.real.fill('table', { x, z, y: PLINTH, rotY: sits, w: len, h: 0.75, d: 0.7 });
     p.post(x, z, len, 0.7, 0.8, yaw);
     for (let u = u0 + 0.6; u < u1 - 0.3; u += 1.15) {
-      p.armBox(a, u, v - facing * 0.15, 0.5, 0.06, PLINTH + 0.75, 0.38, 0x1d1f22); // the screen
+      const [mx, mz] = at(a, u, v - facing * 0.15);
+      p.real.add('monitor', { x: mx, z: mz, y: PLINTH + 0.75, rotY: sits });
       p.armBox(a, u, v + facing * 0.12, 0.42, 0.15, PLINTH + 0.75, 0.02, 0x2a2c30); // the keyboard
       seat(u, v + facing * 0.75, 0, -facing); // facing: the side of the desk the sitter sits on (+1: +v)
     }
@@ -404,8 +415,8 @@ function lectureRoom(p: Parts, a: Arm, r: Room, s: number): void {
   const sy = Math.atan2(a.u[0], a.u[1]); // facing -u: front is local -Z, so yaw = atan2(-fx, -fz) with f = -u
   for (let d = 2.8; d < r.u1 - r.u0 - 1.0; d += 2.0) { // 2 m a row: room behind each chair to get up (seating.ts standSpot)
     for (const v of [midV - 1.15, midV + 1.15]) {
-      p.armBox(a, front + d, v, 0.45, 1.8, PLINTH, 0.74, 0x7a5537);
       const [tx, tz] = at(a, front + d, v);
+      p.table(tx, tz, sy);
       p.post(tx, tz, 0.45, 1.8, 0.74, yaw);
       for (const dv of [-0.45, 0.45]) {
         const [x, z] = at(a, front + d + 0.6, v + dv);
@@ -501,7 +512,7 @@ function hall(p: Parts): void {
     for (let w = -half + 0.9; w <= half - 0.9; w += 2.1) {
       const [tx, tz] = [wm[0] - f[0] * d + g[0] * w, wm[1] - f[1] * d + g[1] * w];
       if (Math.hypot(tx - door[0], tz - door[1]) < 3) continue; // keep the way in clear
-      p.box(tx, tz, yawBoard, 1.8, 0.45, PLINTH, 0.74, 0x7a5537);
+      p.table(tx, tz, sy);
       p.post(tx, tz, 1.8, 0.45, 0.74, yawBoard);
       for (const dw of [-0.45, 0.45]) {
         const [x, z] = [tx - f[0] * 0.6 + g[0] * dw, tz - f[1] * 0.6 + g[1] * dw];
@@ -642,6 +653,7 @@ export function buildOctagon(scene: THREE.Scene): void {
   shadeFill(soffits, soffitMat, 0.24);
   scene.add(soffits);
   scene.add(blockers('octagon posts', p.posts));
+  p.real.addTo(scene, 'octagon furniture', 45);
   const holder = withSeats(new THREE.Object3D(), p.seats);
   holder.name = 'octagon outlines';
   holder.userData.solidRings = p.solid;

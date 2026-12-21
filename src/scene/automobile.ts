@@ -30,8 +30,8 @@ import type { Fixture } from './afeti.ts';
 import { shadeFill } from './buildings.ts';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { OPENING_CELLS, openingsMaterial, type DoorKind, type WindowKind } from './openings.ts';
-import { DRUM, plasticChairGeometry, StaticBatch, UNIT_BOX } from './props.ts';
-import { RealProps } from './realProps.ts';
+import { StaticBatch, UNIT_BOX } from './props.ts';
+import { type PropName, RealProps } from './realProps.ts';
 import { buildCars, CAR_SIZE, type CarSpot } from './cars.ts';
 
 /** [osm] The quarter's frame: the outlines' long sides run this far (radians) off the scene's z axis. */
@@ -199,6 +199,7 @@ class Quarter {
   readonly occluders: { ring: number[]; top: number }[] = [];
   readonly indoors: { ring: number[]; floor: number; ceiling: number }[] = [];
   readonly soffits: THREE.BufferGeometry[] = []; // pale undersides of overhead slabs (buildings.ts soffits)
+  readonly props = new RealProps(); // real models in world coordinates (realProps.ts)
   readonly lamps: Fixture[] = []; // lit after dark (world.ts collects userData.fixtures)
   private readonly m = new THREE.Matrix4();
   private readonly v = new THREE.Vector3();
@@ -209,6 +210,13 @@ class Quarter {
     const p = quarterToWorld(lx, lz);
     this.m.compose(this.v.set(p.x, y, p.z), TURN, this.s.set(w, h, d));
     into.add(UNIT_BOX, this.m.clone(), color);
+  }
+
+  /** A real model filling a box in the quarter's frame, w along lx and d along lz; its user faces `faces` (world yaw). */
+  piece(name: PropName, lx: number, lz: number, w: number, d: number, y: number, h: number, faces: number, tint?: number): void {
+    const p = quarterToWorld(lx, lz);
+    const across = Math.abs(Math.sin(faces - PHI)) > 0.7; // facing along lx: its width runs along lz
+    this.props.fill(name, { x: p.x, z: p.z, y, rotY: faces, w: across ? d : w, d: across ? w : d, h, tint });
   }
 
   /** The underside of a slab over an area of the quarter whose bottom is at y: a pale ceiling just under it. */
@@ -415,20 +423,19 @@ function classroom(q: Quarter, r: Area): void {
   const fl = PLINTH;
   const midZ = (r.minZ + r.maxZ) / 2;
   q.box(front - 0.03, midZ, 0.05, 3.6, fl + 0.95, 1.2, 0xf7f7f4);
-  q.box(front - 1.5, midZ, 0.7, 1.4, fl, 0.76, 0x6e4a2e);
+  q.piece('table', front - 1.5, midZ, 0.7, 1.4, fl, 0.76, PHI + Math.PI / 2);
   q.post(front - 1.5, midZ, 0.7, 0.76, 1.4);
   const [c0, c1] = [r.minZ + 0.4, r.maxZ - 1.2]; // the door is near the room's road end
   const n = Math.floor((c1 - c0 + 0.3) / 2.1);
   const yaw = PHI - Math.PI / 2; // facing +lx (seat yaw: the sitter's front is local -Z, turned to face the board)
-  const chair = plasticChairGeometry();
   for (let d = 3.0; d < r.maxX - r.minX - 2.4; d += 2.0) {
     for (let k = 0; k < n; k++) {
       const sc = c0 + 0.9 + k * 2.1;
-      q.box(front - d, sc, 0.45, 1.8, fl, 0.74, 0x7a5537);
+      q.piece('table', front - d, sc, 0.45, 1.8, fl, 0.74, yaw);
       q.post(front - d, sc, 0.45, 0.74, 1.8);
       for (const ds of [-0.45, 0.45]) {
         const p = quarterToWorld(front - d - 0.6, sc + ds);
-        q.walls.placed(chair, { x: p.x, z: p.z, y: fl, rotY: yaw }, 0x2f79c6);
+        q.props.add('chair', { x: p.x, z: p.z, y: fl, rotY: yaw, tint: 0x2f79c6 });
         q.posts.push({ x: p.x, z: p.z, w: 0.42, d: 0.42, h: 0.45 });
         q.seats.push({ x: p.x, y: fl + 0.45, z: p.z, yaw });
       }
@@ -730,7 +737,6 @@ function westWall(scene: THREE.Scene, q: Quarter): void {
   }
 }
 
-const TYRE = new THREE.CylinderGeometry(1, 1, 1, 14).translate(0, 0.5, 0); // unit: base at y = 0
 const STAND = new THREE.ConeGeometry(1, 1, 4).translate(0, 0.5, 0);
 const STEEL = 0x5d6266;
 const SHED_ROOF = 0x9aa3a8; // [guess] galvanised long-span
@@ -799,8 +805,7 @@ function workshops(scene: THREE.Scene, q: Quarter): void {
     }
     const pile = onCar(c, -0.4, 1.75);
     for (let k = 0; k < 4; k++) {
-      q.walls.placed(TYRE, { x: pile.x, z: pile.z, y: k * 0.2, scale: [0.31, 0.19, 0.31] }, 0x1b1b1b);
-      q.walls.placed(TYRE, { x: pile.x, z: pile.z, y: k * 0.2 + 0.005, scale: [0.19, 0.19, 0.19] }, 0x8c9095);
+      q.props.fill('tyre', { x: pile.x + (k % 2) * 0.03, z: pile.z, y: k * 0.185, rotY: k * 1.7, w: 0.62, h: 0.185, d: 0.62 });
     }
     q.posts.push(carBox(c, 1.6));
     const t = onCar(c, -0.4, 1.75);
@@ -820,18 +825,18 @@ function workshops(scene: THREE.Scene, q: Quarter): void {
     q.post(lx, lz, 0.8, 1.25);
   };
   const toolbox = (lx: number, lz: number) => {
-    q.box(lx, lz, 0.7, 0.45, 0, 1.0, 0xc0281f);
-    q.box(lx, lz, 0.72, 0.47, 1.0, 0.03, 0x1d1d1d);
-    q.post(lx, lz, 0.7, 1.03, 0.45);
+    // A big chest on the floor with a smaller one on it, opening toward the yard.
+    q.piece('toolChest', lx, lz, 0.7, 0.4, 0, 0.46, PHI);
+    q.piece('toolChest', lx, lz, 0.6, 0.34, 0.46, 0.37, PHI);
+    q.post(lx, lz, 0.7, 0.83, 0.45);
   };
   const bench = (lx: number, lz: number, len: number) => {
-    q.box(lx, lz, 0.7, len, 0.84, 0.06, 0x7a5537);
-    for (const dz of [-len / 2 + 0.1, len / 2 - 0.1]) for (const dx of [-0.28, 0.28]) q.box(lx + dx, lz + dz, 0.05, 0.05, 0, 0.84, STEEL);
+    q.piece('table', lx, lz, 0.7, len, 0, 0.9, PHI + Math.PI / 2, 0xcfc4b4);
     q.post(lx, lz, 0.7, 0.9, len);
   };
   const drum = (lx: number, lz: number, color: number) => {
     const p = quarterToWorld(lx, lz);
-    q.walls.placed(DRUM, { x: p.x, z: p.z, scale: [0.29, 0.88, 0.29] }, color);
+    q.props.fill('oilDrum', { ...p, rotY: lx * 3 + lz, w: 0.58, h: 0.88, d: 0.58, tint: color });
     q.post(lx, lz, 0.6, 0.88);
   };
   engine(-14.5, -10.1);
@@ -840,11 +845,11 @@ function workshops(scene: THREE.Scene, q: Quarter): void {
   toolbox(-16.6, 7.0);
   bench(-16.95, -10.1, 4.0);
   bench(-5.25, -20, 3.0);
-  for (const [lx, lz, c] of [[-11.8, -11.6, 0x1f5fa8], [-11.8, -12.3, 0x2b2b2b], [-12.5, -12.0, 0x1f5fa8], [4.9, -22.8, 0x2b2b2b]] as const) drum(lx, lz, c);
+  for (const [lx, lz, c] of [[-11.8, -11.6, 0xffffff], [-11.8, -12.3, 0x5a5a5a], [-12.5, -12.0, 0xffffff], [4.9, -22.8, 0x5a5a5a]] as const) drum(lx, lz, c);
   // A pile of old tyres against the second shed's back.
   for (let k = 0; k < 5; k++) {
     const p = quarterToWorld(3.9, -22.6);
-    q.walls.placed(TYRE, { x: p.x, z: p.z, y: k * 0.2, scale: [0.33, 0.19, 0.33] }, 0x1b1b1b);
+    q.props.fill('tyre', { x: p.x + (k % 3) * 0.03, z: p.z - (k % 2) * 0.03, y: k * 0.185, rotY: k * 2.1, w: 0.66, h: 0.185, d: 0.66 });
   }
   q.post(3.9, -22.6, 0.7, 1.0);
 }
@@ -854,8 +859,7 @@ function workshops(scene: THREE.Scene, q: Quarter): void {
  * airduct and rat in the sheds where those things belong. All are visual baked props: no outline, collider, gate or
  * road changes. Positions are in the quarter's own frame (`quarterToWorld`), away from the gate and the mapped roads.
  */
-function addNewAutoProps(scene: THREE.Scene): void {
-  const p = new RealProps();
+function addNewAutoProps(scene: THREE.Scene, p: RealProps): void {
   const at = (lx: number, lz: number) => quarterToWorld(lx, lz);
   p.add('coveredCar', { ...at(4, -30), y: 0, rotY: NOSE.road });
   p.add('fence', { ...at(6, -21), y: 0, rotY: NOSE.road + Math.PI / 2 });
@@ -877,7 +881,7 @@ export function buildAutoQuarter(scene: THREE.Scene): void {
   taxiRank(q);
   westWall(scene, q);
   workshops(scene, q);
-  addNewAutoProps(scene);
+  addNewAutoProps(scene, q.props);
   buildOctagon(scene); // octagon.ts: the Octagon across the road, rebuilt from its photos
   scene.add(q.walls.mesh('automobile quarter', plasterMaterial(0xffffff, 1, true)));
   const soffitMat = lambert({ color: 0xe6e1d6 });

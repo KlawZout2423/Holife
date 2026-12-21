@@ -68,6 +68,8 @@ export function createFares(opts: { scene: THREE.Scene; world: WorldInfo; crowd:
   const job = new FareJob({ stops, riders, wallet, seed: opts.seed });
   const view = new FaresView(scene);
   view.money(wallet);
+  // Whoever spends or pays (dues, rent, a loan, a run's pay), the cash card shows the money as it is now.
+  wallet.onChange = () => view.money(wallet);
   const events: FareEvent[] = [];
   return {
     wallet,

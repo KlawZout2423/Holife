@@ -12,7 +12,7 @@ import { CORRIDOR, corridorApron, corridorColumns, planCorridor, planPorch, PLIN
 import type { Footprint } from './footprints.ts';
 import { seeded, type Seat } from './kit.ts';
 import { alongYaw, plasticChairGeometry, type StaticBatch, UNIT_BOX } from './props.ts';
-import type { RealProps } from './realProps.ts';
+import type { PropName, RealProps } from './realProps.ts';
 
 /** [guess] sizes inside. */
 export const INSIDE = {
@@ -48,6 +48,10 @@ export interface FrameBox {
   /** Draw it with this geometry instead of a box, placed at the middle, turned by `yaw` (world). */
   geometry?: 'chair';
   yaw?: number;
+  /** The real model drawn in its place (realProps.ts `fill`): its width runs along u or v, its user faces `yaw` (world). */
+  model?: { name: PropName; yaw: number; along: 'u' | 'v'; h?: number };
+  /** Already shown by another box's model: drawn only when there are no models. */
+  covered?: boolean;
 }
 
 /** A building's own axes: u along (ux, uz) from (cx, cz), v across. */
@@ -60,8 +64,6 @@ export interface Frame {
 
 export interface InteriorPlan {
   id: number;
-  /** How far the OSM building was lifted to meet the graded terrain; added to its floor, ceiling and porch. */
-  padY?: number;
   /** The OSM outline, the outside face of the walls (`shell`: the outline, or with a corridor its front pulled back
    * behind it), and the walls' inside. */
   outline: number[];
@@ -333,7 +335,7 @@ function planOne(f: Footprint, others: readonly Ring[], nearRoad: (x: number, z:
           [door.ax - tx * 0.3 + nx * 1.6, door.az - tz * 0.3 + nz * 1.6],
         )),
   };
-  if (rr) furnish(plan, f, doorIn);
+  if (rr) furnish(plan, f, doorIn, furnishing(f, nearRoad));
   if (corridor && plan.openings.length === 0) {
     const w = CORRIDOR.roomDoor.room; // no room got a door of its own: one in the middle
     plan.openings.push([len / 2 - w / 2, len / 2 + w / 2]);
@@ -386,8 +388,36 @@ function roleOf(f: Footprint): Role {
   return f.campus ? 'classrooms' : 'house';
 }
 
-/** Partitions with doorways along the building's length, then furniture in each room. */
-function furnish(plan: InteriorPlan, f: Footprint, doorIn: P2): void {
+/**
+ * How much furniture a building gets. Homes in town (houses, and hostels off campus) are furnished only where they
+ * stand by a road, where you can see in through the windows; the rest keep their rooms and doorways but stand empty,
+ * as GTA leaves most of its houses closed shells. The user, 2026-12-21: "remove the furnitures in most houses far
+ * away, and the ones close to the road can maintain". The town's 17,000 pieces of furniture had been 9 million
+ * triangles, nine times the town itself. Campus buildings, banks, offices, chop bars and churches keep theirs: lectures
+ * need the classroom seats (lifeGame.ts lifeVenues), and the rest are places people go into.
+ */
+export type Furnishing = 'full' | 'one' | 'none';
+
+/** How far (m) a home's nearest wall may stand from a road and still be furnished: footprints.ts's ROADSIDE. */
+export const FURNISHED_FROM_ROAD = 24;
+/** What a furnished home by the road gets: everything, or one piece a room. */
+export const ROADSIDE_HOMES: Furnishing = 'one';
+
+export function furnishing(f: Footprint, nearRoad: (x: number, z: number) => number): Furnishing {
+  const role = roleOf(f);
+  if (f.campus || (role !== 'house' && role !== 'bedrooms')) return 'full';
+  // The outline's box: its middle, and how far that reaches (as footprints.ts measures its roadside walls).
+  let [minX, minZ, maxX, maxZ] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < f.ring.length; i += 2) {
+    [minX, maxX] = [Math.min(minX, f.ring[i]), Math.max(maxX, f.ring[i])];
+    [minZ, maxZ] = [Math.min(minZ, f.ring[i + 1]), Math.max(maxZ, f.ring[i + 1])];
+  }
+  const reach = Math.max(maxX - minX, maxZ - minZ) / 2;
+  return nearRoad((minX + maxX) / 2, (minZ + maxZ) / 2) - reach < FURNISHED_FROM_ROAD ? ROADSIDE_HOMES : 'none';
+}
+
+/** Partitions with doorways along the building's length, then furniture in each room (as `level` allows). */
+function furnish(plan: InteriorPlan, f: Footprint, doorIn: P2, level: Furnishing): void {
   const rr = f.roofRect!;
   const fr: Frame = { cx: rr.cx, cz: rr.cz, ux: rr.ux, uz: rr.uz };
   plan.frame = fr;
@@ -482,6 +512,21 @@ function furnish(plan: InteriorPlan, f: Footprint, doorIn: P2): void {
       if (!room) continue;
       const uc = (room[0] + room[1]) / 2;
       const vc = (vMin + vMax) / 2;
+      // Straight there; or, where an L-shaped house's corner is in the way, across from the doorway and then along.
+      const bend = c + Math.sign(uc - c) * 0.7;
+      const inside = (u0: number, v0: number, u1: number, v1: number, gap: number) =>
+        [0.25, 0.5, 0.75, 1].every((t) => {
+          const [x, z] = toWorld(fr, u0 + (u1 - u0) * t, v0 + (v1 - v0) * t);
+          return pointInRing(x, z, plan.inner) && distanceToRing(x, z, plan.inner) >= gap;
+        });
+      // (The way round need only stay in the house: the room's middle can be close to the inner corner's wall.)
+      if (!inside(c, vd, uc, vc, 0.35) && inside(bend, vd, bend, vc, 0.1) && inside(bend, vc, uc, vc, 0.1)) {
+        const disc = (u: number, v: number) => keepOut.push({ u, v, r: 0.85 });
+        const [n, m] = [Math.ceil(Math.abs(vc - vd)), Math.ceil(Math.abs(uc - bend))];
+        for (let i = 0; i <= n; i++) disc(bend, vd + ((vc - vd) * i) / Math.max(1, n));
+        for (let i = 1; i <= m; i++) disc(bend + ((uc - bend) * i) / m, vc);
+        continue;
+      }
       for (let t = 0.25; t <= 1; t += 0.25) keepOut.push({ u: c + (uc - c) * t, v: vd + (vc - vd) * t, r: 0.85 });
     }
   }
@@ -521,15 +566,19 @@ function furnish(plan: InteriorPlan, f: Footprint, doorIn: P2): void {
     else if (role === 'prayer') placer.rug(room, 0x2e6b4f);
     else if (role === 'dining') for (let n = 0; n < 4; n++) placer.place(room, DINING);
     else if (role === 'offices') for (const t of [OFFICE_DESK, OFFICE_DESK, CUPBOARD, OFFICE_DESK]) placer.place(room, t);
+    else if (level === 'none') return; // a home away from the road: rooms and doorways, nothing in them
     else if (role === 'bedrooms' || k !== doorRoom || rooms.length === 1) {
-      for (const t of rooms.length === 1 ? [SOFA, BED, TV, CUPBOARD] : [BED, WARDROBE, DESK]) placer.place(room, t);
+      for (const t of some(rooms.length === 1 ? [SOFA, BED, TV, CUPBOARD] : [BED, WARDROBE, DESK], level)) placer.place(room, t);
       placer.rug(room, FABRIC[(f.id + k) % FABRIC.length]);
     } else {
-      for (const t of [SOFA, TV, DINING, CUPBOARD]) placer.place(room, t);
+      for (const t of some([SOFA, TV, DINING, CUPBOARD], level)) placer.place(room, t);
       placer.rug(room, FABRIC[(f.id + k + 2) % FABRIC.length]);
     }
   });
 }
+
+/** A room's furniture as `level` allows: all of it, or only the first (the bed, or the sofa). */
+const some = <T>(list: readonly T[], level: Furnishing): readonly T[] => (level === 'one' ? list.slice(0, 1) : list);
 
 const pt = ([u, v]: P2) => ({ u, v });
 
@@ -596,7 +645,14 @@ function bankHall(plan: InteriorPlan, fr: Frame, room: { u0: number; u1: number;
 interface Template {
   w: number;
   d: number;
-  parts: { a0: number; a1: number; o0: number; o1: number; y: number; h: number; color: number | 'fabric' | 'bedding' | 'wood' | 'chair'; solid?: boolean; chair?: 'out' | 'in' | 'left' | 'right' }[];
+  parts: {
+    a0: number; a1: number; o0: number; o1: number; y: number; h: number;
+    color: number | 'fabric' | 'bedding' | 'wood' | 'chair'; solid?: boolean; chair?: 'out' | 'in' | 'left' | 'right';
+    /** The real model drawn in this box's place, facing out of the wall; `modelH` if it stands higher than the box. */
+    model?: PropName; modelH?: number;
+    /** Part of what another part's model already shows: drawn only when there are no models. */
+    covered?: boolean;
+  }[];
   /** Places to sit, in the template's own coordinates, facing out of the wall, into it, or along it. */
   seats?: { a: number; o: number; y: number; face: 'out' | 'in' | 'left' | 'right' }[];
 }
@@ -604,45 +660,45 @@ interface Template {
 const SOFA: Template = {
   w: 1.9, d: 1.85, // 0.85 deep plus a clear metre in front to get up into
   parts: [
-    { a0: 0, a1: 1.9, o0: 0, o1: 0.85, y: 0, h: 0.42, color: 'fabric', solid: true },
-    { a0: 0, a1: 1.9, o0: 0, o1: 0.2, y: 0.42, h: 0.45, color: 'fabric' },
-    { a0: 0, a1: 0.15, o0: 0.2, o1: 0.85, y: 0.42, h: 0.2, color: 'fabric' },
-    { a0: 1.75, a1: 1.9, o0: 0.2, o1: 0.85, y: 0.42, h: 0.2, color: 'fabric' },
+    { a0: 0, a1: 1.9, o0: 0, o1: 0.85, y: 0, h: 0.42, color: 'fabric', solid: true, model: 'sofa', modelH: 0.8 },
+    { a0: 0, a1: 1.9, o0: 0, o1: 0.2, y: 0.42, h: 0.45, color: 'fabric', covered: true },
+    { a0: 0, a1: 0.15, o0: 0.2, o1: 0.85, y: 0.42, h: 0.2, color: 'fabric', covered: true },
+    { a0: 1.75, a1: 1.9, o0: 0.2, o1: 0.85, y: 0.42, h: 0.2, color: 'fabric', covered: true },
   ],
   seats: [{ a: 0.55, o: 0.5, y: 0.45, face: 'out' }, { a: 1.35, o: 0.5, y: 0.45, face: 'out' }],
 };
 const TV: Template = {
   w: 1.3, d: 0.9,
   parts: [
-    { a0: 0, a1: 1.3, o0: 0, o1: 0.42, y: 0, h: 0.5, color: 'wood', solid: true },
-    { a0: 0.15, a1: 1.15, o0: 0.15, o1: 0.21, y: 0.5, h: 0.6, color: 0x111111 },
+    { a0: 0, a1: 1.3, o0: 0, o1: 0.5, y: 0, h: 0.6, color: 'wood', solid: true, model: 'counter' },
+    { a0: 0.38, a1: 0.92, o0: 0.02, o1: 0.48, y: 0.6, h: 0.55, color: 0x111111, model: 'tv' },
   ],
 };
 const DINING: Template = {
   w: 4.0, d: 1.4, // room behind each chair to get up
   parts: [
-    { a0: 1.55, a1: 2.45, o0: 0.05, o1: 0.95, y: 0, h: 0.75, color: 'wood', solid: true },
+    { a0: 1.55, a1: 2.45, o0: 0.05, o1: 0.95, y: 0, h: 0.75, color: 'wood', solid: true, model: 'table' },
     { a0: 0.92, a1: 1.38, o0: 0.28, o1: 0.72, y: 0, h: 0, color: 'chair', chair: 'right' },
     { a0: 2.62, a1: 3.08, o0: 0.28, o1: 0.72, y: 0, h: 0, color: 'chair', chair: 'left' },
   ],
   seats: [{ a: 1.15, o: 0.5, y: 0.45, face: 'right' }, { a: 2.85, o: 0.5, y: 0.45, face: 'left' }],
 };
-const CUPBOARD: Template = { w: 1.2, d: 1.1, parts: [{ a0: 0, a1: 1.2, o0: 0, o1: 0.5, y: 0, h: 1.9, color: 'wood', solid: true }] };
-const WARDROBE: Template = { w: 1.3, d: 1.2, parts: [{ a0: 0, a1: 1.3, o0: 0, o1: 0.6, y: 0, h: 2.0, color: 'wood', solid: true }] };
+const CUPBOARD: Template = { w: 1.2, d: 1.1, parts: [{ a0: 0, a1: 1.2, o0: 0, o1: 0.5, y: 0, h: 1.18, color: 'wood', solid: true, model: 'cupboard' }] };
+const WARDROBE: Template = { w: 1.3, d: 1.2, parts: [{ a0: 0, a1: 1.3, o0: 0, o1: 0.6, y: 0, h: 2.0, color: 'wood', solid: true, model: 'wardrobe' }] };
 const BED: Template = {
   w: 1.5, d: 3.0, // a metre clear at the foot, where you sit and get up
   parts: [
-    { a0: 0, a1: 1.5, o0: 0, o1: 2.05, y: 0, h: 0.32, color: 'wood', solid: true },
-    { a0: 0.05, a1: 1.45, o0: 0.08, o1: 2.0, y: 0.32, h: 0.2, color: 'bedding' },
-    { a0: 0.2, a1: 1.3, o0: 0.12, o1: 0.48, y: 0.52, h: 0.1, color: 0xf4f1ea },
-    { a0: 0, a1: 1.5, o0: 0, o1: 0.07, y: 0, h: 1.0, color: 'wood' },
+    { a0: 0, a1: 1.5, o0: 0, o1: 2.05, y: 0, h: 0.32, color: 'wood', solid: true, model: 'bed', modelH: 1.0 },
+    { a0: 0.05, a1: 1.45, o0: 0.08, o1: 2.0, y: 0.32, h: 0.2, color: 'bedding', covered: true },
+    { a0: 0.2, a1: 1.3, o0: 0.12, o1: 0.48, y: 0.52, h: 0.1, color: 0xf4f1ea, covered: true },
+    { a0: 0, a1: 1.5, o0: 0, o1: 0.07, y: 0, h: 1.0, color: 'wood', covered: true },
   ],
   seats: [{ a: 0.75, o: 1.85, y: 0.5, face: 'out' }], // on the foot of the bed
 };
 const DESK: Template = {
   w: 1.1, d: 2.1,
   parts: [
-    { a0: 0, a1: 1.1, o0: 0, o1: 0.55, y: 0, h: 0.75, color: 'wood', solid: true },
+    { a0: 0, a1: 1.1, o0: 0, o1: 0.55, y: 0, h: 0.75, color: 'wood', solid: true, model: 'table' },
     { a0: 0.32, a1: 0.78, o0: 0.72, o1: 1.18, y: 0, h: 0, color: 'chair', chair: 'in' },
   ],
   seats: [{ a: 0.55, o: 0.95, y: 0.45, face: 'in' }],
@@ -650,8 +706,8 @@ const DESK: Template = {
 const OFFICE_DESK: Template = {
   w: 1.4, d: 2.25,
   parts: [
-    { a0: 0, a1: 1.4, o0: 0, o1: 0.7, y: 0, h: 0.75, color: 'wood', solid: true },
-    { a0: 0.25, a1: 0.75, o0: 0.08, o1: 0.14, y: 0.75, h: 0.38, color: 0x1a1a1a }, // a monitor
+    { a0: 0, a1: 1.4, o0: 0, o1: 0.7, y: 0, h: 0.75, color: 'wood', solid: true, model: 'table' },
+    { a0: 0.25, a1: 0.75, o0: 0.04, o1: 0.22, y: 0.75, h: 0.42, color: 0x1a1a1a, model: 'monitor' },
     { a0: 0.47, a1: 0.93, o0: 0.87, o1: 1.33, y: 0, h: 0, color: 'chair', chair: 'in' },
   ],
   seats: [{ a: 0.7, o: 1.1, y: 0.45, face: 'in' }],
@@ -745,14 +801,15 @@ class Placer {
         continue;
       }
       const color = p.color === 'fabric' ? fabric : p.color === 'bedding' ? bedding : p.color === 'wood' ? WOOD : (p.color as number);
-      this.plan.boxes.push({ ...b, y: p.y, h: p.h, color, solid: !!p.solid });
+      // The model faces out of the wall, its width along it (walls 0 and 1 run along v).
+      const model = p.model && { name: p.model, yaw: yawOf(face.out), along: wall < 2 ? 'v' as const : 'u' as const, h: p.modelH };
+      this.plan.boxes.push({ ...b, y: p.y, h: p.h, color, solid: !!p.solid, model, covered: p.covered });
       if (p.solid) this.plan.rings.push(boxRing(fr, b));
     }
     for (const s of t.seats ?? []) {
       const [x, z] = toWorld(fr, ...map(s.a, s.o));
       this.plan.seats.push({ x, z, y: s.y + LIFT, yaw: yawOf(face[s.face]) });
     }
-    void wall;
   }
 
   /** A rug in the middle of the room (walkable). */
@@ -778,8 +835,8 @@ class Placer {
     // The lecturer's table, with a walkway either side of it: 1.0 m to the board, 1.25 m to the front row, so a
     // doorway at the board end of the room opens onto a strip across the front rather than a dead end.
     const teacher = { u0: room.u0 + 1.0, u1: room.u0 + 1.6, v0: cv - 0.7, v1: cv + 0.7 };
-    if (this.fits(teacher, room)) this.solidBox(teacher, 0.76, WOOD);
     const yaw = Math.atan2(fr.ux, fr.uz); // facing -u, the board
+    if (this.fits(teacher, room)) this.solidBox(teacher, 0.76, WOOD, { name: 'table', yaw, along: 'v' });
     const AISLE = 1.4;
     for (let u = room.u0 + 3.1; u + 1.8 < room.u1; u += 2.1) {
       // The longest stretch of this row that fits: desk, bench, room behind the bench to stand up (0.75 m behind,
@@ -795,8 +852,8 @@ class Placer {
       }
       if (ve - vs < 1.3) continue;
       this.taken.push(row());
-      this.solidBox({ u0: u - 0.25, u1: u + 0.25, v0: vs, v1: ve }, 0.74, 0x9a7b55); // desk
-      this.solidBox({ u0: u + 0.42, u1: u + 0.72, v0: vs, v1: ve }, 0.44, 0x7a5c3e); // bench
+      this.solidBox({ u0: u - 0.25, u1: u + 0.25, v0: vs, v1: ve }, 0.74, 0x9a7b55, { name: 'table', yaw, along: 'v' }); // desk
+      this.solidBox({ u0: u + 0.42, u1: u + 0.72, v0: vs, v1: ve }, 0.44, 0x7a5c3e, { name: 'bench', yaw, along: 'v' }); // bench
       for (let v = vs + 0.35; v <= ve - 0.3; v += 0.65) {
         const [x, z] = toWorld(fr, u + 0.57, v);
         this.plan.seats.push({ x, z, y: 0.44 + LIFT, yaw });
@@ -804,9 +861,9 @@ class Placer {
     }
   }
 
-  private solidBox(b: { u0: number; u1: number; v0: number; v1: number }, h: number, color: number): void {
+  private solidBox(b: { u0: number; u1: number; v0: number; v1: number }, h: number, color: number, model?: FrameBox['model']): void {
     this.taken.push(b);
-    this.plan.boxes.push({ ...b, y: 0, h, color, solid: true });
+    this.plan.boxes.push({ ...b, y: 0, h, color, solid: true, model });
     this.plan.rings.push(boxRing(this.fr, b));
   }
 }
@@ -818,11 +875,14 @@ const rectOf = ([ua, va]: P2, [ub, vb]: P2) => ({ u0: Math.min(ua, ub), u1: Math
  * has them, on the ground floor), the door's reveals and an open door leaf, the floor and the ceiling, the
  * partitions and the furniture.
  */
-export function drawInterior(plan: InteriorPlan, f: Footprint, batch: StaticBatch, props?: RealProps, floorSink?: (tri: number[]) => void): void {
-  const pad = f.padY ?? 0;
+export function drawInterior(
+  plan: InteriorPlan, f: Footprint, batch: StaticBatch, props?: RealProps,
+  /** Told where each window is on the inside: the middle of its foot on the wall, and the way into the room. */
+  windowAt?: (x: number, y: number, z: number, nx: number, nz: number) => void,
+): void {
   const T = INSIDE.wall;
-  const C = pad + INSIDE.ceiling;
-  const Fy = pad + INSIDE.floor;
+  const C = INSIDE.ceiling;
+  const Fy = INSIDE.floor;
   const r = plan.shell;
   const inner = plan.inner;
   const paint = (f.campus ? CAMPUS_PAINT : PAINT)[f.id % (f.campus ? CAMPUS_PAINT.length : PAINT.length)];
@@ -888,7 +948,8 @@ export function drawInterior(plan: InteriorPlan, f: Footprint, batch: StaticBatc
       if (i === plan.side && f.facade) continue; // the shopfront: the windows are its glass
       const [tx, tz] = [(bx - ax) / ilen, (bz - az) / ilen];
       const [cx, cz] = [ax + tx * t - onx * 0.02, az + tz * t - onz * 0.02];
-      wallQuad(cx - tx * 0.6, cz - tz * 0.6, cx + tx * 0.6, cz + tz * 0.6, pad + WINDOW.sill, pad + WINDOW.sill + WINDOW.height, n, 0xcfe1ec);
+      wallQuad(cx - tx * 0.6, cz - tz * 0.6, cx + tx * 0.6, cz + tz * 0.6, WINDOW.sill, WINDOW.sill + WINDOW.height, n, 0xcfe1ec);
+      windowAt?.(ax + tx * t, WINDOW.sill, az + tz * t, n[0], n[2]);
     }
   }
   // Floor and ceiling over the inside outline.
@@ -897,11 +958,6 @@ export function drawInterior(plan: InteriorPlan, f: Footprint, batch: StaticBatc
   for (const [a, b, c] of THREE.ShapeUtils.triangulateShape(contour, [])) {
     const p = [a, b, c].map((k) => contour[k]);
     quadTri(batch, p, Fy, [0, 1, 0], floor);
-    if (floorSink) {
-      const [pa, pb, pc] = p.map((v) => [v.x, Fy, v.y]);
-      const cross = (pb[2] - pa[2]) * (pc[0] - pa[0]) - (pb[0] - pa[0]) * (pc[2] - pa[2]);
-      floorSink((cross >= 0 ? [pa, pb, pc] : [pa, pc, pb]).flat());
-    }
     quadTri(batch, p, C, [0, -1, 0], CEILING, LIT_UP);
   }
   // Partitions and furniture.
@@ -912,7 +968,12 @@ export function drawInterior(plan: InteriorPlan, f: Footprint, batch: StaticBatc
   const yaw = alongYaw(fr.ux, fr.uz);
   for (const b of plan.boxes) {
     const [x, z] = toWorld(fr, (b.u0 + b.u1) / 2, (b.v0 + b.v1) / 2);
-    if (b.geometry === 'chair' && props) props.add('chair', { x, z, y: Fy, rotY: b.yaw ?? 0, tint: b.color });
+    if (b.covered && props) continue;
+    if (b.model && props) {
+      const { name, yaw: faces, along } = b.model;
+      const [du, dv] = [b.u1 - b.u0, b.v1 - b.v0];
+      props.fill(name, { x, z, y: Fy + b.y, rotY: faces, w: along === 'u' ? du : dv, h: b.model.h ?? b.h, d: along === 'u' ? dv : du });
+    } else if (b.geometry === 'chair' && props) props.add('chair', { x, z, y: Fy, rotY: b.yaw ?? 0, tint: b.color });
     else if (b.geometry === 'chair') batch.placed(chair, { x, z, y: Fy, rotY: b.yaw ?? 0 }, b.color);
     else batch.placed(UNIT_BOX, { x, z, y: Fy + b.y, rotY: yaw, scale: [b.u1 - b.u0, Math.max(b.h, 0.005), b.v1 - b.v0] }, b.color);
   }

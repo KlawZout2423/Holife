@@ -1,7 +1,8 @@
 // The sky and the daylight: a real photographed sky, and the sun where the real sun stands over Ho at one moment.
 //
 // [Poly Haven] "Kloofendal 48d Partly Cloudy (Pure Sky)" by Greg Zaal, CC0: a partly cloudy sky with fair-weather
-// cumulus, as Ho has between the rains and the harmattan. 2K Radiance HDR, public/sky/ (CREDITS.md there).
+// cumulus, as Ho has between the rains and the harmattan. The 2K Radiance HDR is in source-assets/sky/;
+// tools/build_assets.mjs packs it for public/sky/ (CREDITS.md there).
 // [measured] tools/hdr_sun.py: its sun is at u = 0.5950 across the picture and 47.9° up; its sky's mean colours.
 // [real] The moment is 23 November, 09:33 GMT (Ghana keeps GMT all year), when the real sun over the HTU gate is
 // also 47.9° up: bearing 130.6°, south-east. The photo is turned so its sun stands there, and the sunlight comes
@@ -16,7 +17,10 @@ import { setStage1Environment } from './stage1Materials.ts';
 export const MOMENT = new Date(Date.UTC(2026, 10, 23, 9, 33));
 
 export const SKY_PHOTO = {
-  url: 'sky/kloofendal_48d_partly_cloudy_puresky_2k.hdr',
+  /** The whole photo, its light packed into a JPG (decodeSky unpacks it). */
+  url: 'sky/kloofendal_2k.jpg',
+  /** The same sky, small, as a true HDR: what the PBR surfaces reflect. */
+  envUrl: 'sky/kloofendal_env_256.hdr',
   /** Where its sun is: across the picture (three.js equirect u) and up (degrees). [measured] tools/hdr_sun.py */
   sunU: 0.595,
   sunElevation: 47.9,
@@ -68,24 +72,87 @@ export function skyTurn(s: THREE.Vector3 = sunDirection()): number {
 }
 
 /**
- * The light, balanced from the photo: the sky's own mean colour lights everything from above, and the sun is
- * about 2.5 times the sky on level ground, as on a clear tropical morning with a little haze. The ground colour
- * is sunlight bounced off red laterite and grass. Fog is the colour of the photo's horizon, so the haze in the
- * distance runs into the sky without a seam.
+ * The light: a strong, warm sun and a cooler, weaker sky, so a wall in the sun is cream and the one round the corner is
+ * blue-grey, not two greys. (It was balanced nearer the photo's own means, with the sky filling every shadow: pale
+ * walls looked chalky on both sides.) The ground colour is sunlight bounced off red laterite and grass. How bright all
+ * this is taken, and its colours on the screen, is look.ts.
  */
 export const DAYLIGHT = {
-  sunColor: 0xfff4e3,
-  sunIntensity: 3.0,
+  sunColor: 0xfff0d8,
+  sunIntensity: 4.2,
+  /** The light from above, linear: bluer than the photo's mean sky, as open shade is. */
+  skyColor: [0.64, 0.77, 1] as const,
   skyIntensity: 1.25,
-  groundColor: 0x9a6a4a,
+  groundColor: 0xa8907b,
   backgroundIntensity: 1.0,
 };
 
+/**
+ * The haze is the colour of the photo's horizon, but bluer: as photographed it is a pale lilac grey that washed out
+ * everything past the first houses. The photo's own sky is tinted the same towards the horizon (decodeSky), so the
+ * distance still runs into it without a seam.
+ */
+const HAZE_TINT = [0.7, 0.86, 1.02] as const;
+/** The sky is tinted fully at the horizon, and half as much this many degrees above or below it. */
+const HAZE_HEIGHT = 9;
+
 const linearHex = (c: readonly [number, number, number], scale = 1): THREE.Color => new THREE.Color(c[0] * scale, c[1] * scale, c[2] * scale);
 
-/** The haze colour, linear: the photo's horizon as the background shows it. */
+/** The haze colour, linear: the horizon as the background shows it. */
 export function hazeColor(): THREE.Color {
-  return linearHex(SKY_PHOTO.horizon, DAYLIGHT.backgroundIntensity);
+  const [r, g, b] = SKY_PHOTO.horizon;
+  return linearHex([r * HAZE_TINT[0], g * HAZE_TINT[1], b * HAZE_TINT[2]], DAYLIGHT.backgroundIntensity);
+}
+
+/**
+ * Unpacks the sky JPG's RGBA bytes into linear light, as half floats. The photo's light v is stored as v / (1 + v)
+ * with the sRGB curve (tools/build_assets.mjs), so a JPG can hold both the blue and the sun. Shown as it is, an sRGB
+ * picture skips the renderer's tone mapping and the sky comes out dimmer than the haze and the town under it.
+ * Given the picture's `width`, the sky near the horizon gets the haze's tint too.
+ */
+export function decodeSky(rgba: ArrayLike<number>, width = 0): Uint16Array<ArrayBuffer> {
+  const bright = new Float64Array(256);
+  for (let i = 0; i < 256; i++) {
+    const c = i / 255;
+    const s = Math.min(c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4, 0.992); // white is the sun, not infinity
+    bright[i] = s / (1 - s);
+  }
+  const table = (by: number) => Uint16Array.from(bright, (v) => THREE.DataUtils.toHalfFloat(v * by));
+  const plain = table(1);
+  let light = [plain, plain, plain];
+  const rows = width ? rgba.length / 4 / width : 0;
+  const out = new Uint16Array(rgba.length);
+  const one = THREE.DataUtils.toHalfFloat(1);
+  for (let i = 0; i < rgba.length; i += 4) {
+    if (width && i % (width * 4) === 0) {
+      const up = (0.5 - (i / 4 / width + 0.5) / rows) * 180; // degrees above the horizon
+      const part = 0.5 ** ((up / HAZE_HEIGHT) ** 2);
+      light = part < 0.004 ? [plain, plain, plain] : HAZE_TINT.map((t) => table(1 + (t - 1) * part));
+    }
+    out[i] = light[0][rgba[i]];
+    out[i + 1] = light[1][rgba[i + 1]];
+    out[i + 2] = light[2][rgba[i + 2]];
+    out[i + 3] = one;
+  }
+  return out;
+}
+
+/** The loaded sky JPG as the linear HDR texture the renderer tone-maps with everything else. */
+function skyTexture(image: HTMLImageElement): THREE.DataTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = image.naturalWidth;
+  canvas.height = image.naturalHeight;
+  const g = canvas.getContext('2d', { willReadFrequently: true })!;
+  g.drawImage(image, 0, 0);
+  const pixels = g.getImageData(0, 0, canvas.width, canvas.height).data;
+  const tex = new THREE.DataTexture(decodeSky(pixels, canvas.width), canvas.width, canvas.height, THREE.RGBAFormat, THREE.HalfFloatType);
+  tex.colorSpace = THREE.LinearSRGBColorSpace;
+  tex.mapping = THREE.EquirectangularReflectionMapping;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.flipY = true;
+  tex.needsUpdate = true;
+  return tex;
 }
 
 export interface Daylight {
@@ -96,9 +163,7 @@ export interface Daylight {
 /** Puts the lights in the scene and starts the sky photo loading (the haze colour shows until it arrives). */
 export function addDaylight(scene: THREE.Scene): Daylight {
   const d = DAYLIGHT;
-  const dome = SKY_PHOTO.dome;
-  const top = Math.max(...dome);
-  const sky = new THREE.HemisphereLight(linearHex(dome, 1 / top), new THREE.Color(d.groundColor), d.skyIntensity);
+  const sky = new THREE.HemisphereLight(linearHex(d.skyColor), new THREE.Color(d.groundColor), d.skyIntensity);
   scene.add(sky);
   const sun = new THREE.DirectionalLight(d.sunColor, d.sunIntensity);
   sun.position.copy(sunDirection().multiplyScalar(100));
@@ -106,19 +171,26 @@ export function addDaylight(scene: THREE.Scene): Daylight {
   scene.background = hazeColor();
   if (typeof window !== 'undefined') {
     loadScopedEnvironments(); // the workshop and garden HDRIs: opt-in materials only, never scene.environment
-    new HDRLoader().load(
+    new THREE.ImageLoader().load(
       SKY_PHOTO.url,
-      (tex) => {
-        tex.mapping = THREE.EquirectangularReflectionMapping;
-        scene.background = tex;
+      (image) => {
+        scene.background = skyTexture(image);
         scene.backgroundIntensity = d.backgroundIntensity;
         scene.backgroundRotation.set(0, skyTurn(), 0);
-        // The renderer builds a PMREM from this equirectangular photo. It is handed only to the stage-1 PBR
+      },
+      undefined,
+      () => console.warn(`[sky] ${SKY_PHOTO.url} did not load; keeping a plain sky`),
+    );
+    new HDRLoader().load(
+      SKY_PHOTO.envUrl,
+      (tex) => {
+        tex.mapping = THREE.EquirectangularReflectionMapping;
+        // The renderer builds a PMREM from this small HDR photo. It is handed only to the stage-1 PBR
         // surfaces, never to scene.environment, which would also light every Lambert surface in the town.
         setStage1Environment(tex, skyTurn());
       },
       undefined,
-      () => console.warn(`[sky] ${SKY_PHOTO.url} did not load; keeping a plain sky`),
+      () => console.warn(`[sky] ${SKY_PHOTO.envUrl} did not load; PBR surfaces keep flat reflections`),
     );
   }
   return { sun, sky };

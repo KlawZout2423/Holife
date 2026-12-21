@@ -5,7 +5,7 @@
 // embedded factory livery are drawn as four InstancedMeshes — body, bars and two wheels — four draw calls for any
 // number of bikes.
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { createGLTFLoader } from '../assets/gltfLoader.ts';
 import { BIKE } from './bikeSpec.ts';
 import { withSeats } from './kit.ts';
 import { registerStage1Material } from './stage1Materials.ts';
@@ -33,7 +33,7 @@ import {
 } from '../seating.ts';
 import type { Walls } from '../walls.ts';
 
-/** One parked or ridden bike. The paint is metadata only; the GLB carries the downloaded red/black XDiavel livery. */
+/** One parked or ridden bike. The paint is metadata only; the GLB carries the red/black XDiavel livery. */
 export interface BikeSpot extends Carrier {
   color: number;
   variant: number;
@@ -82,6 +82,8 @@ export function bikeSeats(s: BikeSpot): VehicleSeat[] {
     slide: false,
     driver: true,
     grips,
+    pegs: BIKE.pegs,
+    lean: BIKE.riderLean,
     ways,
   };
   return [{ x: p.x, y: p.y, z: p.z, yaw, boarding }];
@@ -256,32 +258,28 @@ export function bikesIn(scene: THREE.Object3D): BikeFleet | null {
 // --- the drawing --------------------------------------------------------------------------------------------------
 // One instanced mesh per moving part. The GLB has one texture-backed material with the factory livery embedded, so
 // there are only four draw calls. Each part's geometry stays in its own node's frame, and its instance matrix carries
-// the spot, the steering turn and the wheel roll. Lamp glow lifts the lamp-corner colours in the shared body geometry:
-// no extra draw call and no three.js light over the whole town.
+// the spot, the steering turn and the wheel roll. The head and tail lamps light through the material's emissive picture,
+// which is black everywhere but on their lenses: no extra draw call and no three.js light over the whole town.
 
 type Piece = 'body' | 'steer' | 'wheel_front' | 'wheel_rear';
 const PIECES: readonly Piece[] = ['body', 'steer', 'wheel_front', 'wheel_rear'];
 
+/** [guess] How far past white the lit lenses go, so they read as lamps and not as white paint. */
+const LAMP_GLOW = 2.2;
+
 class BikeView {
   readonly meshes: THREE.InstancedMesh[];
-  private readonly body: THREE.BufferGeometry;
-  private readonly base: Float32Array;
-  private readonly positions: THREE.BufferAttribute | THREE.InterleavedBufferAttribute;
-  private readonly colors: THREE.BufferAttribute | THREE.InterleavedBufferAttribute;
+  private readonly material: THREE.MeshStandardMaterial;
   private readonly matrix = new THREE.Matrix4();
   private readonly k = new THREE.Matrix4();
   private readonly pivot = new THREE.Matrix4();
   private readonly turn = new THREE.Matrix4();
   private readonly spin = new THREE.Matrix4();
   private readonly euler = new THREE.Euler();
-  private level = -1;
 
-  constructor(meshes: THREE.InstancedMesh[], body: THREE.BufferGeometry) {
+  constructor(meshes: THREE.InstancedMesh[], material: THREE.MeshStandardMaterial) {
     this.meshes = meshes;
-    this.body = body;
-    this.positions = body.getAttribute('position');
-    this.colors = body.getAttribute('color');
-    this.base = Float32Array.from((this.colors as THREE.BufferAttribute).array as Float32Array);
+    this.material = material;
   }
 
   /** Puts bike i's four parts where it is now: body leant, bars and front wheel turned, both wheels rolled. */
@@ -297,35 +295,9 @@ class BikeView {
     for (const mesh of this.meshes) mesh.instanceMatrix.needsUpdate = true;
   }
 
-  /** Lifts the headlamp and tail-lamp corners with the lamps' fade, from the same shared geometry. */
+  /** Lights the lenses with the lamps' fade. */
   lamps(level: number): void {
-    if (Math.abs(level - this.level) < 0.01) return;
-    this.level = level;
-    const p = this.positions;
-    const a = this.colors as THREE.BufferAttribute;
-    const radius = 0.17;
-    for (let i = 0; i < a.count; i++) {
-      const x = p.getX(i);
-      const y = p.getY(i);
-      const z = p.getZ(i);
-      const head = Math.max(0, 1 - Math.hypot(x - BIKE.lamps.head.x, y - BIKE.lamps.head.y, z - BIKE.lamps.head.z) / radius);
-      const tail = Math.max(0, 1 - Math.hypot(x - BIKE.lamps.tail.x, y - BIKE.lamps.tail.y, z - BIKE.lamps.tail.z) / radius);
-      const glow = level * Math.max(head, tail);
-      if (glow <= 0) {
-        a.setXYZ(i, this.base[i * 3], this.base[i * 3 + 1], this.base[i * 3 + 2]);
-        continue;
-      }
-      const r = 1;
-      const g = head >= tail ? 0.9 : 0.06;
-      const b = head >= tail ? 0.65 : 0.03;
-      a.setXYZ(i,
-        this.base[i * 3] * (1 - glow) + r * glow,
-        this.base[i * 3 + 1] * (1 - glow) + g * glow,
-        this.base[i * 3 + 2] * (1 - glow) + b * glow,
-      );
-    }
-    a.needsUpdate = true;
-    this.body.computeBoundingSphere();
+    this.material.emissiveIntensity = level * LAMP_GLOW;
   }
 }
 
@@ -333,7 +305,7 @@ class BikeView {
 async function loadView(count: number): Promise<BikeView | null> {
   let root: THREE.Object3D;
   try {
-    root = (await new GLTFLoader().loadAsync(BIKE.model)).scene;
+    root = (await createGLTFLoader().loadAsync(BIKE.model)).scene;
   } catch (err) {
     console.warn('bike model failed to load', err);
     return null;
@@ -364,7 +336,7 @@ async function loadView(count: number): Promise<BikeView | null> {
     mesh.frustumCulled = false; // the bikes move, so a batch bound would go stale
     return mesh;
   });
-  return new BikeView(meshes, parts.get('body')!);
+  return new BikeView(meshes, material);
 }
 
 /** The glTF node a mesh belongs to (GLTFLoader makes a group per named node). */
@@ -381,8 +353,8 @@ function solidColor(count: number, c: number): THREE.BufferAttribute {
 }
 
 /**
- * The GLB's own finish: the factory XDiavel livery in one embedded texture, with the corner colours kept for lamp
- * glow. Like the downloaded cars, it takes the same painted sky as the Keke and cars.
+ * The GLB's own finish: the XDiavel's bodywork, engine and tyre pictures in one embedded atlas, with their gloss and the
+ * lamp lenses (dark until the lamps come on). Like the downloaded cars, it takes the same painted sky as the Keke and cars.
  */
 function bikeMaterial(root: THREE.Object3D): THREE.MeshStandardMaterial {
   let found: THREE.MeshStandardMaterial | null = null;
@@ -392,6 +364,8 @@ function bikeMaterial(root: THREE.Object3D): THREE.MeshStandardMaterial {
   });
   const m: THREE.MeshStandardMaterial = found ?? new THREE.MeshStandardMaterial({ color: 0xc81018, roughness: 0.38 });
   for (const t of [m.map, m.normalMap, m.roughnessMap, m.metalnessMap, m.aoMap]) if (t) t.anisotropy = 4;
+  if (m.emissiveMap) m.emissive.setHex(0xffffff);
+  m.emissiveIntensity = 0;
   m.vertexColors = true;
   m.envMapIntensity = 1;
   m.needsUpdate = true;
