@@ -1,0 +1,4 @@
+# These pictures belong to news sites and YouTube channels: reference only, never commit or ship them.
+*
+!.gitignore
+!README.md
