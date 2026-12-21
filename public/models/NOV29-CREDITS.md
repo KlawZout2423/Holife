@@ -1,6 +1,6 @@
 # 29 November GLBs and UI sounds — local prototype ledger
 
-All nineteen unique models below are the user’s download from `C:\Users\Eugene\Downloads` on 29 November 2026.
+All the unique models below are the user’s download from `C:\Users\Eugene\Downloads` on 29 November 2026.
 Every source GLB embeds `asset.copyright = "CC0 1.0, https://tevy.dev"` and no separate `LICENSE`, `README`,
 `COPYING` or attribution file was bundled with the downloads. This ledger records the embedded metadata exactly;
 it makes no broader redistribution claim.
@@ -22,7 +22,6 @@ Licence/status for every item here: **user’s download; local prototype use onl
 | `footballPitch` | `football-pitch-v1-lod0.glb` |
 | `glassShelter` | `glass-bus-shelter-v1-lod1.glb` |
 | `groceryShelves` | `grocery-shelf-run-v2-lod0.glb` |
-| `trafficSignal` | `horizontal-traffic-signal-v1-lod1.glb` |
 | `newsstand` | `newsstand-kiosk-v1-lod0.glb` |
 | `laserPrinter` | `office-laser-printer-v1-lod0.glb` |
 | `produceDisplay` | `produce-display-v2-lod0.glb` |
